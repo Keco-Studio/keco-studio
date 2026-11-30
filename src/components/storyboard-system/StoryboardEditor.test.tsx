@@ -1,7 +1,7 @@
 /** @jest-environment jsdom */
 
 import React from 'react';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 jest.mock('@/components/layout/hooks/useSidebarFoldersLibraries', () => ({
   useSidebarFoldersLibraries: () => ({
@@ -12,6 +12,9 @@ jest.mock('@/components/layout/hooks/useSidebarFoldersLibraries', () => ({
       { id: '66666666-6666-4666-8666-666666666666', name: 'Characters table', document_export_type: 'table' },
     ],
   }),
+}));
+jest.mock('./TemplateControls', () => ({
+  TemplateControls: () => null,
 }));
 
 import { StoryboardEditor } from './StoryboardEditor';
@@ -80,6 +83,18 @@ describe('Storyboard editor', () => {
     expect(screen.getByRole('option', { name: 'Opening Script' })).toBeTruthy();
     expect(screen.queryByText('Unvalidated source document')).toBeNull();
     expect(screen.queryByText('Characters table')).toBeNull();
+  });
+
+  it('does not revision-save unchanged content during Strict Mode mount replay', () => {
+    jest.useFakeTimers();
+    render(<React.StrictMode><StoryboardEditor
+      initialStoryboard={JSON.parse(JSON.stringify(row))}
+      userId="user-1"
+    /></React.StrictMode>);
+
+    act(() => { jest.advanceTimersByTime(1_000); });
+    expect(global.fetch).not.toHaveBeenCalled();
+    jest.useRealTimers();
   });
 
   it('has exactly three tabs and saves a recovery draft before switching', () => {

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useSidebarFoldersLibraries } from '@/components/layout/hooks/useSidebarFoldersLibraries';
 import styles from './StoryboardEditor.module.css';
 
@@ -22,15 +22,11 @@ export function ScriptSourcePicker({
   );
   const [open, setOpen] = useState(false);
   const [selectedId, setSelectedId] = useState(currentSourceId ?? '');
-
-  useEffect(() => {
-    if (scripts.some((script) => script.id === selectedId)) return;
-    setSelectedId(
-      scripts.find((script) => script.id === currentSourceId)?.id
+  const effectiveSelectedId = scripts.some((script) => script.id === selectedId)
+    ? selectedId
+    : scripts.find((script) => script.id === currentSourceId)?.id
       ?? scripts[0]?.id
-      ?? '',
-    );
-  }, [currentSourceId, scripts, selectedId]);
+      ?? '';
 
   return (
     <div className={styles.sourcePicker}>
@@ -43,7 +39,7 @@ export function ScriptSourcePicker({
             Saved Script
             <select
               aria-label="Saved Script"
-              value={selectedId}
+              value={effectiveSelectedId}
               disabled={isLoading || busy || scripts.length === 0}
               onChange={(event) => setSelectedId(event.target.value)}
             >
@@ -53,10 +49,13 @@ export function ScriptSourcePicker({
           </label>
           <button
             type="button"
-            disabled={!selectedId || busy}
-            onClick={() => onPreview(selectedId)}
+            disabled={!effectiveSelectedId || busy}
+            onClick={() => {
+              setOpen(false);
+              onPreview(effectiveSelectedId);
+            }}
           >
-            {busy ? 'Checking…' : selectedId === currentSourceId ? 'Update from Script' : 'Import saved Script'}
+            {busy ? 'Checking…' : effectiveSelectedId === currentSourceId ? 'Update from Script' : 'Import saved Script'}
           </button>
           <small>Only saved Script files in this project are available.</small>
         </div>

@@ -47,7 +47,7 @@ export function StoryboardEditor({ initialStoryboard, userId }: {
       ? saved
       : null;
   });
-  const initialRender = useRef(true);
+  const lastPersistedContentRef = useRef(JSON.stringify(initialStoryboard.content));
 
   const persistDraft = (content = history.value) => {
     try {
@@ -59,10 +59,8 @@ export function StoryboardEditor({ initialStoryboard, userId }: {
 
   useEffect(() => {
     persistDraft(history.value);
-    if (initialRender.current) {
-      initialRender.current = false;
-      return;
-    }
+    const serializedContent = JSON.stringify(history.value);
+    if (lastPersistedContentRef.current === serializedContent) return;
     const timer = window.setTimeout(async () => {
       try {
         const expectedRevision = revisionRef.current;
@@ -77,6 +75,7 @@ export function StoryboardEditor({ initialStoryboard, userId }: {
           return;
         }
         if (!response.ok) throw new Error(result.error || 'Save failed');
+        lastPersistedContentRef.current = serializedContent;
         revisionRef.current = result.storyboard.revision;
         setRevision(result.storyboard.revision);
         setMessage('Saved');
@@ -109,6 +108,7 @@ export function StoryboardEditor({ initialStoryboard, userId }: {
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Generation failed');
       const content = parseStoryboardContent(result.storyboard.content);
+      lastPersistedContentRef.current = JSON.stringify(content);
       revisionRef.current = result.storyboard.revision;
       setRevision(result.storyboard.revision);
       history.replace(content);
@@ -156,6 +156,7 @@ export function StoryboardEditor({ initialStoryboard, userId }: {
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Update failed');
       const content = parseStoryboardContent(result.storyboard.content);
+      lastPersistedContentRef.current = JSON.stringify(content);
       revisionRef.current = result.storyboard.revision;
       setRevision(result.storyboard.revision);
       history.replace(content);

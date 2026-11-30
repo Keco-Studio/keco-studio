@@ -14,16 +14,14 @@ export function PreviewOverlay({ storyboardId, content, shotId, onClose }: {
   const previewContent = useMemo(() => shotId
     ? { ...content, shots: content.shots.filter((shot) => shot.id === shotId).map((shot) => ({ ...shot, branches: [] })) }
     : content, [content, shotId]);
-  const [html, setHtml] = useState(() => renderStoryboardHtml(previewContent));
+  const fallbackHtml = useMemo(() => renderStoryboardHtml(previewContent), [previewContent]);
+  const [exportedHtml, setExportedHtml] = useState<string | null>(null);
   useEffect(() => {
-    if (shotId) {
-      setHtml(renderStoryboardHtml(previewContent));
-      return;
-    }
+    if (shotId) return;
     let cancelled = false;
     void fetch(`/api/storyboards/${storyboardId}/export`)
       .then((response) => response.ok ? response.text() : Promise.reject())
-      .then((next) => { if (!cancelled) setHtml(next); })
+      .then((next) => { if (!cancelled) setExportedHtml(next); })
       .catch(() => undefined);
     return () => { cancelled = true; };
   }, [previewContent, shotId, storyboardId]);
@@ -33,7 +31,7 @@ export function PreviewOverlay({ storyboardId, content, shotId, onClose }: {
         <div><span>{shotId ? 'Quick preview' : 'Full preview'}</span><strong>{content.name}</strong></div>
         <button type="button" aria-label="Close preview" onClick={onClose}>Close</button>
       </div>
-      <iframe title="Playable Storyboard" sandbox="allow-scripts" srcDoc={html} />
+      <iframe title="Playable Storyboard" sandbox="allow-scripts" srcDoc={shotId ? fallbackHtml : exportedHtml ?? fallbackHtml} />
     </div>
   );
 }

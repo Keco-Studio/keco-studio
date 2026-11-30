@@ -92,4 +92,24 @@ describe('Storyboard generation API', () => {
     expect((await request({ action: 'directions', revision: 2, brief: 'Push in' })).status)
       .toBe(401);
   });
+
+  it('does not expose provider or storage exception messages', async () => {
+    const { StoryboardGenerationError } = jest.requireMock('@/lib/server/storyboardGeneration') as {
+      StoryboardGenerationError: new (message: string, status: number) => Error;
+    };
+    generateStoryboardAction.mockRejectedValue(
+      new StoryboardGenerationError('bucket project-assets internal detail', 502),
+    );
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    const response = await request({
+      action: 'shot-artwork', revision: 2, shotId: 'door', brief: '',
+    });
+
+    expect(response.status).toBe(502);
+    await expect(response.json()).resolves.toEqual({
+      error: 'Storyboard generation failed. The previous file was preserved.',
+    });
+    expect(consoleError).toHaveBeenCalled();
+  });
 });

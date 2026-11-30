@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import {
   animationEffects,
   cameraMovements,
@@ -52,12 +52,10 @@ export function ShotScriptTab({
   templateControls?: ReactNode;
 }) {
   const [selectedId, setSelectedId] = useState(content.shots[0]?.id ?? '');
-  useEffect(() => {
-    if (!content.shots.some((shot) => shot.id === selectedId)) {
-      setSelectedId(content.shots[0]?.id ?? '');
-    }
-  }, [content.shots, selectedId]);
-  const selectedIndex = Math.max(0, content.shots.findIndex((shot) => shot.id === selectedId));
+  const effectiveSelectedId = content.shots.some((shot) => shot.id === selectedId)
+    ? selectedId
+    : content.shots[0]?.id ?? '';
+  const selectedIndex = Math.max(0, content.shots.findIndex((shot) => shot.id === effectiveSelectedId));
   const shot = content.shots[selectedIndex];
   const missingCharacters = content.characters.filter((character) => !character.reference).length;
   const branchTargets = useMemo(() => content.shots.map((item, index) => ({

@@ -26,6 +26,7 @@ describe('Script and Storyboard product separation', () => {
       'src/lib/script-system/shotPrompts.ts',
       'src/lib/server/shotGeneration.ts',
       'src/lib/server/shotArtwork.ts',
+      'scripts/serve-conversation-preview.ts',
     ];
 
     for (const relativePath of removed) {

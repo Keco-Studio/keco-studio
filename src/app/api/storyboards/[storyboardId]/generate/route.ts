@@ -60,7 +60,12 @@ function errorResponse(error: unknown) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
   if (error instanceof StoryboardGenerationError) {
-    return NextResponse.json({ error: error.message }, { status: error.status });
+    console.error('[api/storyboards/:storyboardId/generate]', error);
+    return NextResponse.json({
+      error: error.status === 404
+        ? 'Storyboard generation target not found'
+        : 'Storyboard generation failed. The previous file was preserved.',
+    }, { status: error.status });
   }
   console.error('[api/storyboards/:storyboardId/generate]', error);
   return NextResponse.json(

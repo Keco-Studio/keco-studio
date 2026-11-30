@@ -34,6 +34,7 @@ process.env.CRON_SECRET = playwrightCronSecret;
 const playwrightStripeSecretKey = process.env.STRIPE_SECRET_KEY ?? 'sk_test_keco_playwright';
 const playwrightStripeWebhookSecret = 'whsec_keco_playwright_20260922';
 const playwrightPort = process.env.PLAYWRIGHT_PORT ?? '3000';
+const reuseConfiguredServer = process.env.PLAYWRIGHT_REUSE_EXISTING_SERVER === 'true';
 const playwrightBaseUrl = `http://localhost:${playwrightPort}`;
 const playwrightDistDir = process.env.PLAYWRIGHT_PORT ? '.next-playwright' : '.next';
 const configuredSupabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -130,7 +131,8 @@ export default defineConfig({
     {
       command: `node scripts/run-playwright-dev-server.mjs ${playwrightPort}`,
       url: playwrightBaseUrl,
-      reuseExistingServer: !process.env.CI && !process.env.PLAYWRIGHT_PORT,
+      reuseExistingServer: reuseConfiguredServer
+        || (!process.env.CI && !process.env.PLAYWRIGHT_PORT),
       gracefulShutdown: { signal: 'SIGTERM', timeout: 5_000 },
       env: {
         ...process.env,

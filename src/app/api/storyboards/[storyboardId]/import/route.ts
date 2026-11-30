@@ -55,7 +55,9 @@ function errorResponse(error: unknown) {
       { status: 409 },
     );
   }
-  console.error('[api/storyboards/:storyboardId/import]', error);
+  console.error('[api/storyboards/:storyboardId/import]', error instanceof Error
+    ? { name: error.name, message: error.message, stack: error.stack }
+    : error);
   return NextResponse.json({ error: 'Storyboard import failed' }, { status: 500 });
 }
 
