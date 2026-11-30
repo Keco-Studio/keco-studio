@@ -30,4 +30,35 @@ describe('Storyboard HTML export', () => {
     expect(html).toContain('Continue');
     expect(html).toContain('play(board.shots[0].id)');
   });
+
+  it('embeds only resolved Storyboard media in the self-contained player', () => {
+    const content = parseStoryboardContent({
+      version: 1,
+      name: 'Illustrated scene',
+      directorNotes: '',
+      dialogue: [],
+      source: null,
+      characters: [{
+        id: 'visitor', name: 'Visitor', appearance: 'Blue coat',
+        reference: { path: 'project/storyboards/file/characters/visitor.png', mimeType: 'image/png' },
+      }],
+      shots: [{
+        id: 'door', sourceRowId: null, scene: 'Door', speaker: 'Visitor', dialogue: 'Hello',
+        durationSeconds: 1, cameraMovement: 'static', effects: [], branches: [],
+        artwork: { path: 'project/storyboards/file/shots/door.png', mimeType: 'image/png' },
+        visibleCharacterIds: ['visitor'],
+      }],
+    });
+
+    const html = renderStoryboardHtml(content, {
+      assetDataUrls: new Map([
+        ['project/storyboards/file/characters/visitor.png', 'data:image/png;base64,portrait'],
+        ['project/storyboards/file/shots/door.png', 'data:image/png;base64,scene'],
+      ]),
+    });
+
+    expect(html).toContain('data:image/png;base64,portrait');
+    expect(html).toContain('data:image/png;base64,scene');
+    expect(html).toContain('id="art"');
+  });
 });
