@@ -45,7 +45,6 @@ import {
 import { showErrorToast, showSuccessToast } from '@/lib/utils/toast';
 import { useScriptDialogueEditor } from './useScriptDialogueEditor';
 import { FlowChartPanel } from './FlowChartPanel';
-import { ShotScriptPanel } from './ShotScriptPanel';
 import { InlineFlowChart } from './InlineFlowChart';
 import { projectFlowGraph } from '@/lib/script-system/flow-editing/projection';
 import { ScriptWorkspaceToolbar } from './ScriptWorkspaceToolbar';
@@ -258,11 +257,6 @@ export function ScriptSplitView({
     graph,
   });
   const [ratio, setRatio] = useState(() => readSplitRatio());
-  const [view,setView]=useState<'dialogue'|'preview'|'characters'|'shots'>('dialogue');
-  const [shotsVisited,setShotsVisited]=useState(false);
-  const shotRows=useMemo(()=>rows.map((r,i)=>({id:r.id,values:flowRows[i]??{}})),[rows,flowRows]);
-  const shotScenes=useMemo(()=>new Map(graph.nodes.flatMap(n=>n.rowIndexes.map(i=>[rows[i]?.id,n.label] as const))),[graph,rows]);
-  const [switchingView, setSwitchingView] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [templateMode, setTemplateMode] = useState<'browse' | 'save' | null>(null);
@@ -531,24 +525,7 @@ export function ScriptSplitView({
                 : { flex: `${ratio} 1 0%` }
             }
           >
-            {projectId && <div role="group" aria-label="Conversation view" className={styles.viewSwitch}>
-              <button type="button" aria-pressed={view==='dialogue'} onClick={()=>setView('dialogue')}>Dialogue</button>
-              <button type="button" aria-pressed={view==='preview'} disabled={switchingView} onClick={async()=>{
-                if (view==='preview') return;
-                setSwitchingView(true);
-                try { if (await beforeFlowOpen()) { setShotsVisited(true); setView('preview'); } }
-                finally { setSwitchingView(false); }
-              }}>Preview</button>
-              {(['characters', 'shots'] as const).map(tab => <button key={tab} type="button" aria-pressed={view===tab} disabled={switchingView} onClick={async()=>{
-                if(view===tab)return;
-                setSwitchingView(true);
-                try { if(await beforeFlowOpen()){setShotsVisited(true);setView(tab);} }finally{setSwitchingView(false);}
-              }}>{tab==='characters'?'Characters':'Shot Script'}</button>)}
-            </div>}
-            {shotsVisited && projectId && <div className={styles.leftBody} hidden={view!=='shots' && view!=='characters' && view!=='preview'}>
-              <ShotScriptPanel charactersOpen={view==='characters'} previewOpen={view==='preview'} onSwitch={setView} key={libraryId} projectId={projectId} libraryId={libraryId} rows={shotRows} scenes={shotScenes}/>
-            </div>}
-            <div className={styles.leftBody} hidden={view!=='dialogue'} tabIndex={0} onKeyDown={e=>{
+            <div className={styles.leftBody} tabIndex={0} onKeyDown={e=>{
               if ((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==='z' && !e.altKey && !(e.target as Element).closest('textarea,input,[contenteditable=true]')) {
                 e.preventDefault(); if(e.shiftKey)void dialogueEditor.redo();else void dialogueEditor.undo();
               }
