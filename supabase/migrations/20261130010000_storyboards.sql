@@ -277,4 +277,95 @@ revoke all on function public.update_storyboard_metadata(uuid, bigint, text, uui
 grant execute on function public.update_storyboard_metadata(uuid, bigint, text, uuid)
   to authenticated;
 
+drop policy if exists storyboard_assets_storage_select on storage.objects;
+create policy storyboard_assets_storage_select
+  on storage.objects for select to authenticated
+  using (
+    bucket_id = 'project-assets'
+    and array_length(storage.foldername(storage.objects.name), 1) = 6
+    and (storage.foldername(storage.objects.name))[3] = 'storyboards'
+    and (storage.foldername(storage.objects.name))[5] in ('characters', 'shots')
+    and exists (
+      select 1
+      from public.storyboards as storyboard
+      where storyboard.id::text = (storage.foldername(storage.objects.name))[4]
+        and storyboard.project_id::text = (storage.foldername(storage.objects.name))[2]
+        and (
+          public.is_project_owner(storyboard.project_id, (select auth.uid()))
+          or public.is_accepted_collaborator(storyboard.project_id, (select auth.uid()))
+        )
+    )
+  );
+
+drop policy if exists storyboard_assets_storage_insert on storage.objects;
+create policy storyboard_assets_storage_insert
+  on storage.objects for insert to authenticated
+  with check (
+    bucket_id = 'project-assets'
+    and array_length(storage.foldername(storage.objects.name), 1) = 6
+    and (storage.foldername(storage.objects.name))[1] = (select auth.uid())::text
+    and (storage.foldername(storage.objects.name))[3] = 'storyboards'
+    and (storage.foldername(storage.objects.name))[5] in ('characters', 'shots')
+    and private.storage_has_pending_upload_reservation(bucket_id, name)
+    and exists (
+      select 1
+      from public.storyboards as storyboard
+      where storyboard.id::text = (storage.foldername(storage.objects.name))[4]
+        and storyboard.project_id::text = (storage.foldername(storage.objects.name))[2]
+        and (
+          public.is_project_owner(storyboard.project_id, (select auth.uid()))
+          or public.is_editor_or_admin_collaborator(storyboard.project_id, (select auth.uid()))
+        )
+    )
+  );
+
+drop policy if exists storyboard_assets_storage_update on storage.objects;
+create policy storyboard_assets_storage_update
+  on storage.objects for update to authenticated
+  using (
+    bucket_id = 'project-assets'
+    and (storage.foldername(storage.objects.name))[1] = (select auth.uid())::text
+    and (storage.foldername(storage.objects.name))[3] = 'storyboards'
+    and private.storage_has_pending_upload_reservation(bucket_id, name)
+  )
+  with check (
+    bucket_id = 'project-assets'
+    and array_length(storage.foldername(storage.objects.name), 1) = 6
+    and (storage.foldername(storage.objects.name))[1] = (select auth.uid())::text
+    and (storage.foldername(storage.objects.name))[3] = 'storyboards'
+    and (storage.foldername(storage.objects.name))[5] in ('characters', 'shots')
+    and private.storage_has_pending_upload_reservation(bucket_id, name)
+    and exists (
+      select 1
+      from public.storyboards as storyboard
+      where storyboard.id::text = (storage.foldername(storage.objects.name))[4]
+        and storyboard.project_id::text = (storage.foldername(storage.objects.name))[2]
+        and (
+          public.is_project_owner(storyboard.project_id, (select auth.uid()))
+          or public.is_editor_or_admin_collaborator(storyboard.project_id, (select auth.uid()))
+        )
+    )
+  );
+
+drop policy if exists storyboard_assets_storage_delete on storage.objects;
+create policy storyboard_assets_storage_delete
+  on storage.objects for delete to authenticated
+  using (
+    bucket_id = 'project-assets'
+    and array_length(storage.foldername(storage.objects.name), 1) = 6
+    and (storage.foldername(storage.objects.name))[1] = (select auth.uid())::text
+    and (storage.foldername(storage.objects.name))[3] = 'storyboards'
+    and (storage.foldername(storage.objects.name))[5] in ('characters', 'shots')
+    and exists (
+      select 1
+      from public.storyboards as storyboard
+      where storyboard.id::text = (storage.foldername(storage.objects.name))[4]
+        and storyboard.project_id::text = (storage.foldername(storage.objects.name))[2]
+        and (
+          public.is_project_owner(storyboard.project_id, (select auth.uid()))
+          or public.is_editor_or_admin_collaborator(storyboard.project_id, (select auth.uid()))
+        )
+    )
+  );
+
 notify pgrst, 'reload schema';

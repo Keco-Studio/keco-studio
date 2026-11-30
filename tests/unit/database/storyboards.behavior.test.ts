@@ -1,5 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import {
+  finalizeProjectStorage,
+  reserveProjectStorage,
+} from '@/lib/storageQuota';
+import {
   buildProjectFixture,
   enforceRlsDbTestRun,
   RLS_DB_TESTS_ENABLED,
@@ -250,5 +254,53 @@ const validContent = {
       source_version: 'script-flow-v2',
       source_fingerprint: 'script-flow-v2',
     });
+  });
+
+  it('allows project members to read nested Storyboard media but only editors to upload it', async () => {
+    const path = `${fx.editor.id}/${fx.projectId}/storyboards/${storyboardId}/shots/door/test.png`;
+    const unreserved = await fx.editor.client.storage
+      .from('project-assets')
+      .upload(`${fx.editor.id}/${fx.projectId}/storyboards/${storyboardId}/shots/door/unreserved.png`, Buffer.from('unreserved'), {
+        contentType: 'image/png',
+        upsert: false,
+      });
+    expect(unreserved.error).not.toBeNull();
+
+    const reservation = await reserveProjectStorage(fx.editor.client, {
+      projectId: fx.projectId,
+      bucketId: 'project-assets',
+      objectPath: path,
+      expectedBytes: Buffer.byteLength('storyboard-image'),
+      displayName: 'test.png',
+      mimeType: 'image/png',
+      sourceKind: 'project_asset',
+      sourceEntityId: storyboardId,
+    });
+    const uploaded = await fx.editor.client.storage
+      .from('project-assets')
+      .upload(path, Buffer.from('storyboard-image'), {
+        contentType: 'image/png',
+        upsert: false,
+      });
+    expect(uploaded.error).toBeNull();
+    await finalizeProjectStorage(fx.editor.client, {
+      reservationId: reservation.reservationId,
+      actualBytes: Buffer.byteLength('storyboard-image'),
+      sourceEntityId: storyboardId,
+    });
+
+    const viewed = await fx.viewer.client.storage.from('project-assets').download(path);
+    expect(viewed.error).toBeNull();
+
+    const viewerPath = `${fx.viewer.id}/${fx.projectId}/storyboards/${storyboardId}/shots/door/denied.png`;
+    const denied = await fx.viewer.client.storage
+      .from('project-assets')
+      .upload(viewerPath, Buffer.from('denied'), {
+        contentType: 'image/png',
+        upsert: false,
+      });
+    expect(denied.error).not.toBeNull();
+
+    await fx.svc.storage.from('project-assets').remove([path]);
   });
 });
