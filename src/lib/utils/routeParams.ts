@@ -19,6 +19,7 @@ export const SPECIAL_ROUTE_SEGMENTS = [
   'economy-simulator',
   'simulation-system',
   'script-system',
+  'storyboard-system',
   'create-map',
   'game-design-systems',
   'keco-101',
@@ -143,6 +144,20 @@ export function parseRouteParams(
       folderId: null,
       assetId: null,
       documentId,
+      isPredefinePage: false,
+      isLibraryPage: false,
+    };
+  }
+
+  // Storyboard routes carry project context; the following segment is a
+  // Storyboard file id, never a Studio library id.
+  if (parts[0] === 'storyboard-system') {
+    return {
+      projectId: isUuid(parts[1]) ? parts[1] : null,
+      libraryId: null,
+      folderId: null,
+      assetId: null,
+      documentId: null,
       isPredefinePage: false,
       isLibraryPage: false,
     };

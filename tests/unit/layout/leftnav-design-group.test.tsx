@@ -42,7 +42,7 @@ describe('LeftNav Design group', () => {
     const childLabels = within(designGroup)
       .getAllByRole('button')
       .map((button) => button.getAttribute('aria-label'));
-    expect(childLabels).toEqual(['Simulator', 'Script', 'Map', 'System']);
+    expect(childLabels).toEqual(['Simulator', 'Script', 'Storyboard', 'Map', 'System']);
 
     fireEvent.click(designButton);
     expect(screen.queryByRole('group', { name: 'Design tools' })).toBeNull();
@@ -83,6 +83,7 @@ describe('LeftNav Design group', () => {
   it.each([
     ['/simulation-system', 'Simulator'],
     ['/script-system/project-1', 'Script'],
+    ['/storyboard-system/project-1', 'Storyboard'],
     ['/create-map', 'Map'],
     ['/game-design-systems', 'System'],
   ])('starts expanded and marks %s as the current Design tool', (pathname, label) => {

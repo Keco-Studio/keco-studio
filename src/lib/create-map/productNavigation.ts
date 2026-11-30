@@ -1,12 +1,14 @@
 import { isCreateMapPath } from './isCreateMapPath';
 import { isScriptSystemPath } from '@/lib/script-system/isScriptSystemPath';
 import { isKeco101Path } from '@/lib/keco-101/isKeco101Path';
+import { isStoryboardPath } from '@/lib/storyboard-system/isStoryboardPath';
 import { parseRouteParams } from '@/lib/utils/routeParams';
 
 export type ProductNavigationItem =
   | 'studio'
   | 'simulation'
   | 'script'
+  | 'storyboard'
   | 'createMap'
   | 'gameDesignSystem'
   | 'keco101'
@@ -18,6 +20,7 @@ export type ProductNavigationPreferences = {
   /** Project currently open in the active product; kept when switching products. */
   activeProjectId?: string;
   scriptProjectId?: string;
+  storyboardProjectId?: string;
   simulationProjectId?: string;
   studioProjectId?: string;
   studioFileHref?: string | null;
@@ -39,6 +42,7 @@ function isKecoAdminPath(pathname: string | null): boolean {
 export function getProductNavigationState(pathname: string | null): ProductNavigationState {
   const simulation = isSimulationPath(pathname);
   const script = isScriptSystemPath(pathname);
+  const storyboard = isStoryboardPath(pathname);
   const createMap = isCreateMapPath(pathname);
   const gameDesignSystem = isGameDesignSystemPath(pathname);
   const keco101 = isKeco101Path(pathname);
@@ -48,12 +52,14 @@ export function getProductNavigationState(pathname: string | null): ProductNavig
     studio:
       !simulation &&
       !script &&
+      !storyboard &&
       !createMap &&
       !gameDesignSystem &&
       !keco101 &&
       !kecoAdmin,
     simulation,
     script,
+    storyboard,
     createMap,
     gameDesignSystem,
     keco101,
@@ -75,6 +81,9 @@ export function resolveActiveProductProjectId(
   if (state.script) {
     return routeProjectId ?? preferences.scriptProjectId;
   }
+  if (state.storyboard) {
+    return routeProjectId ?? preferences.storyboardProjectId;
+  }
   if (state.simulation) {
     return preferences.simulationProjectId;
   }
@@ -89,6 +98,7 @@ export function resolveActiveProductProjectId(
     routeProjectId ??
     preferences.studioProjectId ??
     preferences.scriptProjectId ??
+    preferences.storyboardProjectId ??
     preferences.simulationProjectId ??
     preferences.createMapProjectId
   );
@@ -123,6 +133,10 @@ export function getProductNavigationDestination(
   if (item === 'script') {
     const projectId = activeProjectId ?? preferences.scriptProjectId;
     return projectId ? `/script-system/${projectId}` : '/script-system';
+  }
+  if (item === 'storyboard') {
+    const projectId = activeProjectId ?? preferences.storyboardProjectId;
+    return projectId ? `/storyboard-system/${projectId}` : '/storyboard-system';
   }
   if (item === 'gameDesignSystem') return '/game-design-systems';
   if (item === 'keco101') return '/keco-101';
