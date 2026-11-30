@@ -3,6 +3,17 @@
 import React from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
+jest.mock('@/components/layout/hooks/useSidebarFoldersLibraries', () => ({
+  useSidebarFoldersLibraries: () => ({
+    isLoading: false,
+    libraries: [
+      { id: '33333333-3333-4333-8333-333333333333', name: 'Opening Script', document_export_type: 'script' },
+      { id: '55555555-5555-4555-8555-555555555555', name: 'Unvalidated source document', document_export_type: null },
+      { id: '66666666-6666-4666-8666-666666666666', name: 'Characters table', document_export_type: 'table' },
+    ],
+  }),
+}));
+
 import { StoryboardEditor } from './StoryboardEditor';
 
 const row = {
@@ -60,6 +71,15 @@ describe('Storyboard editor', () => {
       }
       return { ok: true, json: async () => ({ storyboard: { ...row, revision: 3, content: body.content ?? row.content } }) } as Response;
     }) as jest.Mock;
+  });
+
+  it('offers only saved Script libraries as explicit import sources', () => {
+    renderEditor();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Choose Script source' }));
+    expect(screen.getByRole('option', { name: 'Opening Script' })).toBeTruthy();
+    expect(screen.queryByText('Unvalidated source document')).toBeNull();
+    expect(screen.queryByText('Characters table')).toBeNull();
   });
 
   it('has exactly three tabs and saves a recovery draft before switching', () => {

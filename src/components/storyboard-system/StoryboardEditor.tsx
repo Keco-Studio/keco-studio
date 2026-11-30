@@ -5,6 +5,8 @@ import { DialogueTab } from './DialogueTab';
 import { CharactersTab } from './CharactersTab';
 import { ShotScriptTab } from './ShotScriptTab';
 import { PreviewOverlay } from './PreviewOverlay';
+import { ScriptSourcePicker } from './ScriptSourcePicker';
+import { TemplateControls } from './TemplateControls';
 import { useStoryboardDraft } from './useStoryboardDraft';
 import { useStoryboardHistory } from './useStoryboardHistory';
 import {
@@ -32,6 +34,7 @@ export function StoryboardEditor({ initialStoryboard, userId }: {
     diff: { added: number; removed: number; invalidated: number };
     fingerprint: string;
     sourceChanged: boolean;
+    scriptLibraryId: string;
   }>(null);
   const draft = useStoryboardDraft({
     userId,
@@ -118,19 +121,17 @@ export function StoryboardEditor({ initialStoryboard, userId }: {
     }
   };
 
-  const previewImport = async () => {
-    const source = history.value.source;
-    if (!source) return;
+  const previewImport = async (scriptLibraryId: string) => {
     setBusyKey('import');
     try {
       const response = await fetch(`/api/storyboards/${initialStoryboard.id}/import`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ mode: 'preview', scriptLibraryId: source.libraryId }),
+        body: JSON.stringify({ mode: 'preview', scriptLibraryId }),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Update preview failed');
-      setImportPreview(result.preview);
+      setImportPreview({ ...result.preview, scriptLibraryId });
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Update preview failed');
     } finally {
@@ -139,8 +140,7 @@ export function StoryboardEditor({ initialStoryboard, userId }: {
   };
 
   const applyImport = async () => {
-    const source = history.value.source;
-    if (!source || !importPreview) return;
+    if (!importPreview) return;
     setBusyKey('import');
     try {
       const response = await fetch(`/api/storyboards/${initialStoryboard.id}/import`, {
@@ -148,7 +148,7 @@ export function StoryboardEditor({ initialStoryboard, userId }: {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           mode: 'apply',
-          scriptLibraryId: source.libraryId,
+          scriptLibraryId: importPreview.scriptLibraryId,
           expectedRevision: revisionRef.current,
           expectedFingerprint: importPreview.fingerprint,
         }),
@@ -195,7 +195,12 @@ export function StoryboardEditor({ initialStoryboard, userId }: {
           <div><span>Storyboard file · revision {revision}</span><h1>{history.value.name}</h1></div>
         </div>
         <div className={styles.headerActions}>
-          {history.value.source ? <button type="button" disabled={busyKey === 'import'} onClick={() => void previewImport()}>Update from Script</button> : null}
+          <ScriptSourcePicker
+            projectId={initialStoryboard.project_id}
+            currentSourceId={history.value.source?.libraryId ?? null}
+            busy={busyKey === 'import'}
+            onPreview={(scriptLibraryId) => void previewImport(scriptLibraryId)}
+          />
           <button type="button" aria-label="Full preview" onClick={() => { setPreviewShotId(undefined); setPreviewOpen(true); }} disabled={!history.value.shots.length}>Full preview</button>
           <button type="button" onClick={() => void exportHtml()} disabled={busyKey === 'export'}>{busyKey === 'export' ? 'Exporting…' : 'Export HTML'}</button>
         </div>
@@ -240,6 +245,13 @@ export function StoryboardEditor({ initialStoryboard, userId }: {
           busyKey={busyKey}
           onOpenCharacters={() => switchTab('characters')}
           onPreview={(shotId) => { setPreviewShotId(shotId); setPreviewOpen(true); }}
+          templateControls={<TemplateControls
+            projectId={initialStoryboard.project_id}
+            content={history.value}
+            hasUnsavedChanges={history.canUndo}
+            onLoad={change}
+            onMessage={setMessage}
+          />}
         /> : null}
       </div>
       <footer className={styles.saveStatus} aria-live="polite">{message || 'All edits are protected by a browser recovery draft.'}</footer>

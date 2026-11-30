@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   animationEffects,
   cameraMovements,
@@ -36,6 +36,7 @@ export function ShotScriptTab({
   busyKey,
   onOpenCharacters,
   onPreview,
+  templateControls,
 }: {
   content: StoryboardContent;
   onChange: (content: StoryboardContent) => void;
@@ -48,6 +49,7 @@ export function ShotScriptTab({
   busyKey: string;
   onOpenCharacters: () => void;
   onPreview: (shotId?: string) => void;
+  templateControls?: ReactNode;
 }) {
   const [selectedId, setSelectedId] = useState(content.shots[0]?.id ?? '');
   useEffect(() => {
@@ -111,6 +113,8 @@ export function ShotScriptTab({
         <label>Director’s notes<input maxLength={1000} value={content.directorNotes} placeholder="Push in slowly, then shake briefly at the knock." onChange={(event) => onChange({ ...content, directorNotes: event.target.value })} /></label>
         <button type="button" disabled={!content.directorNotes.trim() || busyKey === 'directions'} onClick={onGenerateDirections}>{busyKey === 'directions' ? 'Generating…' : 'Generate shots with AI'}</button>
       </div>
+
+      {templateControls}
 
       <div className={styles.shotPicker}>
         <label>Current shot<select value={shot?.id ?? ''} onChange={(event) => setSelectedId(event.target.value)}>
