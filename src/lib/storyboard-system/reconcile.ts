@@ -105,24 +105,40 @@ export function reconcileStoryboard(
   const nextSourceIds = new Set(
     source.shots.flatMap((shot) => (shot.sourceRowId ? [shot.sourceRowId] : [])),
   );
+  const finalIdBySourceShotId = new Map(
+    source.shots.map((shot) => [
+      shot.id,
+      (shot.sourceRowId ? currentBySource.get(shot.sourceRowId)?.id : undefined)
+        ?? shot.id,
+    ]),
+  );
 
   let added = 0;
   let invalidated = 0;
   const shots = source.shots.map((sourceShot) => {
+    const remappedSourceShot = {
+      ...sourceShot,
+      branches: sourceShot.branches.map((branch) => ({
+        ...branch,
+        targetShotId: branch.targetShotId === null
+          ? null
+          : finalIdBySourceShotId.get(branch.targetShotId) ?? branch.targetShotId,
+      })),
+    };
     const existing = sourceShot.sourceRowId
       ? currentBySource.get(sourceShot.sourceRowId)
       : undefined;
     if (!existing) {
       added += 1;
-      return sourceShot;
+      return remappedSourceShot;
     }
     if (
       JSON.stringify(sourceManagedShot(existing)) !==
-      JSON.stringify(sourceManagedShot(sourceShot))
+      JSON.stringify(sourceManagedShot(remappedSourceShot))
     ) {
       invalidated += 1;
     }
-    return preserveVisualConfiguration(existing, sourceShot);
+    return preserveVisualConfiguration(existing, remappedSourceShot);
   });
 
   const removed = current.shots.filter(

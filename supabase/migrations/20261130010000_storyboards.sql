@@ -208,6 +208,9 @@ begin
   update public.storyboards as storyboard
   set content = p_content,
       name = p_content ->> 'name',
+      source_script_library_id = (p_content #>> '{source,libraryId}')::uuid,
+      source_version = p_content #>> '{source,flowVersion}',
+      source_fingerprint = p_content #>> '{source,fingerprint}',
       revision = storyboard.revision + 1
   where storyboard.id = p_storyboard_id
   returning * into v_storyboard;

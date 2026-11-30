@@ -99,4 +99,47 @@ describe('Storyboard source reconciliation', () => {
       artwork: { path: 'project/storyboards/file/shots/row-a.png' },
     });
   });
+
+  it('remaps imported branch targets to preserved custom shot identities', () => {
+    const current = parseStoryboardContent({
+      version: 1,
+      name: 'Custom identities',
+      directorNotes: '',
+      dialogue: [],
+      characters: [],
+      source: null,
+      shots: [
+        {
+          id: 'custom-a',
+          sourceRowId: 'row-a',
+          scene: 'Hall',
+          speaker: '',
+          dialogue: '',
+          durationSeconds: 3,
+          cameraMovement: 'static',
+          effects: [],
+          branches: [],
+        },
+      ],
+    });
+    const source = storyboardFromScript(
+      [
+        { id: 'row-a', values: { Label: 'A', Content: 'Start' } },
+        { id: 'row-b', values: { Label: 'B', Content: 'Return', Commands: 'Jump A' } },
+      ],
+      new Map(),
+      {
+        libraryId: '00000000-0000-4000-8000-000000000001',
+        dialogueVersion: '2',
+        flowVersion: '2',
+        fingerprint: '2',
+      },
+    );
+
+    const result = reconcileStoryboard(current, source);
+
+    expect(result.candidate.shots[1].branches).toEqual([
+      { choiceText: '', targetShotId: 'custom-a' },
+    ]);
+  });
 });
