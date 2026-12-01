@@ -1,3 +1,5 @@
+import { parseHierarchicalBranchMarker } from '@/lib/story-plan/hierarchicalBranchMarkers';
+
 /** Normalize unambiguous author annotations before auditing AI conversion. */
 export function naturalScriptSource(text: string): string {
   let profiles = false;
@@ -11,6 +13,15 @@ export function naturalScriptSource(text: string): string {
       return [];
     }
     if (!trimmed) return [line];
+    if (/^(?:\u4eba\u7269|\u89d2\u8272)[\uff1a:]/.test(trimmed)) return [`*${trimmed}*`];
+    const boldLine = /^\*\*(.+)\*\*$/.exec(trimmed);
+    if (boldLine && parseHierarchicalBranchMarker(boldLine[1])) return [boldLine[1]];
+    const trailingCue = /^([^:\uff1a()\uff08\uff09]{1,64})[\uff08(]([^\uff09)]+)[\uff09)][\uff1a:]\s*(.+)$/.exec(trimmed);
+    const leadingCue = /^([^:\uff1a]{1,64})[\uff1a:]\s*[\uff08(]([^\uff09)]+)[\uff09)]\s*(.+)$/.exec(trimmed);
+    const performanceCue = trailingCue ?? leadingCue;
+    if (performanceCue) {
+      return [`*${performanceCue[2].trim()}*`, `${performanceCue[1].trim()}: ${performanceCue[3].trim()}`];
+    }
     const profile = profiles && profilePattern.exec(trimmed);
     if (profile) return [`**Character - ${profile[1].trim()}**`, `*${profile[2].trim()}*`];
     profiles = false;

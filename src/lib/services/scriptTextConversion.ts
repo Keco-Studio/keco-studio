@@ -81,7 +81,10 @@ function checkCoverage(original: SegmentedStorySource, candidate: ResolvedScript
     || comparable(profile.description) !== comparable(candidateProfiles[index].description))) {
     throw new Error('Preserve explicit Character names and descriptions without inventing profiles.');
   }
-  let output = comparable(candidate.document.nodes.flatMap(n => [n.content, ...n.options.map(o => o.text)]).join('\n'));
+  let output = comparable([
+    ...candidate.source.segments.filter(segment => segment.display).map(segment => segment.text),
+    ...candidate.document.nodes.flatMap(node => [node.content, ...node.options.map(option => option.text)]),
+  ].join('\n'));
   // Compare player-visible source segments, not formatting markers or headings invented by the parser.
   for (const segment of original.segments.filter(s => s.display && s.kind !== 'speaker')) {
     const unit = original.units.find(u => u.id === segment.unitId);
@@ -103,11 +106,25 @@ function checkCoverage(original: SegmentedStorySource, candidate: ResolvedScript
   if (candidate.document.nodes.some(n => n.options.length) && !/choose|choice|option|branch|either|\u9009\u62e9|\u9009\u9879|\u5206\u652f/i.test(original.content)) {
     throw new Error('Do not invent choices for a linear source.');
   }
+  const expectedChoices = sourceChoiceTexts(original).map(comparable);
+  const remainingChoices = candidate.document.nodes
+    .flatMap(node => node.options.map(option => comparable(option.text)));
+  for (const expectedChoice of expectedChoices) {
+    const index = remainingChoices.indexOf(expectedChoice);
+    if (index < 0) throw new Error('Preserve every source branch as a playable choice.');
+    remainingChoices.splice(index, 1);
+  }
+  if (remainingChoices.length > 0) throw new Error('Do not invent choices beyond the source branches.');
   const commands = (source: SegmentedStorySource) => source.commands.map(c => `${c.variable}${c.operator}${c.value}`).sort().join('|');
   if (commands(original) !== commands(candidate.source)) throw new Error('Preserve the original variable effects exactly.');
-  const remainingDialogue = candidate.document.nodes.filter(n => n.type === 'dialogue').map(n => ({
-    speaker: comparable(n.speaker ?? ''), content: comparable(n.content),
-  }));
+  const remainingDialogue = candidate.source.units.flatMap(unit => {
+    const segments = candidate.source.segments.filter(segment => segment.unitId === unit.id);
+    const speaker = segments.find(segment => segment.kind === 'speaker');
+    const dialogue = segments.find(segment => segment.kind === 'dialogue');
+    return speaker && dialogue
+      ? [{ speaker: comparable(speaker.text), content: comparable(dialogue.text) }]
+      : [];
+  });
   for (const unit of original.units) {
     if (naturalChoiceLabels(unit.text).length) continue;
     const segments = original.segments.filter(s => s.unitId === unit.id);
@@ -124,11 +141,32 @@ function checkCoverage(original: SegmentedStorySource, candidate: ResolvedScript
   const sourceText = comparable(original.content);
   for (const node of candidate.document.nodes) {
     if (node.speaker && !sourceText.includes(comparable(node.speaker))) throw new Error('Do not invent speakers.');
-    for (const text of [node.content, ...node.options.map(option => option.text)]) {
-      const content = comparable(text);
-      if (content && !sourceText.includes(content)) throw new Error(`Do not add or rewrite story text: ${text.slice(0, 160)}`);
-    }
   }
+  const candidateVisibleText = [
+    ...candidate.source.segments.filter(segment => segment.display).map(segment => segment.text),
+    ...candidate.document.nodes.flatMap(node => node.options.map(option => option.text)),
+  ];
+  for (const text of candidateVisibleText) {
+    const content = comparable(text);
+    if (content && !sourceText.includes(content)) throw new Error(`Do not add or rewrite story text: ${text.slice(0, 160)}`);
+  }
+}
+
+function sourceChoiceTexts(source: SegmentedStorySource): string[] {
+  const segmented = source.segments
+    .filter(segment => segment.kind === 'choice_text')
+    .map(segment => segment.text);
+  if (segmented.length > 0) return segmented;
+
+  const declared = source.units.flatMap(unit => naturalChoiceLabels(unit.text));
+  if (declared.length > 0) return declared;
+
+  return source.units.flatMap(unit => {
+    const chinese = /^(?:\u5982\u679c|\u82e5|\u5f53).*?(?:\u9009\u62e9|\u9009\u4e2d)(.+?)[\uff1a:]\s*$/.exec(unit.text.trim());
+    if (chinese?.[1]?.trim()) return [chinese[1].trim()];
+    const english = /^if\s+(?:the\s+)?player\s+chooses?\s+(.+?)[：:]\s*$/i.exec(unit.text.trim());
+    return english?.[1]?.trim() ? [english[1].trim()] : [];
+  });
 }
 
 export async function resolveScriptTextForImport(
