@@ -24,6 +24,7 @@ import { GET } from '@/app/api/storyboards/[storyboardId]/export/route';
 const STORYBOARD_ID = '11111111-1111-4111-8111-111111111111';
 const PROJECT_ID = '22222222-2222-4222-8222-222222222222';
 const path = `44444444-4444-4444-8444-444444444444/${PROJECT_ID}/storyboards/${STORYBOARD_ID}/shots/door/image.png`;
+const secondPath = `44444444-4444-4444-8444-444444444444/${PROJECT_ID}/storyboards/${STORYBOARD_ID}/shots/window/image.png`;
 
 describe('Storyboard HTML export API', () => {
   beforeEach(() => {
@@ -39,11 +40,18 @@ describe('Storyboard HTML export API', () => {
         dialogue: [],
         characters: [],
         source: null,
-        shots: [{
-          id: 'door', sourceRowId: null, scene: 'Door', speaker: '', dialogue: 'Hello',
-          durationSeconds: 1, cameraMovement: 'static', effects: [], branches: [],
-          artwork: { path, mimeType: 'image/png' },
-        }],
+        shots: [
+          {
+            id: 'door', sourceRowId: null, scene: 'Door', speaker: '', dialogue: 'Hello',
+            durationSeconds: 1, cameraMovement: 'static', effects: [], branches: [],
+            artwork: { path, mimeType: 'image/png' },
+          },
+          {
+            id: 'window', sourceRowId: null, scene: 'Window', speaker: '', dialogue: 'Goodbye',
+            durationSeconds: 1, cameraMovement: 'pan-left', effects: [], branches: [],
+            artwork: { path: secondPath, mimeType: 'image/png' },
+          },
+        ],
       },
     });
     download.mockReset().mockResolvedValue({
@@ -63,5 +71,20 @@ describe('Storyboard HTML export API', () => {
     expect(response.headers.get('content-disposition')).toContain('Door _ Choice.html');
     expect(await response.text()).toContain(`data:image/png;base64,${Buffer.from('png-bytes').toString('base64')}`);
     expect(download).toHaveBeenCalledWith(path);
+  });
+
+  it('returns a self-contained single-shot preview when shotId is provided', async () => {
+    const response = await GET(
+      new NextRequest(`https://example.test/api/storyboards/${STORYBOARD_ID}/export?shotId=door`),
+      { params: Promise.resolve({ storyboardId: STORYBOARD_ID }) },
+    );
+
+    expect(response.status).toBe(200);
+    const html = await response.text();
+    expect(html).toContain('Hello');
+    expect(html).not.toContain('Goodbye');
+    expect(download).toHaveBeenCalledTimes(1);
+    expect(download).toHaveBeenCalledWith(path);
+    expect(download).not.toHaveBeenCalledWith(secondPath);
   });
 });

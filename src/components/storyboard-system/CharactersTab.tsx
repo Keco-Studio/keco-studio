@@ -67,7 +67,7 @@ export function CharactersTab({
         <div className={styles.profileEditor}>
           <label>Name<input value={name} onChange={(event) => setName(event.target.value)} /></label>
           <label>Appearance<textarea rows={3} value={appearance} onChange={(event) => setAppearance(event.target.value)} /></label>
-          <button type="button" onClick={save}>Save profile</button><button type="button" onClick={() => setAdding(false)}>Cancel</button>
+          <button className={styles.primaryAction} data-variant="primary" type="button" onClick={save}>Save profile</button><button className={styles.secondaryAction} data-variant="secondary" type="button" onClick={() => setAdding(false)}>Cancel</button>
         </div>
       ) : null}
       <div className={styles.characterGrid} aria-label="Character designs">
@@ -82,7 +82,7 @@ export function CharactersTab({
                 <div className={styles.profileEditor}>
                   <label>Name<input value={name} onChange={(event) => setName(event.target.value)} /></label>
                   <label>Appearance<textarea rows={3} value={appearance} onChange={(event) => setAppearance(event.target.value)} /></label>
-                  <button type="button" onClick={save}>Save profile</button><button type="button" onClick={() => setEditingId(null)}>Cancel</button>
+                  <button className={styles.primaryAction} data-variant="primary" type="button" onClick={save}>Save profile</button><button className={styles.secondaryAction} data-variant="secondary" type="button" onClick={() => setEditingId(null)}>Cancel</button>
                 </div>
               ) : (
                 <>

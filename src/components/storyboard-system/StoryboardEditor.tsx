@@ -236,6 +236,8 @@ export function StoryboardEditor({ initialStoryboard, userId }: {
         /> : null}
         {tab === 'shots' ? <ShotScriptTab
           content={history.value}
+          storyboardId={initialStoryboard.id}
+          revision={revision}
           onChange={change}
           onUndo={history.undo}
           onRedo={history.redo}

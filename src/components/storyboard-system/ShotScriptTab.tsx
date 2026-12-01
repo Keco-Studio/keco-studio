@@ -7,6 +7,7 @@ import {
   type StoryboardContent,
   type StoryboardShot,
 } from '@/lib/storyboard-system/schema';
+import { InlineShotPreview } from './InlineShotPreview';
 import styles from './StoryboardEditor.module.css';
 
 const movementLabels: Record<StoryboardShot['cameraMovement'], string> = {
@@ -26,6 +27,8 @@ const effectLabels: Record<StoryboardShot['effects'][number], string> = {
 
 export function ShotScriptTab({
   content,
+  storyboardId,
+  revision,
   onChange,
   onUndo,
   onRedo,
@@ -39,6 +42,8 @@ export function ShotScriptTab({
   templateControls,
 }: {
   content: StoryboardContent;
+  storyboardId: string;
+  revision: number;
   onChange: (content: StoryboardContent) => void;
   onUndo: () => void;
   onRedo: () => void;
@@ -161,6 +166,7 @@ export function ShotScriptTab({
             <div><h3>{shot.artwork ? 'Scene artwork ready' : 'Generate scene artwork · PixelLab'}</h3><p>Illustrates the selected shot. Existing art remains if generation fails.</p></div>
             <button type="button" disabled={busyKey === shot.id} onClick={() => onGenerateArtwork(shot.id)}>{busyKey === shot.id ? 'Generating…' : shot.artwork ? 'Regenerate artwork' : 'Generate artwork'}</button>
           </div>
+          <InlineShotPreview storyboardId={storyboardId} shotId={shot.id} revision={revision} />
         </div>
       )}
     </section>

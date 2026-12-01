@@ -67,7 +67,13 @@ function renderEditor() {
 describe('Storyboard editor', () => {
   beforeEach(() => {
     window.localStorage.clear();
-    global.fetch = jest.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+    global.fetch = jest.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url).includes('/export?shotId=')) {
+        return {
+          ok: true,
+          text: async () => '<!doctype html><title>selected shot</title>',
+        } as Response;
+      }
       const body = init?.body ? JSON.parse(String(init.body)) : {};
       if (body.action) {
         return { ok: true, json: async () => ({ storyboard: { ...row, revision: 3, content: row.content } }) } as Response;
@@ -131,7 +137,16 @@ describe('Storyboard editor', () => {
     });
   });
 
-  it('edits a shot, preserves ordered effects, and supports undo and redo', () => {
+  it('presents profile save as the primary action and cancel as the secondary action', () => {
+    renderEditor();
+    fireEvent.click(screen.getByRole('tab', { name: 'Characters' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit profile' }));
+
+    expect(screen.getByRole('button', { name: 'Save profile' }).getAttribute('data-variant')).toBe('primary');
+    expect(screen.getByRole('button', { name: 'Cancel' }).getAttribute('data-variant')).toBe('secondary');
+  });
+
+  it('edits a shot, preserves ordered effects, and supports undo and redo', async () => {
     renderEditor();
     fireEvent.click(screen.getByRole('tab', { name: 'Shot Script' }));
 
@@ -150,6 +165,7 @@ describe('Storyboard editor', () => {
     expect((screen.getByLabelText('Dialogue') as HTMLTextAreaElement).value).toBe('Someone knocks.');
     fireEvent.click(screen.getByRole('button', { name: 'Redo' }));
     expect((screen.getByLabelText('Dialogue') as HTMLTextAreaElement).value).toBe('A louder knock.');
+    await screen.findByTitle('Current shot preview');
   });
 
   it('opens full preview as an overlay and closes back to editing', () => {
@@ -161,5 +177,22 @@ describe('Storyboard editor', () => {
     expect(screen.getAllByRole('tab')).toHaveLength(3);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close preview' }));
     expect(screen.queryByRole('dialog', { name: 'Storyboard preview' })).toBeNull();
+  });
+
+  it('renders the selected shot as an inline playable HTML preview and can replay it', async () => {
+    renderEditor();
+    fireEvent.click(screen.getByRole('tab', { name: 'Shot Script' }));
+
+    expect(screen.getByRole('heading', { name: 'Live shot preview' })).toBeTruthy();
+    const frame = await screen.findByTitle('Current shot preview');
+    expect(frame.getAttribute('srcdoc')).toContain('<title>selected shot</title>');
+    await waitFor(() => expect(global.fetch).toHaveBeenCalledWith(
+      `/api/storyboards/${row.id}/export?shotId=a`,
+      expect.objectContaining({ cache: 'no-store' }),
+    ));
+
+    const firstFrame = frame;
+    fireEvent.click(screen.getByRole('button', { name: 'Replay shot preview' }));
+    expect(await screen.findByTitle('Current shot preview')).not.toBe(firstFrame);
   });
 });

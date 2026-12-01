@@ -17,18 +17,37 @@ function safeFilename(name: string) {
 }
 
 export const GET = withAuth(async function GET(
-  _request: NextRequest,
+  request: NextRequest,
   { params }: Context,
   { supabase },
 ) {
   try {
     const storyboardId = uuid.parse((await params).storyboardId);
     const storyboard = await getStoryboard(supabase, storyboardId);
+    const shotIdResult = z.string().min(1).max(200).optional().safeParse(
+      request.nextUrl.searchParams.get('shotId') ?? undefined,
+    );
+    if (!shotIdResult.success) {
+      return NextResponse.json({ error: 'Invalid shot id' }, { status: 400 });
+    }
+    const shotId = shotIdResult.data;
+    const selectedShot = shotId
+      ? storyboard.content.shots.find((shot) => shot.id === shotId)
+      : undefined;
+    if (shotId && !selectedShot) {
+      return NextResponse.json({ error: 'Shot not found' }, { status: 404 });
+    }
+    const visibleCharacterIds = new Set(selectedShot?.visibleCharacterIds ?? []);
+    const content = selectedShot ? {
+      ...storyboard.content,
+      characters: storyboard.content.characters.filter((character) => visibleCharacterIds.has(character.id)),
+      shots: [{ ...selectedShot, branches: [] }],
+    } : storyboard.content;
     const references = new Map<string, string>();
-    for (const character of storyboard.content.characters) {
+    for (const character of content.characters) {
       if (character.reference) references.set(character.reference.path, character.reference.mimeType);
     }
-    for (const shot of storyboard.content.shots) {
+    for (const shot of content.shots) {
       if (shot.artwork) references.set(shot.artwork.path, shot.artwork.mimeType);
       if (shot.backdrop) references.set(shot.backdrop.path, shot.backdrop.mimeType);
     }
@@ -47,7 +66,7 @@ export const GET = withAuth(async function GET(
       assetDataUrls.set(path, `data:${mimeType};base64,${bytes.toString('base64')}`);
     }
 
-    const html = renderStoryboardHtml(storyboard.content, { assetDataUrls });
+    const html = renderStoryboardHtml(content, { assetDataUrls });
     return new NextResponse(html, {
       headers: {
         'content-type': 'text/html; charset=utf-8',
