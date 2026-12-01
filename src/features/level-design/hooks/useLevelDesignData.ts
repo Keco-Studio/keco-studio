@@ -47,6 +47,7 @@ export function useLevelDesignData(projectId: string, draftId: string) {
 
   return {
     service,
+    userId,
     projects,
     role,
     drafts,

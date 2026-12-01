@@ -34,6 +34,7 @@ describe('Keco 101 product navigation', () => {
       simulation: false,
       script: false,
       createMap: false,
+      levelDesign: false,
       gameDesignSystem: false,
       keco101: true,
       kecoAdmin: false,
