@@ -1,0 +1,114 @@
+.workspace {
+  --level-ink: #20212b;
+  --level-muted: #737584;
+  --level-line: #e3e4ea;
+  --level-purple: #6d5bd0;
+  display: grid;
+  grid-template-columns: 248px minmax(0, 1fr);
+  min-height: calc(100vh - 60px);
+  color: var(--level-ink);
+  background: #f6f7f9;
+}
+
+.sidebar {
+  padding: 28px 22px;
+  border-right: 1px solid var(--level-line);
+  background: #fff;
+}
+
+.sidebar h1 {
+  margin: 28px 0 4px;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.sidebar p {
+  margin: 0;
+  color: var(--level-muted);
+  font-size: 13px;
+}
+
+.identity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.identityMark {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border: 1px solid #cac6e8;
+  border-radius: 8px;
+  color: var(--level-purple);
+  background: #f4f2ff;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.identityRule {
+  width: 52px;
+  height: 1px;
+  background: repeating-linear-gradient(90deg, #aaa3d8 0 4px, transparent 4px 8px);
+}
+
+.editor {
+  display: grid;
+  min-width: 0;
+  place-items: center;
+  padding: 48px;
+  background-color: #f7f8fa;
+  background-image:
+    linear-gradient(#e9eaf0 1px, transparent 1px),
+    linear-gradient(90deg, #e9eaf0 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+
+.emptyCard {
+  width: min(440px, 100%);
+  padding: 36px;
+  border: 1px solid var(--level-line);
+  border-radius: 12px;
+  background: rgb(255 255 255 / 94%);
+  box-shadow: 0 18px 48px rgb(35 36 49 / 8%);
+}
+
+.emptyEyebrow {
+  color: var(--level-purple);
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+}
+
+.emptyCard h2 {
+  margin: 10px 0 8px;
+  font-size: clamp(24px, 3vw, 34px);
+  font-weight: 700;
+  letter-spacing: -0.035em;
+}
+
+.emptyCard p {
+  max-width: 34ch;
+  margin: 0;
+  color: var(--level-muted);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+@media (max-width: 760px) {
+  .workspace {
+    grid-template-columns: 1fr;
+  }
+
+  .sidebar {
+    display: none;
+  }
+
+  .editor {
+    padding: 24px;
+  }
+}
