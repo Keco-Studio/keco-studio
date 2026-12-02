@@ -198,6 +198,22 @@
   white-space: nowrap;
 }
 
+.toolbar button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.toolbar button svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentcolor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.7;
+}
+
 .pageTabActive {
   border-color: #b5ace8 !important;
   color: #4f3fbd !important;
@@ -243,6 +259,20 @@
   grid-row: 3;
   grid-template-columns: 116px minmax(0, 1fr) 230px;
   min-height: 0;
+}
+
+.workAreaFull {
+  grid-template-columns: 116px minmax(0, 1fr);
+}
+
+.workAreaWithInspector {
+  grid-template-columns: 116px minmax(0, 1fr) 230px;
+}
+
+.brushPreview {
+  fill: rgb(109 91 208 / 24%);
+  stroke: #6d5bd0;
+  stroke-width: 1;
 }
 
 .recoveryBanner {

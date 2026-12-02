@@ -9,7 +9,7 @@ type Props = { scene: LevelDesignSceneV1; selectionIds: string[]; readOnly: bool
 export function LevelDesignInspector(props: Props) {
   const selected = props.scene.elements.filter((element) => props.selectionIds.includes(element.id));
   const first = selected[0];
-  if (!first) return <aside className={styles.inspector} aria-label="Properties"><h2>Page</h2><dl><dt>Terrain blocks</dt><dd>{props.scene.elements.filter((e) => e.kind === 'terrain').length}</dd><dt>Markers & notes</dt><dd>{props.scene.elements.filter((e) => e.layer === 'markers').length}</dd></dl></aside>;
+  if (!first) return null;
   const patch = (value: Record<string, unknown>) => props.onCommand({ type: 'update', ids: props.selectionIds, patch: value });
   return <aside className={styles.inspector} aria-label="Properties"><h2>{selected.length > 1 ? `${selected.length} selected` : first.kind === 'terrain' ? 'Terrain block' : first.kind === 'marker' ? 'Marker' : 'Text label'}</h2>
     {first.kind === 'terrain' ? <><label>Traversal<select value={first.traversal} disabled={props.readOnly} onChange={(event) => patch({ traversal: event.target.value })}><option value="neutral">Neutral</option><option value="passable">Passable</option><option value="blocked">Blocked</option><option value="conditional">Conditional</option></select></label><label>Notes<textarea maxLength={500} value={first.notes} disabled={props.readOnly} onChange={(event) => patch({ notes: event.target.value })} /></label></> : null}

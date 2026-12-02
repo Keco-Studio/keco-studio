@@ -11,6 +11,7 @@ export type LevelElementPatch = Partial<Omit<LevelElement, 'id' | 'kind' | 'laye
 
 export type LevelDesignCommand =
   | { type: 'add'; element: LevelElement }
+  | { type: 'add-many'; elements: LevelElement[] }
   | { type: 'move'; ids: string[]; dx: number; dy: number }
   | { type: 'resize'; id: string; x: number; y: number; width: number; height: number }
   | { type: 'update'; ids: string[]; patch: LevelElementPatch }
@@ -40,6 +41,16 @@ export function applyLevelDesignCommand(
     const parsed = LevelElementSchema.safeParse(command.element);
     if (!parsed.success || scene.layers[parsed.data.layer].locked) return scene;
     return { ...scene, elements: [...scene.elements, parsed.data] };
+  }
+
+  if (command.type === 'add-many') {
+    const additions = command.elements.filter((element) => {
+      if (scene.elements.some((existing) => existing.id === element.id)) return false;
+      const parsed = LevelElementSchema.safeParse(element);
+      return parsed.success && !scene.layers[parsed.data.layer].locked;
+    });
+    if (!additions.length) return scene;
+    return { ...scene, elements: [...scene.elements, ...additions] };
   }
 
   if (command.type === 'set-layer') {

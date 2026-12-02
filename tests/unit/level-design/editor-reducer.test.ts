@@ -33,6 +33,13 @@ describe('Level Design editor reducer', () => {
     expect(duplicate).toBe(added);
   });
 
+  it('adds a brush stroke as one history command', () => {
+    const second = { ...block, id: '16730d5d-b16c-4db0-ae4f-6635cdd2d9ef', x: 32 };
+    const result = apply({ type: 'add-many', elements: [block, second] });
+
+    expect(result.elements).toEqual([block, second]);
+  });
+
   it('moves terrain on the grid and clamps it inside the page', () => {
     const scene = apply({ type: 'add', element: block });
     const moved = applyLevelDesignCommand(scene, {
