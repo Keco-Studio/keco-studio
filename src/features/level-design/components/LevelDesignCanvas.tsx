@@ -34,6 +34,7 @@ export function LevelDesignCanvas(props: Props) {
   const [preview, setPreview] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
   const [dragDelta, setDragDelta] = useState<Point>({ x: 0, y: 0 });
   const [brushPreview, setBrushPreview] = useState<Point[]>([]);
+  const [cursorPoint, setCursorPoint] = useState<Point | null>(null);
   const point = (event: ReactPointerEvent<SVGSVGElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
     return screenToScenePoint(
@@ -77,6 +78,7 @@ export function LevelDesignCanvas(props: Props) {
     if (props.readOnly) return;
     event.currentTarget.setPointerCapture?.(event.pointerId);
     const position = point(event);
+    setCursorPoint(position);
     if (props.activeTool === 'brush') {
       brushCells.current.clear();
       brushLast.current = position;
@@ -104,20 +106,19 @@ export function LevelDesignCanvas(props: Props) {
     } else if (props.activeTool === 'select') props.onSelectionChange([]);
   };
   const pointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
+    const current = point(event);
+    setCursorPoint(current);
     if (drag.current) {
-      const current = point(event);
       dragDeltaRef.current = { x: current.x - drag.current.start.x, y: current.y - drag.current.start.y };
       setDragDelta(dragDeltaRef.current);
       return;
     }
     if (brushLast.current) {
-      const current = point(event);
       addBrushLine(brushLast.current, current);
       brushLast.current = current;
       return;
     }
     if (!start.current) return;
-    const current = point(event);
     const x = snapped(Math.min(start.current.x, current.x));
     const y = snapped(Math.min(start.current.y, current.y));
     const width = Math.max(props.scene.grid.size, snapped(Math.abs(current.x - start.current.x)));
@@ -156,7 +157,7 @@ export function LevelDesignCanvas(props: Props) {
   };
   const visible = (element: LevelElement) => props.scene.layers[element.layer].visible;
   return (
-    <svg data-testid="level-design-canvas" className={styles.canvas} viewBox={`0 0 ${props.scene.size.width} ${props.scene.size.height}`} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onDoubleClick={() => props.onToolChange('select')}>
+    <svg data-testid="level-design-canvas" className={styles.canvas} viewBox={`0 0 ${props.scene.size.width} ${props.scene.size.height}`} preserveAspectRatio="none" onPointerEnter={(event) => setCursorPoint(point(event))} onPointerLeave={() => setCursorPoint(null)} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onDoubleClick={() => props.onToolChange('select')}>
       <defs><pattern id="level-grid" width={props.scene.grid.size} height={props.scene.grid.size} patternUnits="userSpaceOnUse"><path d={`M ${props.scene.grid.size} 0 L 0 0 0 ${props.scene.grid.size}`} fill="none" stroke="#dfe2e8" strokeWidth="1" /></pattern></defs>
       <rect width="100%" height="100%" fill="#fbfcfd" />
       <g transform={`translate(${props.scene.viewport.panX ?? 0} ${props.scene.viewport.panY ?? 0}) scale(${props.scene.viewport.zoom ?? 1})`}>
@@ -171,6 +172,14 @@ export function LevelDesignCanvas(props: Props) {
         })}
         {brushPreview.map((cell) => <rect key={cellKey(cell.x, cell.y)} className={styles.brushPreview} x={cell.x} y={cell.y} width={props.scene.grid.size} height={props.scene.grid.size} />)}
         {preview ? <rect className={styles.previewRect} x={preview.x} y={preview.y} width={preview.width} height={preview.height} /> : null}
+        {cursorPoint ? <g data-testid="level-design-tool-cursor" data-tool={props.activeTool} className={styles.toolCursor} transform={`translate(${cursorPoint.x} ${cursorPoint.y})`} pointerEvents="none">
+          {props.activeTool === 'select' ? <path d="M-10-12 9 0 2 2 7 10 3 12-2 4-8 9Z" /> : null}
+          {props.activeTool === 'brush' ? <path d="m-8 7 4-4m-1-7 8 8m-5-10 10 10m-4-2 4 4-3 3-4-4Z" /> : null}
+          {props.activeTool === 'rectangle' ? <rect x="-11" y="-9" width="22" height="18" /> : null}
+          {props.activeTool === 'eraser' ? <path d="m-8-7 7-5 10 10-7 7h-7l-5-5 2-2Zm4 9 5-5" /> : null}
+          {props.activeTool === 'label' ? <text x="-7" y="7">T</text> : null}
+          {props.activeTool.startsWith('marker:') ? <><circle r="9" /><path d="M-13 0h26M0-13v26" /></> : null}
+        </g> : null}
       </g>
     </svg>
   );

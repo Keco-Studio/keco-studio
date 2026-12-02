@@ -5,12 +5,16 @@
   --level-purple: #6d5bd0;
   display: grid;
   grid-template-columns: 248px minmax(0, 1fr);
-  min-height: calc(100vh - 60px);
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
   color: var(--level-ink);
   background: #f6f7f9;
 }
 
 .sidebar {
+  min-height: 0;
+  overflow-y: auto;
   padding: 28px 22px;
   border-right: 1px solid var(--level-line);
   background: #fff;
@@ -145,8 +149,8 @@
 .editor {
   display: grid;
   min-width: 0;
-  place-items: center;
-  padding: 48px;
+  place-items: stretch;
+  padding: 0;
   background-color: #f7f8fa;
   background-image:
     linear-gradient(#e9eaf0 1px, transparent 1px),
@@ -158,8 +162,8 @@
   display: grid;
   grid-template-rows: auto auto minmax(0, 1fr);
   width: 100%;
-  height: calc(100vh - 60px);
-  min-height: 560px;
+  height: 100%;
+  min-height: 0;
   overflow: hidden;
   background: #fff;
 }
@@ -261,10 +265,6 @@
   min-height: 0;
 }
 
-.workAreaFull {
-  grid-template-columns: 116px minmax(0, 1fr);
-}
-
 .workAreaWithInspector {
   grid-template-columns: 116px minmax(0, 1fr) 230px;
 }
@@ -340,19 +340,21 @@
   min-width: 0;
   min-height: 0;
   overflow: auto;
-  padding: 24px;
+  padding: 0;
   background: #eef0f4;
 }
 
 .canvas {
   display: block;
   width: 100%;
-  min-width: 720px;
-  aspect-ratio: 16 / 9;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  box-sizing: border-box;
   border: 1px solid #d8dae2;
   background: #fbfcfd;
-  box-shadow: 0 14px 36px rgb(35 36 49 / 10%);
   touch-action: none;
+  cursor: none;
 }
 
 .previewRect {
@@ -392,6 +394,34 @@
   gap: 9px;
   margin: 0;
   font-size: 12px;
+}
+
+.inspectorHint {
+  margin: 22px 0 0;
+  color: var(--level-muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.toolCursor {
+  fill: #fff;
+  stroke: #3f347c;
+  stroke-width: 2;
+  filter: drop-shadow(0 1px 2px rgb(32 33 43 / 30%));
+}
+
+.toolCursor text {
+  fill: #3f347c;
+  stroke: none;
+  font-size: 16px;
+  font-weight: 800;
+  text-anchor: middle;
+}
+
+.toolCursor circle,
+.toolCursor path,
+.toolCursor rect {
+  vector-effect: non-scaling-stroke;
 }
 
 .inspector dt { color: var(--level-muted); }
@@ -447,16 +477,41 @@
   }
 
   .editor {
-    padding: 24px;
+    padding: 0;
+  }
+
+  .workArea {
+    grid-template-columns: 88px minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+    overflow: auto;
+  }
+
+  .toolRail {
+    grid-column: 1;
+    grid-row: 1;
+    padding-inline: 8px;
+  }
+
+  .canvasWrap {
+    grid-column: 2;
+    grid-row: 1;
+    min-height: 280px;
+  }
+
+  .inspector {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    border-top: 1px solid var(--level-line);
+    border-left: 0;
   }
 }
 
 @media (max-width: 1100px) {
   .workArea {
-    grid-template-columns: 104px minmax(0, 1fr);
+    grid-template-columns: 96px minmax(0, 1fr) 208px;
   }
 
   .inspector {
-    display: none;
+    display: block;
   }
 }

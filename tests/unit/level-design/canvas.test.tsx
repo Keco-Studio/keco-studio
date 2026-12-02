@@ -135,4 +135,42 @@ describe('Level Design SVG canvas', () => {
 
     expect(onCommand).toHaveBeenCalledWith({ type: 'move', ids: [block.id], dx: 64, dy: 32 });
   });
+
+  it('shows the active tool cursor while the pointer is inside the canvas', () => {
+    render(<LevelDesignCanvas
+      scene={createEmptyLevelDesignScene()}
+      activeTool="brush"
+      selectionIds={[]}
+      readOnly={false}
+      onCommand={jest.fn()}
+      onSelectionChange={jest.fn()}
+      onToolChange={jest.fn()}
+    />);
+    const canvas = screen.getByTestId('level-design-canvas');
+
+    fireEvent.pointerEnter(canvas, { clientX: 64, clientY: 64, pointerId: 1 });
+    fireEvent.pointerMove(canvas, { clientX: 96, clientY: 96, pointerId: 1 });
+
+    expect(screen.getByTestId('level-design-tool-cursor').getAttribute('data-tool')).toBe('brush');
+  });
+
+  it('hides the active tool cursor after leaving the canvas', () => {
+    render(<LevelDesignCanvas
+      scene={createEmptyLevelDesignScene()}
+      activeTool="eraser"
+      selectionIds={[]}
+      readOnly={false}
+      onCommand={jest.fn()}
+      onSelectionChange={jest.fn()}
+      onToolChange={jest.fn()}
+    />);
+    const canvas = screen.getByTestId('level-design-canvas');
+
+    fireEvent.pointerMove(canvas, { clientX: 64, clientY: 64, pointerId: 1 });
+    expect(screen.getByTestId('level-design-tool-cursor')).toBeTruthy();
+
+    fireEvent.pointerLeave(canvas, { pointerId: 1 });
+
+    expect(screen.queryByTestId('level-design-tool-cursor')).toBeNull();
+  });
 });
