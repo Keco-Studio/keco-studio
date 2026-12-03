@@ -13,7 +13,8 @@ concurrency:
 jobs:
   production-acceptance:
     if: github.repository == 'Keco-Studio/keco-studio' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    # Keep the browser installer on an OS supported by the pinned Playwright.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       NEXT_PUBLIC_SUPABASE_URL: https://lulrcirmwwvvnupmwqcq.supabase.co

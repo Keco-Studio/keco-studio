@@ -9,7 +9,9 @@ on:
 jobs:
   test:
     timeout-minutes: 60
-    runs-on: ubuntu-latest
+    # Playwright 1.57 supports Ubuntu 24.04, while ubuntu-latest may advance
+    # to a newer image before Playwright publishes matching browser deps.
+    runs-on: ubuntu-24.04
     if: github.repository == 'Keco-Studio/keco-studio'
     strategy:
       fail-fast: false

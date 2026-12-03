@@ -14,6 +14,10 @@ const playwrightWorkflow = readFileSync(
   path.join(repoRoot, '.github/workflows/playwright.yml'),
   'utf8'
 );
+const productionMcpWorkflow = readFileSync(
+  path.join(repoRoot, '.github/workflows/mcp-account-connections-production.yml'),
+  'utf8'
+);
 
 function getWorkflowJob(
   source: string,
@@ -128,6 +132,13 @@ describe('CI workflow gates', () => {
 
     expect(preflight).toBeGreaterThan(-1);
     expect(playwright).toBeGreaterThan(preflight);
+  });
+
+  it('pins browser-installing jobs to a Playwright-supported Ubuntu runner', () => {
+    expect(playwrightWorkflow).toContain('runs-on: ubuntu-24.04');
+    expect(productionMcpWorkflow).toContain('runs-on: ubuntu-24.04');
+    expect(playwrightWorkflow).not.toContain('runs-on: ubuntu-latest');
+    expect(productionMcpWorkflow).not.toContain('runs-on: ubuntu-latest');
   });
 
   it('deploys MCP before Vercel and synchronizes the production codec secret', () => {
