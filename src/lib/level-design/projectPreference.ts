@@ -2,6 +2,7 @@ import {
   readActiveProjectPreference,
   writeActiveProjectPreference,
 } from '@/lib/projects/activeProjectPreference';
+import { isUuid } from '@/lib/utils/uuid';
 
 export type LevelDesignProjectPreference = {
   projectId: string;
@@ -24,13 +25,13 @@ export function writeLevelDesignProjectPreference(preference: LevelDesignProject
 
 export function readLevelDesignProjectPreference(): LevelDesignProjectPreference | null {
   const activeProject = readActiveProjectPreference();
-  if (activeProject) return activeProject;
+  if (activeProject && isUuid(activeProject.projectId)) return activeProject;
   if (typeof window === 'undefined') return null;
   try {
     const parsed = JSON.parse(
       window.localStorage.getItem(STORAGE_KEY) ?? 'null',
     ) as LevelDesignProjectPreference | null;
-    return parsed?.projectId && parsed.projectName ? parsed : null;
+    return parsed?.projectName && isUuid(parsed.projectId) ? parsed : null;
   } catch {
     return null;
   }

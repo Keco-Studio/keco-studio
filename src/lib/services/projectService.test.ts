@@ -9,7 +9,58 @@ jest.mock('./authorizationService', () => ({
   getCurrentUserId: jest.fn(),
 }));
 
-import { createBlankProject, createProject } from './projectService';
+import { createBlankProject, createProject, listProjects } from './projectService';
+
+describe('listProjects', () => {
+  it('refreshes an expired session and retries the collaborator query once', async () => {
+    const project = {
+      id: '11111111-1111-4111-8111-111111111111',
+      owner_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      name: 'Tactics',
+      description: null,
+      genres: [],
+      design_philosophies: [],
+      created_at: '2026-11-13T00:00:00.000Z',
+      updated_at: '2026-11-13T00:00:00.000Z',
+    };
+    const collaboratorResults = [
+      { data: null, error: { code: 'PGRST301', message: 'JWT expired' } },
+      { data: [{ project_id: project.id }], error: null },
+    ];
+    const collaboratorQuery = () => ({
+      select: () => ({
+        eq: () => ({
+          not: jest.fn().mockResolvedValue(collaboratorResults.shift()),
+        }),
+      }),
+    });
+    const projectQuery = {
+      select: () => ({
+        in: () => ({
+          order: jest.fn().mockResolvedValue({ data: [project], error: null }),
+        }),
+      }),
+    };
+    const from = jest.fn((table: string) => (
+      table === 'project_collaborators' ? collaboratorQuery() : projectQuery
+    ));
+    const refreshSession = jest.fn().mockResolvedValue({ data: { session: {} }, error: null });
+    const supabase = { from, auth: { refreshSession } } as unknown as SupabaseClient;
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    try {
+      await expect(listProjects(supabase, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'))
+        .resolves.toEqual([project]);
+
+      expect(refreshSession).toHaveBeenCalledTimes(1);
+      expect(from).toHaveBeenCalledWith('project_collaborators');
+      expect(from).toHaveBeenCalledTimes(3);
+      expect(consoleError).not.toHaveBeenCalled();
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
+});
 
 describe('createBlankProject', () => {
   beforeEach(() => verifyProjectCreation.mockReset().mockResolvedValue(undefined));

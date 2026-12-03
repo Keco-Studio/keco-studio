@@ -52,7 +52,16 @@ export function LevelDesignWorkspace() {
     flush: autosave.flush,
   });
 
-  useEffect(() => { if (!projectId && projects[0]) setProjectId(projects[0].id); }, [projectId, projects]);
+  useEffect(() => {
+    if (!data.projects.data || projects.some((project) => project.id === projectId)) return;
+    const fallback = projects[0];
+    setProjectId(fallback?.id ?? '');
+    setDraftId('');
+    setPageId('');
+    if (fallback) {
+      writeLevelDesignProjectPreference({ projectId: fallback.id, projectName: fallback.name });
+    }
+  }, [data.projects.data, projectId, projects]);
   useEffect(() => { if (projectId && !drafts.some((draft) => draft.id === draftId)) setDraftId(drafts[0]?.id ?? ''); }, [projectId, draftId, drafts]);
   useEffect(() => { if (activePage) { setPageId(activePage.id); setHistory(createEditorHistory(activePage.scene)); setSelectionIds([]); } else { setPageId(''); setHistory(null); } }, [activePage?.id]);
   useEffect(() => {
@@ -79,7 +88,7 @@ export function LevelDesignWorkspace() {
   return <main className={styles.workspace} data-testid="level-design-workspace">
     <DraftSidebar projects={projects} projectId={projectId} drafts={drafts} activeDraftId={draftId} readOnly={data.readOnly} onProjectChange={(id) => void selectProject(id)} onSelectDraft={async (id) => { if (await autosave.flush()) setDraftId(id); }} onCreateDraft={async (name) => { if (!(await autosave.flush())) return; const result = await data.createDraft.mutateAsync({ name }); setDraftId(result.draft.id); setPageId(result.page.id); }} onRenameDraft={renameDraft} onDeleteDraft={deleteDraft} />
     <section className={styles.editor} aria-label="Level design editor">
-      {!draftId ? <div className={styles.emptyCard}><span className={styles.emptyEyebrow}>No draft open</span><h2>Create a level draft</h2><p>Block out terrain, markers, and notes across multiple level pages.</p></div> : history && activePage ? <div className={styles.editorShell}>
+      {!draftId ? null : history && activePage ? <div className={styles.editorShell}>
         <PageStrip pages={pages} activePageId={activePage.id} readOnly={data.readOnly} onSelectPage={async (id) => { if (await autosave.flush()) setPageId(id); }} onCreatePage={async () => { if (!(await autosave.flush())) return; const page = await data.createPage.mutateAsync({}); setPageId(page.id); }} onDuplicatePage={async (id) => { if (!(await autosave.flush())) return; const page = await data.duplicatePage.mutateAsync(id); setPageId(page.id); }} onRenamePage={renamePage} onDeletePage={deletePage} onReorderPages={(ids) => data.reorderPages.mutate(ids)} />
         <LevelDesignToolbar tool={tool} readOnly={data.readOnly} canUndo={history.canUndo} canRedo={history.canRedo} gridVisible={history.scene.grid.visible} saveStatus={saveStatus} onToolChange={setTool} onUndo={() => { const next = history.undo(); setHistory(next); autosave.update(next.scene); }} onRedo={() => { const next = history.redo(); setHistory(next); autosave.update(next.scene); }} onGridChange={(visible) => command({ type: 'set-grid-visible', visible })} onSave={() => void autosave.flush()} exportStatus={exporter.status} onExportCurrent={() => void exporter.exportCurrent()} onExportAll={() => void exporter.exportAll()} />
         {recovery ? <RecoveryDialog mode="recovery" onRestore={() => { const next = createEditorHistory(recovery.scene); setHistory(next); autosave.update(next.scene); setRecovery(null); }} onDiscard={() => { clearLevelDesignRecovery(recoveryKey); setRecovery(null); }} /> : autosave.conflict ? <RecoveryDialog mode="conflict" onRestore={() => void (async () => { const page = await data.createPage.mutateAsync({ name: `${activePage.name} (recovered)` }); await data.service.savePage({ pageId: page.id, expectedRevision: page.revision, scene: history.scene }); autosave.discard(); setPageId(page.id); })()} onDiscard={() => void (async () => { autosave.discard(); const refreshed = await data.detail.refetch(); const serverPage = refreshed.data?.pages.find((page) => page.id === activePage.id); if (serverPage) setHistory(createEditorHistory(serverPage.scene)); })()} /> : null}

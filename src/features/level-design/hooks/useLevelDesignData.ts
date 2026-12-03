@@ -4,6 +4,7 @@ import { useMemo } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSupabase } from '@/lib/SupabaseContext';
 import { useAuth } from '@/lib/contexts/AuthContext';
+import { isUuid } from '@/lib/utils/uuid';
 import { createLevelDesignService } from '../services/levelDesignService';
 
 export function useLevelDesignData(projectId: string, draftId: string) {
@@ -12,6 +13,8 @@ export function useLevelDesignData(projectId: string, draftId: string) {
   const queryClient = useQueryClient();
   const service = useMemo(() => createLevelDesignService(supabase), [supabase]);
   const userId = userProfile?.id ?? '';
+  const hasProjectId = isUuid(projectId);
+  const hasDraftId = isUuid(draftId);
   const projectKey = ['level-design', 'project', projectId] as const;
 
   const projects = useQuery({
@@ -23,17 +26,17 @@ export function useLevelDesignData(projectId: string, draftId: string) {
   const role = useQuery({
     queryKey: ['level-design', 'role', projectId, userId],
     queryFn: () => service.getProjectRole(projectId, userId),
-    enabled: Boolean(projectId && userId),
+    enabled: Boolean(hasProjectId && userId),
   });
   const drafts = useQuery({
     queryKey: [...projectKey, 'drafts'],
     queryFn: () => service.listDrafts(projectId),
-    enabled: Boolean(projectId),
+    enabled: hasProjectId,
   });
   const detail = useQuery({
     queryKey: [...projectKey, 'draft', draftId],
     queryFn: () => service.loadDraft(draftId),
-    enabled: Boolean(draftId),
+    enabled: hasDraftId,
   });
   const invalidate = () => queryClient.invalidateQueries({ queryKey: projectKey });
   const createDraft = useMutation({ mutationFn: ({ name }: { name: string }) => service.createDraft(projectId, name), onSuccess: invalidate });
