@@ -8,7 +8,9 @@ on:
 
 jobs:
   test:
-    timeout-minutes: 60
+    # Cold browser caches can take close to an hour on the Playwright CDN;
+    # leave enough time for installation plus the actual test shard.
+    timeout-minutes: 120
     # Playwright 1.57 supports Ubuntu 24.04, while ubuntu-latest may advance
     # to a newer image before Playwright publishes matching browser deps.
     runs-on: ubuntu-24.04

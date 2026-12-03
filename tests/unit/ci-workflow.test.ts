@@ -141,6 +141,12 @@ describe('CI workflow gates', () => {
     expect(productionMcpWorkflow).not.toContain('runs-on: ubuntu-latest');
   });
 
+  it('allows a cold Playwright browser cache to finish before timing out', () => {
+    const playwrightJob = getWorkflowJob(playwrightWorkflow, 'test');
+    expect(playwrightJob).toContain('timeout-minutes: 120');
+    expect(playwrightJob).not.toContain('timeout-minutes: 60');
+  });
+
   it('deploys MCP before Vercel and synchronizes the production codec secret', () => {
     expect(deployMcpFunctionJob).toContain('github.event_name == \'push\'');
     expect(deployMcpFunctionJob).toContain(
