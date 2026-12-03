@@ -12,7 +12,7 @@ const scene: LevelDesignSceneV1 = {
   ...createEmptyLevelDesignScene(),
   elements: [
     { id: '00000000-0000-4000-8000-000000000001', kind: 'terrain', layer: 'terrain', x: 32, y: 32, zIndex: 0, width: 96, height: 64, traversal: 'blocked', notes: '' },
-    { id: '00000000-0000-4000-8000-000000000002', kind: 'marker', layer: 'markers', x: 160, y: 96, zIndex: 1, markerType: 'npc', name: 'NPC <小林>', notes: '' },
+    { id: '00000000-0000-4000-8000-000000000002', kind: 'marker', layer: 'markers', x: 160, y: 96, zIndex: 1, markerType: 'npc', name: 'NPC <Kobayashi>', notes: '' },
     { id: '00000000-0000-4000-8000-000000000003', kind: 'label', layer: 'markers', x: 200, y: 160, zIndex: 2, text: 'Find & open', fontSize: 18, color: '#20212b', anchor: { x: 160, y: 96 } },
   ],
 };
@@ -23,7 +23,7 @@ describe('Level Design export', () => {
 
     expect(svg).toContain('<svg');
     expect(svg).toContain('data-element-kind="terrain"');
-    expect(svg).toContain('NPC &lt;小林&gt;');
+    expect(svg).toContain('NPC &lt;Kobayashi&gt;');
     expect(svg).toContain('Find &amp; open');
     expect(svg).toContain('marker-end="url(#leader-arrow)"');
   });

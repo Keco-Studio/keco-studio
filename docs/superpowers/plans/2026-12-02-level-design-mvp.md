@@ -531,7 +531,7 @@ Expected: `jszip` appears in `dependencies` and the lockfile remains valid.
 const svg = renderSceneSvg(sceneWithEveryElement, { includeGrid: true });
 expect(svg).toContain('<svg');
 expect(svg).toContain('data-element-kind="terrain"');
-expect(svg).toContain('NPC 小林');
+expect(svg).toContain('NPC &lt;Kobayashi&gt;');
 expect(svg).toContain('marker-end="url(#leader-arrow)"');
 expect(svg).not.toContain('selection-handle');
 expect(svg).not.toContain('Hidden marker');
