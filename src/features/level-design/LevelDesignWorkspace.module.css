@@ -1,0 +1,517 @@
+.workspace {
+  --level-ink: #20212b;
+  --level-muted: #737584;
+  --level-line: #e3e4ea;
+  --level-purple: #6d5bd0;
+  display: grid;
+  grid-template-columns: 248px minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  color: var(--level-ink);
+  background: #f6f7f9;
+}
+
+.sidebar {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 28px 22px;
+  border-right: 1px solid var(--level-line);
+  background: #fff;
+}
+
+.sidebar h1 {
+  margin: 28px 0 4px;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.sidebar p {
+  margin: 0;
+  color: var(--level-muted);
+  font-size: 13px;
+}
+
+.fieldLabel {
+  display: grid;
+  gap: 6px;
+  margin-top: 24px;
+  color: var(--level-muted);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.fieldLabel select,
+.createDraftRow input,
+.inspector input,
+.inspector select,
+.inspector textarea {
+  width: 100%;
+  border: 1px solid var(--level-line);
+  border-radius: 7px;
+  background: #fff;
+  color: var(--level-ink);
+  font: inherit;
+}
+
+.fieldLabel select,
+.createDraftRow input,
+.inspector input,
+.inspector select {
+  min-height: 36px;
+  padding: 0 10px;
+}
+
+.createDraftRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 36px;
+  gap: 7px;
+  margin: 14px 0 18px;
+}
+
+.createDraftRow button,
+.draftRow button,
+.pageStrip button,
+.toolbar button,
+.toolRail button,
+.saveButton {
+  border: 1px solid var(--level-line);
+  border-radius: 7px;
+  color: var(--level-ink);
+  background: #fff;
+  cursor: pointer;
+}
+
+.createDraftRow button:disabled,
+.draftRow button:disabled,
+.pageStrip button:disabled,
+.toolbar button:disabled,
+.toolRail button:disabled,
+.saveButton:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.draftList {
+  display: grid;
+  gap: 5px;
+}
+
+.draftRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 30px 30px;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 9px;
+}
+
+.draftRowActive {
+  background: #f0edff;
+}
+
+.draftName {
+  min-width: 0;
+  overflow: hidden;
+  border-color: transparent !important;
+  background: transparent !important;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.identity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.identityMark {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border: 1px solid #cac6e8;
+  border-radius: 8px;
+  color: var(--level-purple);
+  background: #f4f2ff;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.identityRule {
+  width: 52px;
+  height: 1px;
+  background: repeating-linear-gradient(90deg, #aaa3d8 0 4px, transparent 4px 8px);
+}
+
+.editor {
+  display: grid;
+  min-width: 0;
+  place-items: stretch;
+  padding: 0;
+  background-color: #f7f8fa;
+  background-image:
+    linear-gradient(#e9eaf0 1px, transparent 1px),
+    linear-gradient(90deg, #e9eaf0 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+
+.editorShell {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background: #fff;
+}
+
+.pageStrip,
+.toolbar {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--level-line);
+  background: #fff;
+}
+
+.pageStrip {
+  justify-content: space-between;
+}
+
+.pageTabs,
+.pageActions {
+  display: flex;
+  min-width: 0;
+  gap: 5px;
+  align-items: center;
+}
+
+.pageTabs {
+  overflow-x: auto;
+}
+
+.pageStrip button,
+.toolbar button {
+  min-height: 34px;
+  padding: 0 10px;
+  white-space: nowrap;
+}
+
+.toolbar button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.toolbar button svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentcolor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.7;
+}
+
+.pageTabActive {
+  border-color: #b5ace8 !important;
+  color: #4f3fbd !important;
+  background: #f0edff !important;
+}
+
+.toolbar button[aria-pressed='true'],
+.toolRail button[aria-pressed='true'] {
+  border-color: #b5ace8;
+  color: #4f3fbd;
+  background: #f0edff;
+}
+
+.toolbarDivider {
+  width: 1px;
+  height: 24px;
+  margin: 0 3px;
+  background: var(--level-line);
+}
+
+.gridToggle {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--level-muted);
+  font-size: 12px;
+}
+
+.saveStatus {
+  margin-left: auto;
+  color: var(--level-muted);
+  font-size: 12px;
+}
+
+.saveButton {
+  border-color: var(--level-purple) !important;
+  color: #fff !important;
+  background: var(--level-purple) !important;
+}
+
+.workArea {
+  display: grid;
+  grid-row: 3;
+  grid-template-columns: 116px minmax(0, 1fr) 230px;
+  min-height: 0;
+}
+
+.workAreaWithInspector {
+  grid-template-columns: 116px minmax(0, 1fr) 230px;
+}
+
+.brushPreview {
+  fill: rgb(109 91 208 / 24%);
+  stroke: #6d5bd0;
+  stroke-width: 1;
+}
+
+.recoveryBanner {
+  display: flex;
+  z-index: 2;
+  grid-row: 3;
+  align-self: start;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-bottom: 1px solid #d8cdf9;
+  color: #403474;
+  background: #f3f0ff;
+  font-size: 12px;
+}
+
+.recoveryBanner span {
+  margin-right: auto;
+}
+
+.recoveryBanner button {
+  min-height: 30px;
+  border: 1px solid #b5ace8;
+  border-radius: 6px;
+  color: #403474;
+  background: #fff;
+  cursor: pointer;
+}
+
+.toolRail,
+.inspector {
+  overflow-y: auto;
+  padding: 14px 12px;
+  background: #fff;
+}
+
+.toolRail {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  border-right: 1px solid var(--level-line);
+}
+
+.toolRail strong {
+  margin-top: 8px;
+  color: var(--level-muted);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.toolRail button {
+  min-height: 34px;
+}
+
+.layerRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 30px 30px;
+  gap: 4px;
+  align-items: center;
+  font-size: 12px;
+}
+
+.canvasWrap {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 0;
+  background: #eef0f4;
+}
+
+.canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  box-sizing: border-box;
+  border: 1px solid #d8dae2;
+  background: #fbfcfd;
+  touch-action: none;
+  cursor: none;
+}
+
+.previewRect {
+  fill: rgb(109 91 208 / 20%);
+  stroke: var(--level-purple);
+  stroke-width: 2px;
+  stroke-dasharray: 8 5;
+}
+
+.inspector {
+  border-left: 1px solid var(--level-line);
+}
+
+.inspector h2 {
+  margin: 0 0 18px;
+  font-size: 15px;
+}
+
+.inspector label {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 14px;
+  color: var(--level-muted);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.inspector textarea {
+  min-height: 92px;
+  padding: 9px 10px;
+  resize: vertical;
+}
+
+.inspector dl {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 9px;
+  margin: 0;
+  font-size: 12px;
+}
+
+.inspectorHint {
+  margin: 22px 0 0;
+  color: var(--level-muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.toolCursor {
+  fill: #fff;
+  stroke: #3f347c;
+  stroke-width: 2;
+  filter: drop-shadow(0 1px 2px rgb(32 33 43 / 30%));
+}
+
+.toolCursor text {
+  fill: #3f347c;
+  stroke: none;
+  font-size: 16px;
+  font-weight: 800;
+  text-anchor: middle;
+}
+
+.toolCursor circle,
+.toolCursor path,
+.toolCursor rect {
+  vector-effect: non-scaling-stroke;
+}
+
+.inspector dt { color: var(--level-muted); }
+.inspector dd { margin: 0; font-weight: 700; }
+
+.workspace button:focus-visible,
+.workspace input:focus-visible,
+.workspace select:focus-visible,
+.workspace textarea:focus-visible {
+  outline: 2px solid var(--level-purple);
+  outline-offset: 2px;
+}
+
+.emptyCard {
+  width: min(440px, 100%);
+  padding: 36px;
+  border: 1px solid var(--level-line);
+  border-radius: 12px;
+  background: rgb(255 255 255 / 94%);
+  box-shadow: 0 18px 48px rgb(35 36 49 / 8%);
+}
+
+.emptyEyebrow {
+  color: var(--level-purple);
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+}
+
+.emptyCard h2 {
+  margin: 10px 0 8px;
+  font-size: clamp(24px, 3vw, 34px);
+  font-weight: 700;
+  letter-spacing: -0.035em;
+}
+
+.emptyCard p {
+  max-width: 34ch;
+  margin: 0;
+  color: var(--level-muted);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+@media (max-width: 760px) {
+  .workspace {
+    grid-template-columns: 1fr;
+  }
+
+  .sidebar {
+    display: none;
+  }
+
+  .editor {
+    padding: 0;
+  }
+
+  .workArea {
+    grid-template-columns: 88px minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+    overflow: auto;
+  }
+
+  .toolRail {
+    grid-column: 1;
+    grid-row: 1;
+    padding-inline: 8px;
+  }
+
+  .canvasWrap {
+    grid-column: 2;
+    grid-row: 1;
+    min-height: 280px;
+  }
+
+  .inspector {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    border-top: 1px solid var(--level-line);
+    border-left: 0;
+  }
+}
+
+@media (max-width: 1100px) {
+  .workArea {
+    grid-template-columns: 96px minmax(0, 1fr) 208px;
+  }
+
+  .inspector {
+    display: block;
+  }
+}

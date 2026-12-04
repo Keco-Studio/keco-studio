@@ -8,8 +8,11 @@ on:
 
 jobs:
   test:
-    timeout-minutes: 60
-    runs-on: ubuntu-latest
+    # Leave enough time for the isolated Supabase stack and the test shard.
+    timeout-minutes: 120
+    # Playwright 1.57 supports Ubuntu 24.04, while ubuntu-latest may advance
+    # to a newer image before Playwright publishes matching browser deps.
+    runs-on: ubuntu-24.04
     if: github.repository == 'Keco-Studio/keco-studio'
     strategy:
       fail-fast: false
@@ -51,6 +54,7 @@ jobs:
       # Local Supabase configuration
       # URL is known, but ANON_KEY will be set from local Supabase instance after it starts
       NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:${{ matrix.supabaseApiPort }}
+      PLAYWRIGHT_USE_SYSTEM_CHROME: '1'
       # Note: NEXT_PUBLIC_SUPABASE_ANON_KEY and SUPABASE_SERVICE_ROLE_KEY 
       # will be set in the "Set Supabase environment variables" step
     
@@ -288,27 +292,10 @@ jobs:
     - name: Verify authenticated Realtime delivery
       run: npm run supabase:realtime-preflight
     
-    # Cache Playwright browsers - significantly speeds up workflow
-    - name: Get Playwright version
-      id: playwright-version
-      run: echo "PLAYWRIGHT_VERSION=$(node -e "console.log(require('./package-lock.json').packages['node_modules/@playwright/test'].version)")" >> $GITHUB_OUTPUT
-    
-    - name: Cache Playwright browsers
-      uses: actions/cache@v4
-      id: playwright-cache
-      with:
-        path: ~/.cache/ms-playwright
-        key: playwright-${{ runner.os }}-${{ steps.playwright-version.outputs.PLAYWRIGHT_VERSION }}
-    
-    # Only install browsers if cache miss
-    - name: Install Playwright Browsers
-      if: steps.playwright-cache.outputs.cache-hit != 'true'
-      run: npx playwright install --with-deps chromium
-    
-    # Install system dependencies if browsers were cached
-    - name: Install Playwright system dependencies
-      if: steps.playwright-cache.outputs.cache-hit == 'true'
-      run: npx playwright install-deps chromium
+    # GitHub's Ubuntu runner includes Chrome. Using it avoids four parallel
+    # Playwright CDN downloads that can hang after reaching 100%.
+    - name: Verify system Chrome
+      run: google-chrome --version
     
     # Note: Test users are automatically seeded via supabase/seed.sql when supabase starts
     # No need to run seed:api script for local Supabase

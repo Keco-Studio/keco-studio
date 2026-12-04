@@ -13,6 +13,7 @@ import { RecentVisitTracker } from '@/components/layout/RecentVisitTracker';
 import { getCreateMapDashboardChrome } from '@/lib/create-map/dashboardChrome';
 import { isScriptSystemPath } from '@/lib/script-system/isScriptSystemPath';
 import { isKeco101Path } from '@/lib/keco-101/isKeco101Path';
+import { isLevelDesignPath } from '@/lib/level-design/isLevelDesignPath';
 import styles from './DashboardLayout.module.css';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { usePathname } from 'next/navigation';
@@ -48,6 +49,7 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
   const createMapChrome = getCreateMapDashboardChrome(pathname);
   const hideSidebarForCreateMap = !createMapChrome.showStudioSidebar;
   const onKeco101 = isKeco101Path(pathname);
+  const onLevelDesign = isLevelDesignPath(pathname);
   const isKecoAdminPage = pathname === '/keco-admin';
   const showLeftNav = Boolean(assistantContext) || createMapChrome.showLeftNav || hideSidebarForGameDesignSystems || isKecoAdminPage;
   // Dedicated product workspaces hide Studio resource chrome.
@@ -57,6 +59,7 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
     !hideSidebarForGameDesignSystems &&
     !onScriptSystem &&
     !hideSidebarForCreateMap &&
+    !onLevelDesign &&
     !onKeco101 &&
     !isKecoAdminPage;
   const showScriptSidebar = onScriptSystem && Boolean(currentProjectId);

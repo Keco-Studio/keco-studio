@@ -1,12 +1,14 @@
 import { isCreateMapPath } from './isCreateMapPath';
 import { isScriptSystemPath } from '@/lib/script-system/isScriptSystemPath';
 import { isKeco101Path } from '@/lib/keco-101/isKeco101Path';
+import { isLevelDesignPath } from '@/lib/level-design/isLevelDesignPath';
 import { parseRouteParams } from '@/lib/utils/routeParams';
 
 export type ProductNavigationItem =
   | 'studio'
   | 'simulation'
   | 'script'
+  | 'levelDesign'
   | 'createMap'
   | 'gameDesignSystem'
   | 'keco101'
@@ -19,6 +21,7 @@ export type ProductNavigationPreferences = {
   activeProjectId?: string;
   scriptProjectId?: string;
   simulationProjectId?: string;
+  levelDesignProjectId?: string;
   studioProjectId?: string;
   studioFileHref?: string | null;
   createMapProjectId?: string;
@@ -39,6 +42,7 @@ function isKecoAdminPath(pathname: string | null): boolean {
 export function getProductNavigationState(pathname: string | null): ProductNavigationState {
   const simulation = isSimulationPath(pathname);
   const script = isScriptSystemPath(pathname);
+  const levelDesign = isLevelDesignPath(pathname);
   const createMap = isCreateMapPath(pathname);
   const gameDesignSystem = isGameDesignSystemPath(pathname);
   const keco101 = isKeco101Path(pathname);
@@ -48,12 +52,14 @@ export function getProductNavigationState(pathname: string | null): ProductNavig
     studio:
       !simulation &&
       !script &&
+      !levelDesign &&
       !createMap &&
       !gameDesignSystem &&
       !keco101 &&
       !kecoAdmin,
     simulation,
     script,
+    levelDesign,
     createMap,
     gameDesignSystem,
     keco101,
@@ -78,6 +84,9 @@ export function resolveActiveProductProjectId(
   if (state.simulation) {
     return preferences.simulationProjectId;
   }
+  if (state.levelDesign) {
+    return preferences.levelDesignProjectId;
+  }
   if (state.createMap) {
     return preferences.createMapProjectId;
   }
@@ -90,6 +99,7 @@ export function resolveActiveProductProjectId(
     preferences.studioProjectId ??
     preferences.scriptProjectId ??
     preferences.simulationProjectId ??
+    preferences.levelDesignProjectId ??
     preferences.createMapProjectId
   );
 }
@@ -120,6 +130,7 @@ export function getProductNavigationDestination(
   }
 
   if (item === 'simulation') return '/simulation-system';
+  if (item === 'levelDesign') return '/level-design';
   if (item === 'script') {
     const projectId = activeProjectId ?? preferences.scriptProjectId;
     return projectId ? `/script-system/${projectId}` : '/script-system';

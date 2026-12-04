@@ -14,6 +14,10 @@ const playwrightWorkflow = readFileSync(
   path.join(repoRoot, '.github/workflows/playwright.yml'),
   'utf8'
 );
+const productionMcpWorkflow = readFileSync(
+  path.join(repoRoot, '.github/workflows/mcp-account-connections-production.yml'),
+  'utf8'
+);
 
 function getWorkflowJob(
   source: string,
@@ -128,6 +132,31 @@ describe('CI workflow gates', () => {
 
     expect(preflight).toBeGreaterThan(-1);
     expect(playwright).toBeGreaterThan(preflight);
+  });
+
+  it('pins browser-installing jobs to a Playwright-supported Ubuntu runner', () => {
+    expect(playwrightWorkflow).toContain('runs-on: ubuntu-24.04');
+    expect(productionMcpWorkflow).toContain('runs-on: ubuntu-24.04');
+    expect(playwrightWorkflow).not.toContain('runs-on: ubuntu-latest');
+    expect(productionMcpWorkflow).not.toContain('runs-on: ubuntu-latest');
+  });
+
+  it('allows the isolated E2E shard enough time to finish', () => {
+    const playwrightJob = getWorkflowJob(playwrightWorkflow, 'test');
+    expect(playwrightJob).toContain('timeout-minutes: 120');
+    expect(playwrightJob).not.toContain('timeout-minutes: 60');
+  });
+
+  it('uses the runner Chrome instead of downloading a Playwright browser in every shard', () => {
+    const playwrightJob = getWorkflowJob(playwrightWorkflow, 'test');
+    const config = readFileSync(path.join(repoRoot, 'playwright.config.ts'), 'utf8');
+
+    expect(playwrightJob).toContain("PLAYWRIGHT_USE_SYSTEM_CHROME: '1'");
+    expect(playwrightJob).toContain('google-chrome --version');
+    expect(playwrightJob).not.toContain('playwright install');
+    expect(playwrightJob).not.toContain('ms-playwright');
+    expect(config).toContain("process.env.PLAYWRIGHT_USE_SYSTEM_CHROME === '1'");
+    expect(config).toContain("channel: useSystemChrome ? 'chrome' : undefined");
   });
 
   it('deploys MCP before Vercel and synchronizes the production codec secret', () => {

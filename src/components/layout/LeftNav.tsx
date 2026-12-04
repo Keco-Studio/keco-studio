@@ -23,6 +23,10 @@ import {
   readCreateMapProjectPreference,
   writeCreateMapProjectPreference,
 } from '@/lib/create-map/projectPreference';
+import {
+  readLevelDesignProjectPreference,
+  writeLevelDesignProjectPreference,
+} from '@/lib/level-design/projectPreference';
 import archiveIcon from '@/assets/images/simulator/archive.svg';
 import archiveActiveIcon from '@/assets/images/simulator/archive-active.svg';
 import lightningIcon from '@/assets/images/simulator/ilightning.svg';
@@ -65,6 +69,16 @@ function IconMap({ active }: { active: boolean }) {
       height={20}
       aria-hidden="true"
     />
+  );
+}
+
+function IconLevelDesign({ active }: { active: boolean }) {
+  return (
+    <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden>
+      <path d="M2.5 3.5h15v13h-15z" fill="none" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M6.5 3.5v13M2.5 8h4M11 3.5v4.5h6.5M11 12h6.5" fill="none" stroke="currentColor" strokeWidth="1.2" />
+      <rect x="8.6" y="9.5" width="4.8" height="4" rx=".7" fill={active ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.2" />
+    </svg>
   );
 }
 
@@ -233,30 +247,35 @@ export function LeftNav({ userId, assistantAvailable = false, assistantOpen = fa
     studio: onStudio,
     simulation: onSimulation,
     script: onScript,
+    levelDesign: onLevelDesign,
     createMap: onCreateMap,
     gameDesignSystem: onGameDesignSystem,
     keco101: onKeco101,
   } = navigationState;
-  const designActive = onSimulation || onScript || onCreateMap || onGameDesignSystem;
+  const designActive = onSimulation || onScript || onLevelDesign || onCreateMap || onGameDesignSystem;
 
   const navigate = (
-    item: 'studio' | 'simulation' | 'script' | 'createMap' | 'gameDesignSystem' | 'keco101',
+    item: 'studio' | 'simulation' | 'script' | 'levelDesign' | 'createMap' | 'gameDesignSystem' | 'keco101',
   ) => {
     const studioPreference = readStudioNavigationPreference(userId);
     const scriptPreference = readScriptProjectPreference();
     const simulationPreference = readSimulationProjectPreference();
     const createMapPreference = readCreateMapProjectPreference();
+    const levelDesignPreference = readLevelDesignProjectPreference();
     const preferenceBundle = {
       scriptProjectId: scriptPreference?.projectId,
       simulationProjectId: simulationPreference?.projectId,
       studioProjectId: studioPreference?.projectId,
       studioFileHref: studioPreference?.fileHref,
       createMapProjectId: createMapPreference?.projectId,
+      levelDesignProjectId: levelDesignPreference?.projectId,
     };
     const activeProjectId = resolveActiveProductProjectId(pathname, preferenceBundle);
     const activeProjectName =
       (onScript
         ? scriptPreference?.projectName
+        : onLevelDesign
+          ? levelDesignPreference?.projectName
         : onSimulation
           ? simulationPreference?.projectName
           : onCreateMap
@@ -282,6 +301,12 @@ export function LeftNav({ userId, assistantAvailable = false, assistantOpen = fa
       }
       if (item === 'createMap') {
         writeCreateMapProjectPreference({
+          projectId: activeProjectId,
+          projectName: activeProjectName,
+        });
+      }
+      if (item === 'levelDesign') {
+        writeLevelDesignProjectPreference({
           projectId: activeProjectId,
           projectName: activeProjectName,
         });
@@ -373,6 +398,18 @@ export function LeftNav({ userId, assistantAvailable = false, assistantOpen = fa
               <IconSpeechBubble active={onScript} />
             </span>
             <span className={styles.label}>Script</span>
+          </button>
+          <button
+            type="button"
+            className={`${styles.item} ${styles.designItem} ${onLevelDesign ? styles.itemActive : ''}`}
+            aria-label="Level Design"
+            aria-current={onLevelDesign ? 'page' : undefined}
+            onClick={() => navigate('levelDesign')}
+          >
+            <span className={styles.iconWrap}>
+              <IconLevelDesign active={onLevelDesign} />
+            </span>
+            <span className={styles.label}>Level</span>
           </button>
           <button
             type="button"
