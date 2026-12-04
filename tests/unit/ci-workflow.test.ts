@@ -141,10 +141,22 @@ describe('CI workflow gates', () => {
     expect(productionMcpWorkflow).not.toContain('runs-on: ubuntu-latest');
   });
 
-  it('allows a cold Playwright browser cache to finish before timing out', () => {
+  it('allows the isolated E2E shard enough time to finish', () => {
     const playwrightJob = getWorkflowJob(playwrightWorkflow, 'test');
     expect(playwrightJob).toContain('timeout-minutes: 120');
     expect(playwrightJob).not.toContain('timeout-minutes: 60');
+  });
+
+  it('uses the runner Chrome instead of downloading a Playwright browser in every shard', () => {
+    const playwrightJob = getWorkflowJob(playwrightWorkflow, 'test');
+    const config = readFileSync(path.join(repoRoot, 'playwright.config.ts'), 'utf8');
+
+    expect(playwrightJob).toContain("PLAYWRIGHT_USE_SYSTEM_CHROME: '1'");
+    expect(playwrightJob).toContain('google-chrome --version');
+    expect(playwrightJob).not.toContain('playwright install');
+    expect(playwrightJob).not.toContain('ms-playwright');
+    expect(config).toContain("process.env.PLAYWRIGHT_USE_SYSTEM_CHROME === '1'");
+    expect(config).toContain("channel: useSystemChrome ? 'chrome' : undefined");
   });
 
   it('deploys MCP before Vercel and synchronizes the production codec secret', () => {
