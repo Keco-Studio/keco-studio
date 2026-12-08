@@ -22,6 +22,8 @@ import {
   type ProjectGameAsset,
 } from '@/lib/services/gameAssetsService';
 import styles from './GameAssetsPage.module.css';
+import { saveUrl } from '@/lib/desktopRuntime';
+import { showErrorToast } from '@/lib/utils/toast';
 
 type ApiResponse = { assets: ProjectGameAsset[]; warnings: Array<{ source: string; message: string }> };
 
@@ -470,9 +472,15 @@ function AssetDetail({
             )}
           </div>
           {previewSrc && !isImage(asset) ? (
-            <a href={previewSrc} download={asset.name} target="_blank" rel="noreferrer">
+            <button
+              type="button"
+              onClick={() => void saveUrl(previewSrc, asset.name, asset.mimeType ?? undefined)
+                .catch((downloadError) => showErrorToast(
+                  downloadError instanceof Error ? downloadError.message : 'Download failed',
+                ))}
+            >
               <DownloadOutlined /> Download
-            </a>
+            </button>
           ) : null}
         </div>
         {fields.map((field) => (

@@ -1,0 +1,45 @@
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: grid;
+  place-items: center;
+  background: rgb(0 0 0 / 45%);
+}
+
+.dialog,
+.banner {
+  padding: 16px;
+  color: #172033;
+  background: #fff;
+  border: 1px solid #d8deea;
+  border-radius: 10px;
+  box-shadow: 0 12px 32px rgb(0 0 0 / 16%);
+}
+
+.dialog {
+  width: min(460px, calc(100vw - 32px));
+}
+
+.banner {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 900;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  max-width: min(640px, calc(100vw - 32px));
+}
+
+.legacyActions {
+  display: grid;
+  gap: 8px;
+}
+
+.legacyActions a {
+  max-width: 420px;
+  overflow-wrap: anywhere;
+  color: #2457a6;
+  user-select: text;
+}

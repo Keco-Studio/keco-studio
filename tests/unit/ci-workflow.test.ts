@@ -14,6 +14,10 @@ const playwrightWorkflow = readFileSync(
   path.join(repoRoot, '.github/workflows/playwright.yml'),
   'utf8'
 );
+const productionAcceptanceWorkflow = readFileSync(
+  path.join(repoRoot, '.github/workflows/mcp-account-connections-production.yml'),
+  'utf8'
+);
 
 function getWorkflowJob(
   source: string,
@@ -55,10 +59,27 @@ const deployMcpFunctionJob = getWorkflowJob(
 );
 const deployJob = getWorkflowJob(deployWorkflow, 'deploy');
 const pkg = JSON.parse(readFileSync(path.join(repoRoot, 'package.json'), 'utf8')) as {
+  devDependencies: Record<string, string>;
   scripts: Record<string, string>;
+};
+const packageLock = JSON.parse(
+  readFileSync(path.join(repoRoot, 'package-lock.json'), 'utf8')
+) as {
+  packages: Record<string, { version?: string }>;
 };
 
 describe('CI workflow gates', () => {
+  it('checks the public desktop protocol without release credentials', () => {
+    expect(workflow).not.toContain('actions/create-github-app-token');
+    expect(workflow).not.toContain('KECO_RELEASE_APP_ID');
+    expect(workflow).not.toContain('KECO_RELEASE_APP_PRIVATE_KEY');
+    expect(workflow).toContain('repository: Keco-Studio/keco-desktop');
+    expect(workflow).toContain('path: .ci/keco-desktop');
+    expect(workflow).toContain(
+      'node scripts/check-desktop-protocol-contract.mjs .ci/keco-desktop/desktop-protocol.json'
+    );
+  });
+
   it('runs lint, unit tests, and build in CI', () => {
     expect(workflow).toContain('npm run lint');
     expect(workflow).toContain('npm run typecheck:api');
@@ -120,6 +141,29 @@ describe('CI workflow gates', () => {
     expect(workflow).not.toContain('version: latest');
     expect(playwrightWorkflow).not.toContain('version: latest');
     expect(deployWorkflow).not.toContain('version: latest');
+  });
+
+  it('runs Chromium installers on the Playwright-supported Ubuntu image', () => {
+    for (const browserWorkflow of [playwrightWorkflow, productionAcceptanceWorkflow]) {
+      expect(browserWorkflow).toContain('npx playwright install --with-deps chromium');
+      expect(browserWorkflow).toContain('runs-on: ubuntu-24.04');
+      expect(browserWorkflow).not.toContain('runs-on: ubuntu-latest');
+    }
+  });
+
+  it('avoids the Playwright ZIP extraction hang on current Node runtimes', () => {
+    const playwrightVersion =
+      packageLock.packages['node_modules/@playwright/test']?.version;
+    const [major, minor] = playwrightVersion?.split('.').map(Number) ?? [];
+
+    expect(major).toBe(1);
+    expect(minor).toBeGreaterThanOrEqual(60);
+    expect(pkg.devDependencies['@playwright/test']).toBe('1.60.0');
+
+    for (const browserWorkflow of [playwrightWorkflow, productionAcceptanceWorkflow]) {
+      expect(browserWorkflow).toContain("node-version: '24'");
+      expect(browserWorkflow).not.toContain('node-version: lts/*');
+    }
   });
 
   it('verifies authenticated Realtime broadcast delivery before Playwright starts', () => {

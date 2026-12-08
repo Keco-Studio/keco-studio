@@ -1,7 +1,10 @@
 /** @jest-environment jsdom */
 import React from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MapChatPanel } from "@/features/create-map/components/MapChatPanel";
+import { saveUrl } from "@/lib/desktopRuntime";
+
+jest.mock("@/lib/desktopRuntime", () => ({ saveUrl: jest.fn().mockResolvedValue({ status: "saved" }) }));
 
 jest.mock("@/features/create-map/CreateMapWorkbench.module.css", () => ({
   __esModule: true,
@@ -46,15 +49,16 @@ function renderPanel(
 }
 
 describe("MapChatPanel", () => {
+  afterEach(() => jest.clearAllMocks());
+
   it("renders searchable messages, plan and image cards, and generation history", () => {
     renderPanel();
     expect(
       screen.getByRole("region", { name: "Map conversation" }),
     ).toBeTruthy();
     expect(screen.getByRole("button", { name: "View map plan" })).toBeTruthy();
-    expect(
-      screen.getByRole("link", { name: "Download map" }).getAttribute("href"),
-    ).toBe("/map.png");
+    fireEvent.click(screen.getByRole("button", { name: "Download map" }));
+    expect(saveUrl).toHaveBeenCalledWith("/map.png", "Village map.png", "image/png");
     fireEvent.click(
       screen.getByRole("button", { name: "Show map generation history" }),
     );
@@ -65,6 +69,13 @@ describe("MapChatPanel", () => {
     );
     expect(screen.getByText("Make a village map")).toBeTruthy();
     expect(screen.queryByText("Here is the created map plan")).toBeNull();
+  });
+
+  it("shows a map download adapter failure", async () => {
+    jest.mocked(saveUrl).mockRejectedValueOnce(new Error("Unable to download the file."));
+    renderPanel();
+    fireEvent.click(screen.getByRole("button", { name: "Download map" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Unable to download"));
   });
 
   it("submits a prompt and opens the attachment actions", () => {
@@ -263,6 +274,6 @@ describe("MapChatPanel", () => {
       ],
     });
 
-    expect(screen.getAllByRole("link", { name: "Download map" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Download map" })).toHaveLength(1);
   });
 });

@@ -9,7 +9,7 @@ on:
 jobs:
   test:
     timeout-minutes: 60
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     if: github.repository == 'Keco-Studio/keco-studio'
     strategy:
       fail-fast: false
@@ -59,7 +59,7 @@ jobs:
     
     - uses: actions/setup-node@v4
       with:
-        node-version: lts/*
+        node-version: '24'
         # Enable npm caching for faster dependency installation
         cache: 'npm'
     

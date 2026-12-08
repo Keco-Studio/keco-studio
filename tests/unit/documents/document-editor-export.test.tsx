@@ -4,6 +4,7 @@ const flush = jest.fn<Promise<void>, []>();
 const showErrorToast = jest.fn();
 const getSession = jest.fn();
 const stateSetter = jest.fn();
+const saveBlob = jest.fn();
 const mockCollaborationSession = { flush };
 const mockSupabase = { auth: { getSession } };
 let mockCallbackHookIndex = 0;
@@ -79,6 +80,9 @@ jest.mock('@/lib/SupabaseContext', () => ({
 jest.mock('@/lib/services/documentImageUpload', () => ({ uploadImageFiles: jest.fn() }));
 jest.mock('@/lib/utils/toast', () => ({
   showErrorToast: (...args: unknown[]) => showErrorToast(...args),
+}));
+jest.mock('@/lib/desktopRuntime', () => ({
+  saveBlob: (...args: unknown[]) => saveBlob(...args),
 }));
 jest.mock('@/components/documents/useDocumentPermissions', () => ({
   useDocumentPermissions: () => ({
@@ -181,6 +185,8 @@ describe('DocumentEditor export durability', () => {
     flush.mockResolvedValue(undefined);
     stateSetter.mockReset();
     showErrorToast.mockReset();
+    saveBlob.mockReset();
+    saveBlob.mockResolvedValue({ status: 'saved' });
     getSession.mockReset();
     getSession.mockResolvedValue({
       data: { session: { access_token: 'fresh-access-token' } },
@@ -199,8 +205,6 @@ describe('DocumentEditor export durability', () => {
         },
       },
     });
-    jest.spyOn(URL, 'createObjectURL').mockReturnValue('blob:export');
-    jest.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
   });
 
   afterEach(() => {
@@ -258,17 +262,10 @@ describe('DocumentEditor export durability', () => {
     );
   });
 
-  it('keeps the object URL alive until the browser starts the download', async () => {
-    jest.useFakeTimers();
-    try {
-      await exportHandler()({ key: 'pdf' });
+  it('saves the exported Blob through the shared runtime adapter', async () => {
+    await exportHandler()({ key: 'pdf' });
 
-      expect(URL.revokeObjectURL).not.toHaveBeenCalled();
-      jest.runAllTimers();
-      expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:export');
-    } finally {
-      jest.useRealTimers();
-    }
+    expect(saveBlob).toHaveBeenCalledWith(expect.any(Blob), 'Export me.pdf', '');
   });
 
   it('does not export without a current authenticated session', async () => {

@@ -1,0 +1,276 @@
+'use client';
+
+import desktopRequirements from '../../config/desktop-required-capabilities.json';
+
+export const MAX_DESKTOP_FILE_BYTES = 64 * 1024 * 1024;
+export const DESKTOP_CHUNK_BYTES = 256 * 1024;
+const PRODUCTION_APP_ORIGIN = 'https://keco-studio-main.vercel.app';
+const PRODUCT_VERSION_PATTERN = /^\d+\.\d+\.\d+$/;
+
+export type DesktopCapability =
+  | 'desktop.begin_google_oauth'
+  | 'desktop.open_external_url'
+  | 'desktop.save_file.v1';
+
+export type DesktopRuntimeState =
+  | { kind: 'browser' }
+  | { kind: 'legacy-unknown' }
+  | {
+      kind: 'desktop';
+      productVersion: string;
+      protocolVersion: number;
+      platform: 'windows' | 'macos';
+      arch: 'x64' | 'arm64';
+      capabilities: DesktopCapability[];
+    };
+
+export type ExternalPurpose = 'payment' | 'support' | 'content';
+export type WebTarget = 'same-window' | 'new-tab';
+export type OpenResult = { status: 'opened' | 'cancelled' };
+export type SaveResult = { status: 'saved' | 'cancelled' };
+
+export type DesktopCommand =
+  | 'desktop.get_runtime_info'
+  | 'desktop.begin_google_oauth'
+  | 'desktop.open_external_url'
+  | 'desktop.save_file_begin'
+  | 'desktop.save_file_chunk'
+  | 'desktop.save_file_finish'
+  | 'desktop.save_file_cancel';
+
+export type DesktopBridge = {
+  invoke<T = unknown>(command: DesktopCommand, payload: Record<string, unknown>): Promise<T>;
+};
+
+declare global {
+  interface Window {
+    zero?: DesktopBridge;
+  }
+}
+
+type BeginResult =
+  | { status: 'cancelled' }
+  | { status: 'ready'; transferId: string };
+
+const knownCapabilities = new Set<DesktopCapability>(
+  desktopRequirements.capabilities as DesktopCapability[],
+);
+
+export class DesktopRuntimeContractError extends Error {
+  constructor() {
+    super('Keco Desktop returned invalid runtime information.');
+    this.name = 'DesktopRuntimeContractError';
+  }
+}
+
+export function getDesktopBridge(): DesktopBridge | undefined {
+  if (typeof window === 'undefined' || typeof window.zero?.invoke !== 'function') return undefined;
+  return window.zero;
+}
+
+export async function getDesktopRuntimeInfo(): Promise<DesktopRuntimeState> {
+  const bridge = getDesktopBridge();
+  if (!bridge) return { kind: 'browser' };
+
+  let value: unknown;
+  try {
+    value = await bridge.invoke('desktop.get_runtime_info', {});
+  } catch (error) {
+    if (isUnknownCommandError(error)) return { kind: 'legacy-unknown' };
+    throw new Error('Unable to read Keco Desktop runtime information.');
+  }
+
+  return parseDesktopRuntimeInfo(value);
+}
+
+export function hasDesktopCapability(
+  state: DesktopRuntimeState,
+  capability: DesktopCapability,
+): boolean {
+  return state.kind === 'desktop' && state.capabilities.includes(capability);
+}
+
+export function isDesktopRuntime(): boolean {
+  return getDesktopBridge() !== undefined;
+}
+
+export function isInAppUrl(value: string): boolean {
+  if (value.startsWith('#') || (value.startsWith('/') && !value.startsWith('//'))) return true;
+  try {
+    const url = new URL(value, PRODUCTION_APP_ORIGIN);
+    if (url.origin === PRODUCTION_APP_ORIGIN) return true;
+    return typeof window !== 'undefined' && url.origin === window.location.origin;
+  } catch {
+    return false;
+  }
+}
+
+export async function openExternalUrl(
+  url: string,
+  purpose: ExternalPurpose,
+  webTarget: WebTarget,
+): Promise<OpenResult> {
+  const bridge = getDesktopBridge();
+  if (bridge) {
+    try {
+      const result = await bridge.invoke<OpenResult>('desktop.open_external_url', { url, purpose });
+      if (result?.status !== 'opened' && result?.status !== 'cancelled') {
+        throw new Error('Invalid native response');
+      }
+      return result;
+    } catch {
+      throw new Error('Unable to open this link from Keco Studio. Please try again.');
+    }
+  }
+
+  if (webTarget === 'new-tab') {
+    window.open(url, '_blank', 'noopener,noreferrer');
+  } else {
+    window.location.assign(url);
+  }
+  return { status: 'opened' };
+}
+
+export async function saveBlob(
+  blob: Blob,
+  suggestedName: string,
+  mimeType?: string,
+): Promise<SaveResult> {
+  const bridge = getDesktopBridge();
+  const safeName = sanitizeSuggestedName(suggestedName);
+  if (!bridge) return saveBlobInBrowser(blob, safeName);
+  if (blob.size > MAX_DESKTOP_FILE_BYTES) {
+    throw new Error('This file is larger than the 64 MiB desktop download limit.');
+  }
+
+  let transferId: string | undefined;
+  try {
+    const begun = await bridge.invoke<BeginResult>('desktop.save_file_begin', {
+      suggestedName: safeName,
+      mimeType: mimeType || blob.type || 'application/octet-stream',
+      totalBytes: blob.size,
+    });
+    if (begun.status === 'cancelled') return { status: 'cancelled' };
+    if (begun.status !== 'ready' || !begun.transferId) throw new Error('Invalid native response');
+    transferId = begun.transferId;
+
+    for (let offset = 0; offset < blob.size; offset += DESKTOP_CHUNK_BYTES) {
+      const bytes = new Uint8Array(
+        await blob.slice(offset, offset + DESKTOP_CHUNK_BYTES).arrayBuffer(),
+      );
+      await bridge.invoke('desktop.save_file_chunk', {
+        transferId,
+        offset,
+        data: bytesToBase64(bytes),
+      });
+    }
+
+    const finished = await bridge.invoke<SaveResult>('desktop.save_file_finish', { transferId });
+    if (finished?.status !== 'saved') throw new Error('Invalid native response');
+    return finished;
+  } catch {
+    if (transferId) {
+      await bridge.invoke('desktop.save_file_cancel', { transferId }).catch(() => undefined);
+    }
+    throw new Error('Unable to save the file. Please try again.');
+  }
+}
+
+export async function saveUrl(
+  url: string,
+  suggestedName: string,
+  mimeType?: string,
+): Promise<SaveResult> {
+  let response: Response;
+  try {
+    response = await fetch(url, { credentials: 'include' });
+  } catch {
+    throw new Error('Unable to download the file. Please check your connection and try again.');
+  }
+  if (!response.ok) throw new Error(`Unable to download the file (${response.status}).`);
+  const blob = await response.blob();
+  return saveBlob(blob, suggestedName, mimeType || blob.type);
+}
+
+function parseDesktopRuntimeInfo(value: unknown): DesktopRuntimeState {
+  if (!isRecord(value)) throw new DesktopRuntimeContractError();
+  const keys = Object.keys(value).sort();
+  const expectedKeys = ['arch', 'capabilities', 'platform', 'productVersion', 'protocolVersion'];
+  if (keys.length !== expectedKeys.length || keys.some((key, index) => key !== expectedKeys[index])) {
+    throw new DesktopRuntimeContractError();
+  }
+  if (typeof value.productVersion !== 'string' || !PRODUCT_VERSION_PATTERN.test(value.productVersion)) {
+    throw new DesktopRuntimeContractError();
+  }
+  if (
+    !Number.isInteger(value.protocolVersion)
+    || (value.protocolVersion as number) < desktopRequirements.minimumProtocolVersion
+  ) {
+    throw new DesktopRuntimeContractError();
+  }
+  if (value.platform !== 'windows' && value.platform !== 'macos') {
+    throw new DesktopRuntimeContractError();
+  }
+  if (value.arch !== 'x64' && value.arch !== 'arm64') {
+    throw new DesktopRuntimeContractError();
+  }
+  if (
+    !Array.isArray(value.capabilities)
+    || value.capabilities.some((capability) => (
+      typeof capability !== 'string' || !knownCapabilities.has(capability as DesktopCapability)
+    ))
+    || new Set(value.capabilities).size !== value.capabilities.length
+  ) {
+    throw new DesktopRuntimeContractError();
+  }
+
+  return {
+    kind: 'desktop',
+    productVersion: value.productVersion,
+    protocolVersion: value.protocolVersion as number,
+    platform: value.platform,
+    arch: value.arch,
+    capabilities: value.capabilities as DesktopCapability[],
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isUnknownCommandError(error: unknown): boolean {
+  return isRecord(error) && error.code === 'unknown_command';
+}
+
+function saveBlobInBrowser(blob: Blob, suggestedName: string): SaveResult {
+  const objectUrl = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = objectUrl;
+  anchor.download = suggestedName;
+  anchor.style.display = 'none';
+  document.body.appendChild(anchor);
+  try {
+    anchor.click();
+  } finally {
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 0);
+  }
+  return { status: 'saved' };
+}
+
+function sanitizeSuggestedName(value: string): string {
+  const sanitized = value
+    .replace(/[\\/\u0000-\u001f\u007f]/g, '_')
+    .trim()
+    .slice(0, 255);
+  return sanitized || 'download';
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const blockSize = 0x8000;
+  for (let offset = 0; offset < bytes.length; offset += blockSize) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + blockSize));
+  }
+  return btoa(binary);
+}

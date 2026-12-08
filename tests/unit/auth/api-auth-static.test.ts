@@ -3,6 +3,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 const PUBLIC_API_ROUTES = new Set([
+  'src/app/api/desktop/version/route.ts',
   'src/app/api/invitations/decline/route.ts',
   'src/app/api/mcp/oauth-protected-resource/route.ts',
 ]);
