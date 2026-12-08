@@ -16,6 +16,7 @@ import { collapseMarkdownThematicBreaks } from './collapseMarkdownThematicBreaks
 import { summarizeReasoning } from './reasoning-utils';
 import { GddChatJobStatus, parseGddChatJob } from './GddChatJobStatus';
 import type { MapPlanPreviewTarget } from '@/components/documents/GddMapPlanPreviewModal';
+import { openExternalUrl } from '@/lib/desktopRuntime';
 
 interface Props {
   item: ChatItem;
@@ -65,6 +66,7 @@ function inferCompletedStatus(content: string): string {
 }
 
 export function ChatMessage({ item, streaming, onDecision, onOpenMap }: Props) {
+  const [linkError, setLinkError] = useState<string | null>(null);
   switch (item.role) {
     case 'user':
       return (
@@ -77,9 +79,14 @@ export function ChatMessage({ item, streaming, onDecision, onOpenMap }: Props) {
                     key={`${att.fileName}-${idx}`}
                     className={styles.userImageThumb}
                     href={att.imageUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
                     title={att.fileName}
+                    onClick={(event) => {
+                      event.preventDefault();
+                      setLinkError(null);
+                      void openExternalUrl(att.imageUrl!, 'content', 'new-tab').catch((openError: unknown) => {
+                        setLinkError(openError instanceof Error ? openError.message : 'Unable to open this link.');
+                      });
+                    }}
                   >
                     <Image
                       src={att.imageUrl}
@@ -103,6 +110,7 @@ export function ChatMessage({ item, streaming, onDecision, onOpenMap }: Props) {
             </div>
           )}
           {item.text && <div className={styles.userText}>{item.text}</div>}
+          {linkError && <div className={styles.errorBubble} role="alert">{linkError}</div>}
         </div>
       );
     case 'assistant':

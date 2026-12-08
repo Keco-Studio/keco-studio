@@ -8,6 +8,8 @@ import { publishCreateMapAgentRefresh } from '@/lib/create-map/agentRefresh';
 import type { MapPlanPreviewTarget } from '@/components/documents/GddMapPlanPreviewModal';
 import { parseMapToolData, type ConfirmationView } from './types';
 import styles from './ChatPanel.module.css';
+import { saveUrl } from '@/lib/desktopRuntime';
+import { showErrorToast } from '@/lib/utils/toast';
 
 function imageDownloadUrl(value: string | null): string | null {
   if (!value) return null;
@@ -62,7 +64,19 @@ export function MapToolResultCard({
       >
         View map plan
       </button>
-      {downloadUrl ? <p><a href={downloadUrl} download target="_blank" rel="noopener noreferrer">Download map</a></p> : null}
+      {downloadUrl ? (
+        <p>
+          <button
+            type="button"
+            onClick={() => void saveUrl(downloadUrl, `${map.plan?.title ?? 'map'}.png`, 'image/png')
+              .catch((downloadError) => showErrorToast(
+                downloadError instanceof Error ? downloadError.message : 'Download failed',
+              ))}
+          >
+            Download map
+          </button>
+        </p>
+      ) : null}
     </section>
   );
 }

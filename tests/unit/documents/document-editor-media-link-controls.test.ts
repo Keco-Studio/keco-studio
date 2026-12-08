@@ -102,7 +102,10 @@ describe('document editor media and link controls', () => {
     expect(source).toContain('registerNodeTransform(LinkNode');
     expect(source).not.toContain('onMouseDown={handleLinkMouseDown}');
     expect(source).not.toContain('onClick={handleLinkClick}');
-    expect(source).toContain('onDoubleClick={handleLinkDoubleClick}');
-    expect(source).toMatch(/window\.open\(href, '_blank'/);
+    expect(source).toContain('handleLinkDoubleClick(event, setLinkError)');
+    expect(source).toContain("openExternalUrl(linkValue, 'content', 'new-tab')");
+    expect(source).toContain('isInAppUrl(linkValue)');
+    expect(source).toContain('role="alert"');
+    expect(source).not.toContain('window.open(');
   });
 });

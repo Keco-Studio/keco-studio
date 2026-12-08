@@ -8,7 +8,7 @@ module.exports = {
       bundle: true,
       format: 'cjs',
       platform: 'node',
-      external: ['*.module.css'],
+      external: ['*.module.css', 'react', 'react/jsx-runtime'],
       jsx: 'automatic',
       sourcemap: 'inline',
       stdin: {
@@ -28,7 +28,7 @@ module.exports = {
       .update(sourceText)
       .update(sourcePath)
       .update(transformOptions.configString)
-      .update('tsx-automatic-css-external-v1')
+      .update('tsx-automatic-react-css-external-v2')
       .update(esbuild.version)
       .digest('hex');
   },

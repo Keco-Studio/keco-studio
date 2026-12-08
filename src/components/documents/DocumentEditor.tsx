@@ -9,6 +9,7 @@ import { getDocument, type DocumentRecord } from '@/lib/services/documentService
 import { uploadImageFiles } from '@/lib/services/documentImageUpload';
 import { queryKeys } from '@/lib/utils/queryKeys';
 import { showErrorToast } from '@/lib/utils/toast';
+import { saveBlob } from '@/lib/desktopRuntime';
 import {
   useDocumentPermissions,
   type DocumentPermissionState,
@@ -201,12 +202,7 @@ function DocumentEditorSession({
         );
         if (!response.ok) throw new Error('Document export failed');
         const blob = await response.blob();
-        const url = URL.createObjectURL(blob);
-        const anchor = window.document.createElement('a');
-        anchor.href = url;
-        anchor.download = `${document.name}.${key}`;
-        anchor.click();
-        globalThis.setTimeout(() => URL.revokeObjectURL(url), 0);
+        await saveBlob(blob, `${document.name}.${key}`, blob.type);
       } catch (error) {
         showErrorToast(error instanceof Error ? error.message : 'Document export failed');
       } finally {

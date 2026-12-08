@@ -5,6 +5,7 @@ import { CheckOutlined, CloseOutlined } from '@ant-design/icons';
 import { useAuth } from '@/lib/contexts/AuthContext';
 import { listSubscriptionPlans, type StudioPlan } from '@/lib/studio-plans';
 import { showErrorToast, showSuccessToast } from '@/lib/utils/toast';
+import { openExternalUrl } from '@/lib/desktopRuntime';
 import styles from './BillingPlansPage.module.css';
 
 const SALES_EMAIL = 'sales@keco.studio';
@@ -40,7 +41,8 @@ export function BillingPlansPage() {
       if (!response.ok || !result.url) {
         throw new Error(result.error || 'Unable to start checkout');
       }
-      window.location.assign(result.url);
+      await openExternalUrl(result.url, 'payment', 'same-window');
+      setLoadingPlanId(null);
     } catch (checkoutError) {
       const message =
         checkoutError instanceof Error
@@ -58,7 +60,10 @@ export function BillingPlansPage() {
       return;
     }
     if (plan.kind === 'enterprise') {
-      window.location.href = `mailto:${SALES_EMAIL}?subject=${encodeURIComponent('Keco Studio Enterprise')}`;
+      void openExternalUrl(
+        `mailto:${SALES_EMAIL}?subject=${encodeURIComponent('Keco Studio Enterprise')}`,
+        'support', 'same-window',
+      ).catch((error) => showErrorToast(error instanceof Error ? error.message : 'Unable to open email'));
       return;
     }
     void startCheckout(plan);
