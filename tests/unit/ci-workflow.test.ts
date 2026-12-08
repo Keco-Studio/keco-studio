@@ -59,6 +59,19 @@ const pkg = JSON.parse(readFileSync(path.join(repoRoot, 'package.json'), 'utf8')
 };
 
 describe('CI workflow gates', () => {
+  it('checks the desktop protocol with a read-only GitHub App checkout', () => {
+    expect(workflow).toContain('actions/create-github-app-token@v1');
+    expect(workflow).toContain('app-id: ${{ vars.KECO_RELEASE_APP_ID }}');
+    expect(workflow).toContain('private-key: ${{ secrets.KECO_RELEASE_APP_PRIVATE_KEY }}');
+    expect(workflow).toContain('owner: Keco-Studio');
+    expect(workflow).toContain('repositories: keco-desktop');
+    expect(workflow).toContain('repository: Keco-Studio/keco-desktop');
+    expect(workflow).toContain('path: .ci/keco-desktop');
+    expect(workflow).toContain(
+      'node scripts/check-desktop-protocol-contract.mjs .ci/keco-desktop/desktop-protocol.json'
+    );
+  });
+
   it('runs lint, unit tests, and build in CI', () => {
     expect(workflow).toContain('npm run lint');
     expect(workflow).toContain('npm run typecheck:api');

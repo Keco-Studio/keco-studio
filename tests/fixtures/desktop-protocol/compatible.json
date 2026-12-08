@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "protocolVersion": 2,
+  "capabilities": [
+    "desktop.begin_google_oauth",
+    "desktop.open_external_url",
+    "desktop.save_file.v1"
+  ]
+}
