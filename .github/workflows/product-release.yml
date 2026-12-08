@@ -1,0 +1,57 @@
+name: Unified Product Release
+run-name: Product release · ${{ github.sha }}${{ inputs.dry_run && ' · dry run' || '' }}
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Verify desktop and web artifacts without publishing
+        required: true
+        default: true
+        type: boolean
+
+concurrency:
+  group: product-release-main
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - id: release-app-token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.KECO_RELEASE_APP_ID }}
+          private-key: ${{ secrets.KECO_RELEASE_APP_PRIVATE_KEY }}
+          owner: Keco-Studio
+          repositories: |
+            keco-studio
+            keco-desktop
+      - name: Mask release token
+        env:
+          RELEASE_TOKEN: ${{ steps.release-app-token.outputs.token }}
+        run: echo "::add-mask::$RELEASE_TOKEN"
+      - name: Run non-publishing release verification
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ steps.release-app-token.outputs.token }}
+        run: npm run release:product-controller -- --dry-run
+      - name: Run release catch-up controller
+        if: ${{ github.event_name == 'push' || !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ steps.release-app-token.outputs.token }}
+        run: npm run release:product-controller

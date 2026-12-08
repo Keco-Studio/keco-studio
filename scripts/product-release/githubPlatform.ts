@@ -36,6 +36,14 @@ const workflowRunSchema = z.object({
   url: z.string().url(),
 }).strict();
 
+const commitWorkflowRunSchema = z.object({
+  databaseId: z.number().int().positive(),
+  headSha: z.string().regex(commitPattern),
+  status: z.string(),
+  conclusion: z.string().nullable(),
+  url: z.string().url(),
+}).strict();
+
 const desktopMetadataSchema = z.object({
   schemaVersion: z.literal(1),
   productVersion: z.string(),
@@ -53,6 +61,7 @@ const desktopMetadataSchema = z.object({
 
 export type DesktopReleaseMetadata = z.infer<typeof desktopMetadataSchema>;
 export type WorkflowRun = z.infer<typeof workflowRunSchema>;
+export type CommitWorkflowRun = z.infer<typeof commitWorkflowRunSchema>;
 
 export type DesktopMainIdentity = Readonly<{
   desktopCommit: string;
@@ -69,6 +78,7 @@ export interface ReleasePlatform {
   putManifest(repository: string, manifest: ProductReleaseManifest): Promise<void>;
   dispatchWorkflow(repository: string, workflow: string, ref: string, inputs: WorkflowInputs): Promise<void>;
   waitForWorkflow(repository: string, workflow: string, releaseId: string): Promise<WorkflowRun>;
+  waitForCommitWorkflow(repository: string, workflow: string, commit: string): Promise<CommitWorkflowRun>;
   readDesktopDraft(repository: string, manifest: ProductReleaseManifest): Promise<DesktopReleaseMetadata>;
   publishRelease(repository: string, productVersion: string): Promise<void>;
 }
@@ -153,8 +163,9 @@ export class GitHubReleasePlatform implements ReleasePlatform {
     const candidates: ProductReleaseManifest[] = [];
     for (const release of await this.listReleases(repository)) {
       if (release.draft || release.prerelease) continue;
-      const manifest = await this.readReleaseManifest(release);
-      if (!manifest) continue;
+      const asset = release.assets.find(value => value.name === 'product-release.json');
+      if (!asset) continue;
+      const manifest = await this.readManifestAsset(asset);
       if (manifest.status !== 'published') continue;
       if (release.tag_name !== `v${manifest.productVersion}`) throw new Error(`Release tag ${release.tag_name} does not match its product manifest`);
       candidates.push(manifest);
@@ -246,6 +257,27 @@ export class GitHubReleasePlatform implements ReleasePlatform {
       if (attempt + 1 < this.maxPollAttempts) await this.sleep(this.pollIntervalMs);
     }
     throw new Error(`Timed out waiting for ${workflow} release ID ${releaseId}`);
+  }
+
+  async waitForCommitWorkflow(repository: string, workflow: string, commit: string): Promise<CommitWorkflowRun> {
+    if (!commitPattern.test(commit)) throw new Error(`Invalid workflow commit: ${commit}`);
+    for (let attempt = 0; attempt < this.maxPollAttempts; attempt += 1) {
+      const result = await this.runner.run('gh', [
+        'run', 'list', '--repo', repository, '--workflow', workflow, '--commit', commit,
+        '--event', 'push', '--limit', '20', '--json', 'databaseId,headSha,status,conclusion,url',
+      ]);
+      const latest = z.array(commitWorkflowRunSchema).parse(JSON.parse(result.stdout))
+        .filter(run => run.headSha === commit)
+        .sort((left, right) => right.databaseId - left.databaseId)[0];
+      if (latest?.status === 'completed') {
+        if (latest.conclusion !== 'success') {
+          throw new Error(`${workflow} failed for commit ${commit}: ${latest.conclusion}`);
+        }
+        return latest;
+      }
+      if (attempt + 1 < this.maxPollAttempts) await this.sleep(this.pollIntervalMs);
+    }
+    throw new Error(`Timed out waiting for ${workflow} on commit ${commit}`);
   }
 
   async readDesktopDraft(repository: string, manifest: ProductReleaseManifest): Promise<DesktopReleaseMetadata> {

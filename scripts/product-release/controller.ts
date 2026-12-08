@@ -195,6 +195,7 @@ async function executeRelease(
     } else if (current.status === 'published') {
       await platform.publishRelease(config.desktopRepository, current.productVersion);
       await platform.publishRelease(config.webRepository, current.productVersion);
+      await platform.putManifest(config.webRepository, current);
     }
 
     return { productVersion: current.productVersion, webCommit: current.webCommit, status: 'published' };
@@ -243,6 +244,7 @@ export async function runReleaseCatchUp(
   while (pending.length > 0) {
     const webCommit = pending[0];
     const productVersion = incrementPatch(currentVersion).value;
+    await platform.waitForCommitWorkflow(config.webRepository, 'ci.yml', webCommit);
     const summary = await executeRelease(dependencies, productVersion, webCommit, previousWebCommit);
     summaries.push(summary);
     currentVersion = parseStableVersion(productVersion);

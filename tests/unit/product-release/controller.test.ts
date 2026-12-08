@@ -83,6 +83,10 @@ class FakePlatform implements ReleasePlatform {
     if (workflow === this.failWorkflow) throw new Error(`${workflow} failed`);
     return { databaseId: 1, displayTitle: releaseId, status: 'completed', conclusion: 'success', url: 'https://run/1' };
   }
+  async waitForCommitWorkflow(_repository: string, workflow: string, commit: string) {
+    this.events.push(`wait commit:${workflow}:${commit}`);
+    return { databaseId: 9, headSha: commit, status: 'completed', conclusion: 'success', url: 'https://run/9' };
+  }
   async readDesktopDraft(_repository: string, manifest: ProductReleaseManifest): Promise<DesktopReleaseMetadata> {
     this.events.push('verify desktop draft');
     return {
@@ -121,7 +125,7 @@ test('bootstraps only the controller-capable main commit as v0.5.1', async () =>
 
   expect(summaries).toEqual([{ productVersion: '0.5.1', webCommit: commits.first, status: 'published' }]);
   expect(platform.events).toEqual([
-    'read desktop identity', 'reserve', 'manifest:reserved',
+    `wait commit:ci.yml:${commits.first}`, 'read desktop identity', 'reserve', 'manifest:reserved',
     'dispatch:release-desktop.yml', 'wait:release-desktop.yml', 'verify desktop draft', 'manifest:desktop_ready',
     'dispatch:deploy-production.yml', 'wait:deploy-production.yml', 'manifest:web_deployed',
     `publish:${config.desktopRepository}:0.5.1`, `publish:${config.webRepository}:0.5.1`, 'manifest:published',
@@ -174,6 +178,20 @@ test('resumes desktop_ready without rebuilding desktop artifacts', async () => {
 
   expect(platform.events).not.toContain('dispatch:release-desktop.yml');
   expect(platform.events).toContain('dispatch:deploy-production.yml');
+});
+
+test('repairs the manifest asset when the release body reached published first', async () => {
+  const platform = new FakePlatform();
+  platform.reservations.set(commits.first, release('0.5.1', commits.first, 'published'));
+  const repository = new FakeRepository([[]]);
+
+  await runReleaseCatchUp(dependencies(platform, repository), {
+    mode: 'release', bootstrapCommit: commits.first,
+  });
+
+  expect(platform.events).toContain('manifest:published');
+  expect(platform.events).not.toContain('dispatch:release-desktop.yml');
+  expect(platform.events).not.toContain('dispatch:deploy-production.yml');
 });
 
 test('persists failed state and stops when production verification fails', async () => {

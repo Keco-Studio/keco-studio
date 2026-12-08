@@ -68,7 +68,14 @@ describe('GitHub release discovery', () => {
   });
 
   test('leaves a published GitHub release with an unfinished manifest resumable', async () => {
-    const release = { id: 12, tag_name: 'v0.5.1', draft: false, prerelease: false, assets: [{ id: 103, name: 'product-release.json', url: 'https://api.github.test/assets/103' }] };
+    const release = {
+      id: 12,
+      tag_name: 'v0.5.1',
+      draft: false,
+      prerelease: false,
+      body: JSON.stringify(manifest('published')),
+      assets: [{ id: 103, name: 'product-release.json', url: 'https://api.github.test/assets/103' }],
+    };
     const runner = new RecordingRunner([
       { stdout: releaseList(release) },
       { stdout: JSON.stringify(manifest('web_deployed')) },
@@ -200,6 +207,24 @@ test('waits for the newest run when the same release identity is retried', async
     databaseId: 301,
     conclusion: 'success',
   });
+});
+
+test('waits for successful CI on the exact web commit', async () => {
+  const runner = new RecordingRunner([
+    { stdout: JSON.stringify([{ databaseId: 500, headSha: webCommit, status: 'in_progress', conclusion: '', url: 'https://run/500' }]) },
+    { stdout: JSON.stringify([{ databaseId: 500, headSha: webCommit, status: 'completed', conclusion: 'success', url: 'https://run/500' }]) },
+  ]);
+  const platform = new GitHubReleasePlatform(runner, { sleep: async () => undefined, maxPollAttempts: 3 });
+
+  await expect(platform.waitForCommitWorkflow(webRepository, 'CI', webCommit)).resolves.toMatchObject({
+    databaseId: 500,
+    headSha: webCommit,
+    conclusion: 'success',
+  });
+  expect(runner.calls[0].args).toEqual([
+    'run', 'list', '--repo', webRepository, '--workflow', 'CI', '--commit', webCommit,
+    '--event', 'push', '--limit', '20', '--json', 'databaseId,headSha,status,conclusion,url',
+  ]);
 });
 
 test('validates the correlated desktop draft and publishes by changing only draft state', async () => {
