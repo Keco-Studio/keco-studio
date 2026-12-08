@@ -22,6 +22,7 @@ const githubReleaseSchema = z.object({
   id: z.number().int().positive(),
   tag_name: z.string().min(1),
   target_commitish: z.string().optional(),
+  body: z.string().nullable().optional(),
   draft: z.boolean(),
   prerelease: z.boolean().default(false),
   assets: z.array(releaseAssetSchema).default([]),
@@ -130,6 +131,18 @@ export class GitHubReleasePlatform implements ReleasePlatform {
     return parseProductReleaseManifest(JSON.parse(result.stdout));
   }
 
+  private async readReleaseManifest(release: z.infer<typeof githubReleaseSchema>): Promise<ProductReleaseManifest | null> {
+    if (release.body) {
+      try {
+        return parseProductReleaseManifest(JSON.parse(release.body));
+      } catch {
+        // Human-authored legacy release bodies are not unified manifests.
+      }
+    }
+    const asset = release.assets.find(value => value.name === 'product-release.json');
+    return asset ? this.readManifestAsset(asset) : null;
+  }
+
   private async readReleaseByTag(repository: string, productVersion: string) {
     const version = parseStableVersion(productVersion).value;
     const result = await this.runner.run('gh', ['api', `repos/${repository}/releases/tags/v${version}`]);
@@ -140,9 +153,8 @@ export class GitHubReleasePlatform implements ReleasePlatform {
     const candidates: ProductReleaseManifest[] = [];
     for (const release of await this.listReleases(repository)) {
       if (release.draft || release.prerelease) continue;
-      const asset = release.assets.find(value => value.name === 'product-release.json');
-      if (!asset) continue;
-      const manifest = await this.readManifestAsset(asset);
+      const manifest = await this.readReleaseManifest(release);
+      if (!manifest) continue;
       if (manifest.status !== 'published') continue;
       if (release.tag_name !== `v${manifest.productVersion}`) throw new Error(`Release tag ${release.tag_name} does not match its product manifest`);
       candidates.push(manifest);
@@ -159,9 +171,8 @@ export class GitHubReleasePlatform implements ReleasePlatform {
     if (!commitPattern.test(webCommit)) throw new Error(`Invalid web commit: ${webCommit}`);
     const matches: ProductReleaseManifest[] = [];
     for (const release of await this.listReleases(repository)) {
-      const asset = release.assets.find(value => value.name === 'product-release.json');
-      if (!asset) continue;
-      const manifest = await this.readManifestAsset(asset);
+      const manifest = await this.readReleaseManifest(release);
+      if (!manifest) continue;
       if (manifest.webCommit === webCommit) matches.push(manifest);
     }
     if (matches.length > 1) throw new Error(`Multiple unified release records exist for web commit ${webCommit}`);
@@ -188,6 +199,7 @@ export class GitHubReleasePlatform implements ReleasePlatform {
       '-f', `name=Keco Studio ${manifest.productVersion}`,
       '-F', 'draft=true',
       '-F', 'prerelease=false',
+      '-f', `body=${JSON.stringify(manifest)}`,
     ]);
   }
 
@@ -195,6 +207,10 @@ export class GitHubReleasePlatform implements ReleasePlatform {
     const release = await this.readReleaseByTag(repository, manifest.productVersion);
     const existing = release.assets.filter(asset => asset.name === 'product-release.json');
     if (existing.length > 1) throw new Error(`Release v${manifest.productVersion} has multiple product-release.json assets`);
+    await this.runner.run('gh', [
+      'api', '--method', 'PATCH', `repos/${repository}/releases/${release.id}`,
+      '-f', `body=${JSON.stringify(manifest)}`,
+    ]);
     if (existing[0]) {
       await this.runner.run('gh', ['api', '--method', 'DELETE', `repos/${repository}/releases/assets/${existing[0].id}`]);
     }

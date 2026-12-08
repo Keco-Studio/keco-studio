@@ -76,6 +76,22 @@ describe('GitHub release discovery', () => {
 
     await expect(new GitHubReleasePlatform(runner).findLatestPublished(webRepository)).resolves.toBeNull();
   });
+
+  test('recovers a reservation from the release body when asset upload was interrupted', async () => {
+    const reservation = manifest();
+    const draft = {
+      id: 13,
+      tag_name: 'v0.5.1',
+      target_commitish: webCommit,
+      draft: true,
+      prerelease: false,
+      body: JSON.stringify(reservation),
+      assets: [],
+    };
+    const runner = new RecordingRunner([{ stdout: releaseList(draft) }]);
+
+    await expect(new GitHubReleasePlatform(runner).findReservation(webRepository, webCommit)).resolves.toEqual(reservation);
+  });
 });
 
 test('reads the desktop main SHA and protocol contract at that exact SHA', async () => {
@@ -110,6 +126,7 @@ test('creates an exact draft reservation and replaces only its manifest asset', 
     }) },
     {},
     {},
+    {},
   ]);
   const platform = new GitHubReleasePlatform(runner);
   const reservation = manifest();
@@ -123,11 +140,16 @@ test('creates an exact draft reservation and replaces only its manifest asset', 
       'api', '--method', 'POST', `repos/${webRepository}/releases`,
       '-f', 'tag_name=v0.5.1', '-f', `target_commitish=${webCommit}`,
       '-f', 'name=Keco Studio 0.5.1', '-F', 'draft=true', '-F', 'prerelease=false',
+      '-f', `body=${JSON.stringify(reservation)}`,
     ],
   });
   expect(runner.calls[1]).toEqual({ command: 'gh', args: ['api', `repos/${webRepository}/releases/tags/v0.5.1`] });
-  expect(runner.calls[2]).toEqual({ command: 'gh', args: ['api', '--method', 'DELETE', `repos/${webRepository}/releases/assets/201`] });
-  expect(runner.calls[3]).toEqual({
+  expect(runner.calls[2]).toEqual({
+    command: 'gh',
+    args: ['api', '--method', 'PATCH', `repos/${webRepository}/releases/20`, '-f', `body=${JSON.stringify(reservation)}`],
+  });
+  expect(runner.calls[3]).toEqual({ command: 'gh', args: ['api', '--method', 'DELETE', `repos/${webRepository}/releases/assets/201`] });
+  expect(runner.calls[4]).toEqual({
     command: 'gh',
     args: [
       'api', '--method', 'POST', `repos/${webRepository}/releases/20/assets?name=product-release.json`,

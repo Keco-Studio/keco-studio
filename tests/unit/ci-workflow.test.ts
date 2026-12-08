@@ -10,6 +10,10 @@ const deployWorkflow = readFileSync(
   path.join(repoRoot, '.github/workflows/deploy-vercel.yml'),
   'utf8'
 );
+const productionDeployWorkflow = readFileSync(
+  path.join(repoRoot, '.github/workflows/deploy-production.yml'),
+  'utf8'
+);
 const playwrightWorkflow = readFileSync(
   path.join(repoRoot, '.github/workflows/playwright.yml'),
   'utf8'
@@ -45,19 +49,19 @@ function getWorkflowJob(
 const checkMigrationsJob = getWorkflowJob(
   deployWorkflow,
   'check-migrations',
-  'migrate-database'
+  'migrate-preview'
 );
 const migrateDatabaseJob = getWorkflowJob(
   deployWorkflow,
-  'migrate-database',
-  'deploy-mcp-function'
+  'migrate-preview',
+  'deploy-preview'
 );
 const deployMcpFunctionJob = getWorkflowJob(
-  deployWorkflow,
-  'deploy-mcp-function',
-  'deploy'
+  productionDeployWorkflow,
+  'deploy-mcp-function'
 );
-const deployJob = getWorkflowJob(deployWorkflow, 'deploy');
+const deployJob = getWorkflowJob(productionDeployWorkflow, 'deploy', 'deploy-mcp-function');
+const previewDeployJob = getWorkflowJob(deployWorkflow, 'deploy-preview');
 const pkg = JSON.parse(readFileSync(path.join(repoRoot, 'package.json'), 'utf8')) as {
   devDependencies: Record<string, string>;
   scripts: Record<string, string>;
@@ -138,9 +142,11 @@ describe('CI workflow gates', () => {
     expect(workflow).toContain('version: 2.105.0');
     expect(playwrightWorkflow).toContain('version: 2.105.0');
     expect(deployWorkflow).toContain('version: 2.105.0');
+    expect(productionDeployWorkflow).toContain('version: 2.105.0');
     expect(workflow).not.toContain('version: latest');
     expect(playwrightWorkflow).not.toContain('version: latest');
     expect(deployWorkflow).not.toContain('version: latest');
+    expect(productionDeployWorkflow).not.toContain('version: latest');
   });
 
   it('runs Chromium installers on the Playwright-supported Ubuntu image', () => {
@@ -175,15 +181,15 @@ describe('CI workflow gates', () => {
   });
 
   it('deploys MCP before Vercel and synchronizes the production codec secret', () => {
-    expect(deployMcpFunctionJob).toContain('github.event_name == \'push\'');
+    expect(deployMcpFunctionJob).toContain('!inputs.dry_run');
     expect(deployMcpFunctionJob).toContain(
       'supabase functions deploy mcp --no-verify-jwt --project-ref "$PROJECT_REF"'
     );
     expect(deployJob).toContain(
-      'needs: [check-migrations, migrate-database]'
+      'needs: [validate, migrate-production]'
     );
     expect(deployMcpFunctionJob).toContain(
-      'needs: [check-migrations, migrate-database, deploy]'
+      'needs: [validate, migrate-production, deploy]'
     );
     expect(deployMcpFunctionJob).toContain("needs.deploy.result == 'success'");
     expect(deployMcpFunctionJob).toContain('Production MCP codec health check failed');
@@ -199,10 +205,10 @@ describe('CI workflow gates', () => {
 
   it('verifies Stripe is present in the Vercel environment before building', () => {
     expect(deployJob).toContain('Verify Stripe Checkout environment');
-    expect(deployJob).toContain('.vercel/.env.${{ steps.env.outputs.environment }}.local');
+    expect(deployJob).toContain('.vercel/.env.${TARGET_ENV}.local');
     expect(deployJob).toContain('STRIPE_SECRET_KEY is missing from');
     expect(deployJob).toContain('STRIPE_WEBHOOK_SECRET is missing from');
-    expect(deployJob).toContain('vercel env add "$name" preview "" --force --yes');
+    expect(deployWorkflow).toContain('vercel env add "$name" preview "" --force --yes');
   });
 
   it('synchronizes current DeepSeek model IDs to the production deployment', () => {
@@ -309,7 +315,7 @@ describe('CI workflow gates', () => {
 
   it('keeps pull request migrations isolated while deployment branches always retry', () => {
     expect(deployWorkflow).toContain(
-      "push:\n    branches:\n      - main\n      - master\n      - 'release/**'"
+      "push:\n    branches:\n      - 'release/**'"
     );
     expect(checkMigrationsJob).toContain(
       'BASE_COMMIT="${{ github.event.pull_request.base.sha }}"'
@@ -321,26 +327,24 @@ describe('CI workflow gates', () => {
       'git diff --name-only "$BASE_BRANCH" HEAD | grep "^supabase/migrations/" || true'
     );
     expect(checkMigrationsJob).toContain(
-      'echo "has-migrations=true" >> $GITHUB_OUTPUT'
+      'echo "has-migrations=true" >> "$GITHUB_OUTPUT"'
     );
     expect(checkMigrationsJob).toContain(
-      'echo "has-migrations=false" >> $GITHUB_OUTPUT'
+      'echo "has-migrations=false" >> "$GITHUB_OUTPUT"'
     );
     expect(checkMigrationsJob).not.toContain(
       'Migration files detected (no changes, but unapplied migrations may exist)'
     );
-    expect(migrateDatabaseJob).toContain("github.ref == 'refs/heads/main'");
-    expect(migrateDatabaseJob).toContain("github.ref == 'refs/heads/master'");
     expect(migrateDatabaseJob).toContain(
       "startsWith(github.ref, 'refs/heads/release/')"
     );
     expect(migrateDatabaseJob).toContain('supabase db push --include-all --yes');
     expect(migrateDatabaseJob).toContain('continue-on-error: false');
-    expect(deployJob).toContain(
+    expect(previewDeployJob).toContain(
       "needs.check-migrations.result == 'success'"
     );
-    expect(deployJob).toContain(
-      "(needs.migrate-database.result == 'success' || needs.migrate-database.result == 'skipped')"
+    expect(previewDeployJob).toContain(
+      "(needs.migrate-preview.result == 'success' || needs.migrate-preview.result == 'skipped')"
     );
   });
 
@@ -352,12 +356,7 @@ describe('CI workflow gates', () => {
     expect(condition?.replace(/^ {6}/gm, '').trim()).toBe(
       [
         "(github.repository == 'Keco-Studio/keco-studio' || github.repository == 'xzy1124/keco-studio') &&",
-        "github.event_name == 'push' && (",
-        "    needs.check-migrations.outputs.has-migrations == 'true' ||",
-        "    github.ref == 'refs/heads/main' ||",
-        "    github.ref == 'refs/heads/master' ||",
-        "    startsWith(github.ref, 'refs/heads/release/')",
-        '  )',
+        "github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')",
       ].join('\n')
     );
   });

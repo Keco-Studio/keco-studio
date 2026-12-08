@@ -199,7 +199,7 @@ async function executeRelease(
 
     return { productVersion: current.productVersion, webCommit: current.webCommit, status: 'published' };
   } catch (error) {
-    if (current.status !== 'failed' && current.status !== 'published') {
+    if (current.status !== 'failed' && current.status !== 'web_deployed' && current.status !== 'published') {
       current = transitionProductReleaseManifest(current, 'failed', dependencies.now());
       await platform.putManifest(config.webRepository, current);
     }

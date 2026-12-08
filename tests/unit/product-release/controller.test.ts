@@ -61,6 +61,7 @@ class FakePlatform implements ReleasePlatform {
   readonly reservations = new Map<string, ProductReleaseManifest>();
   latest: ProductReleaseManifest | null = null;
   failWorkflow: string | null = null;
+  failPublicationRepository: string | null = null;
   desktopIdentity: DesktopMainIdentity = { desktopCommit: commits.desktop, desktopProtocolVersion: 2 };
 
   async findLatestPublished() { return this.latest; }
@@ -94,6 +95,7 @@ class FakePlatform implements ReleasePlatform {
   }
   async publishRelease(repository: string, productVersion: string) {
     this.events.push(`publish:${repository}:${productVersion}`);
+    if (repository === this.failPublicationRepository) throw new Error(`publish failed: ${repository}`);
   }
 }
 
@@ -183,6 +185,20 @@ test('persists failed state and stops when production verification fails', async
   await expect(runReleaseCatchUp(dependencies(platform, repository), { mode: 'release' })).rejects.toThrow('deploy-production.yml failed');
   expect(platform.reservations.get(commits.second)?.status).toBe('failed');
   expect(platform.reservations.has(commits.third)).toBe(false);
+});
+
+test('preserves web_deployed state when publication is interrupted so retry does not rebuild', async () => {
+  const platform = new FakePlatform();
+  platform.latest = release('0.5.1', commits.first);
+  platform.reservations.set(commits.second, release('0.5.2', commits.second, 'web_deployed'));
+  platform.failPublicationRepository = config.webRepository;
+  const repository = new FakeRepository([[commits.second]]);
+
+  await expect(runReleaseCatchUp(dependencies(platform, repository), { mode: 'release' })).rejects.toThrow('publish failed');
+
+  expect(platform.reservations.get(commits.second)?.status).toBe('web_deployed');
+  expect(platform.events).not.toContain('dispatch:release-desktop.yml');
+  expect(platform.events).not.toContain('dispatch:deploy-production.yml');
 });
 
 test('dry-run dispatches only non-publishing workflows', async () => {
