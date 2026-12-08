@@ -1,18 +1,7 @@
-type DesktopBridge = {
-  invoke(
-    command: 'desktop.begin_google_oauth',
-    payload: Record<string, never>,
-  ): Promise<{ status: 'completed' }>;
-};
-
-declare global {
-  interface Window {
-    zero?: DesktopBridge;
-  }
-}
+import { getDesktopBridge } from '@/lib/desktopRuntime';
 
 export async function beginDesktopGoogleOAuth(): Promise<void> {
-  const bridge = window.zero;
+  const bridge = getDesktopBridge();
   if (!bridge) {
     throw new Error('Desktop sign-in is unavailable. Please restart Keco Studio.');
   }
