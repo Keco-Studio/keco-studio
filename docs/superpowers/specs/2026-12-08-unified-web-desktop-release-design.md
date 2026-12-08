@@ -154,11 +154,12 @@ The desktop workflow is no longer a manually versioned production entry point. I
 
 - `productVersion`;
 - `webCommit`;
+- `desktopCommit`, resolved from `keco-desktop/main` by the controller;
 - `desktopProtocolVersion`;
 - `releaseId`; and
 - `publishMode`, which must initially be `draft`.
 
-`desktopProtocolVersion` is read from the versioned protocol contract on `keco-desktop/main`; it is not chosen manually by the web workflow. The desktop workflow rejects a dispatched value that differs from that contract. The workflow validates strict SemVer and commit formats, checks out the specified `keco-desktop/main` commit, and generates release manifests in a temporary build directory. It must not edit or commit tracked source files.
+`desktopProtocolVersion` is read from the versioned protocol contract on `keco-desktop/main`; it is not chosen manually by the web workflow. The desktop workflow rejects a dispatched value that differs from that contract. The workflow validates strict SemVer and commit formats, verifies that `desktopCommit` belongs to the protected `keco-desktop/main` history, checks out that exact commit, and generates release manifests in a temporary build directory. It must not edit or commit tracked source files.
 
 The version is injected into:
 
