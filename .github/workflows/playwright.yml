@@ -59,7 +59,7 @@ jobs:
     
     - uses: actions/setup-node@v4
       with:
-        node-version: lts/*
+        node-version: '24'
         # Enable npm caching for faster dependency installation
         cache: 'npm'
     

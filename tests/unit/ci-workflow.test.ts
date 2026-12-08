@@ -59,7 +59,13 @@ const deployMcpFunctionJob = getWorkflowJob(
 );
 const deployJob = getWorkflowJob(deployWorkflow, 'deploy');
 const pkg = JSON.parse(readFileSync(path.join(repoRoot, 'package.json'), 'utf8')) as {
+  devDependencies: Record<string, string>;
   scripts: Record<string, string>;
+};
+const packageLock = JSON.parse(
+  readFileSync(path.join(repoRoot, 'package-lock.json'), 'utf8')
+) as {
+  packages: Record<string, { version?: string }>;
 };
 
 describe('CI workflow gates', () => {
@@ -142,6 +148,21 @@ describe('CI workflow gates', () => {
       expect(browserWorkflow).toContain('npx playwright install --with-deps chromium');
       expect(browserWorkflow).toContain('runs-on: ubuntu-24.04');
       expect(browserWorkflow).not.toContain('runs-on: ubuntu-latest');
+    }
+  });
+
+  it('avoids the Playwright ZIP extraction hang on current Node runtimes', () => {
+    const playwrightVersion =
+      packageLock.packages['node_modules/@playwright/test']?.version;
+    const [major, minor] = playwrightVersion?.split('.').map(Number) ?? [];
+
+    expect(major).toBe(1);
+    expect(minor).toBeGreaterThanOrEqual(60);
+    expect(pkg.devDependencies['@playwright/test']).toBe('1.60.0');
+
+    for (const browserWorkflow of [playwrightWorkflow, productionAcceptanceWorkflow]) {
+      expect(browserWorkflow).toContain("node-version: '24'");
+      expect(browserWorkflow).not.toContain('node-version: lts/*');
     }
   });
 
