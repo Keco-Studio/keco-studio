@@ -1,0 +1,206 @@
+import type { CommandOptions, CommandResult, CommandRunner } from '../../../scripts/product-release/commandRunner';
+import { ExecFileCommandRunner } from '../../../scripts/product-release/commandRunner';
+import { GitHubReleasePlatform } from '../../../scripts/product-release/githubPlatform';
+import { parseProductReleaseManifest, type ProductReleaseManifest } from '../../../scripts/product-release/model';
+
+const webRepository = 'Keco-Studio/keco-studio';
+const desktopRepository = 'Keco-Studio/keco-desktop';
+const webCommit = '1111111111111111111111111111111111111111';
+const desktopCommit = '2222222222222222222222222222222222222222';
+const releaseId = '4e6908de-0e2b-48d8-a98c-7c5183807b9a';
+
+type RecordedCall = { command: string; args: string[]; options?: CommandOptions };
+
+class RecordingRunner implements CommandRunner {
+  readonly calls: RecordedCall[] = [];
+  constructor(private readonly results: Array<Partial<CommandResult> | Error>) {}
+
+  async run(command: string, args: string[], options?: CommandOptions): Promise<CommandResult> {
+    this.calls.push({ command, args, options });
+    const result = this.results.shift();
+    if (result instanceof Error) throw result;
+    if (!result) throw new Error(`Unexpected command: ${command} ${args.join(' ')}`);
+    return { stdout: result.stdout ?? '', stderr: result.stderr ?? '', exitCode: result.exitCode ?? 0 };
+  }
+}
+
+function manifest(status: ProductReleaseManifest['status'] = 'reserved'): ProductReleaseManifest {
+  return parseProductReleaseManifest({
+    schemaVersion: 1,
+    status,
+    productVersion: '0.5.1',
+    releaseId,
+    webCommit,
+    desktopCommit,
+    desktopProtocolVersion: 2,
+    createdAt: '2026-12-08T00:00:00.000Z',
+    publishedAt: status === 'published' ? '2026-12-08T03:00:00.000Z' : null,
+  });
+}
+
+function releaseList(release: Record<string, unknown>): string {
+  return JSON.stringify([[release]]);
+}
+
+describe('GitHub release discovery', () => {
+  test('finds the highest stable published unified manifest', async () => {
+    const first = { id: 10, tag_name: 'v0.5.1', draft: false, prerelease: false, assets: [{ id: 101, name: 'product-release.json', url: 'https://api.github.test/assets/101' }] };
+    const runner = new RecordingRunner([
+      { stdout: releaseList(first) },
+      { stdout: JSON.stringify(manifest('published')) },
+    ]);
+
+    await expect(new GitHubReleasePlatform(runner).findLatestPublished(webRepository)).resolves.toEqual(manifest('published'));
+    expect(runner.calls).toEqual([
+      { command: 'gh', args: ['api', '--paginate', '--slurp', `repos/${webRepository}/releases?per_page=100`] },
+      { command: 'gh', args: ['api', 'https://api.github.test/assets/101', '-H', 'Accept: application/octet-stream'] },
+    ]);
+  });
+
+  test('finds an existing draft reservation by web commit', async () => {
+    const draft = { id: 11, tag_name: 'v0.5.1', draft: true, prerelease: false, assets: [{ id: 102, name: 'product-release.json', url: 'https://api.github.test/assets/102' }] };
+    const runner = new RecordingRunner([
+      { stdout: releaseList(draft) },
+      { stdout: JSON.stringify(manifest()) },
+    ]);
+
+    await expect(new GitHubReleasePlatform(runner).findReservation(webRepository, webCommit)).resolves.toEqual(manifest());
+  });
+});
+
+test('reads the desktop main SHA and protocol contract at that exact SHA', async () => {
+  const runner = new RecordingRunner([
+    { stdout: `${desktopCommit}\n` },
+    { stdout: JSON.stringify({ schemaVersion: 1, protocolVersion: 2, capabilities: [] }) },
+  ]);
+
+  await expect(new GitHubReleasePlatform(runner).readDesktopMainIdentity(desktopRepository)).resolves.toEqual({
+    desktopCommit,
+    desktopProtocolVersion: 2,
+  });
+  expect(runner.calls).toEqual([
+    { command: 'gh', args: ['api', `repos/${desktopRepository}/commits/main`, '--jq', '.sha'] },
+    {
+      command: 'gh',
+      args: ['api', `repos/${desktopRepository}/contents/desktop-protocol.json?ref=${desktopCommit}`, '-H', 'Accept: application/vnd.github.raw+json'],
+    },
+  ]);
+});
+
+test('creates an exact draft reservation and replaces only its manifest asset', async () => {
+  const runner = new RecordingRunner([
+    { stdout: JSON.stringify({ id: 20 }) },
+    { stdout: JSON.stringify({
+      id: 20,
+      tag_name: 'v0.5.1',
+      target_commitish: webCommit,
+      draft: true,
+      prerelease: false,
+      assets: [{ id: 201, name: 'product-release.json' }],
+    }) },
+    {},
+    {},
+  ]);
+  const platform = new GitHubReleasePlatform(runner);
+  const reservation = manifest();
+
+  await platform.reserveStudioRelease(webRepository, reservation);
+  await platform.putManifest(webRepository, reservation);
+
+  expect(runner.calls[0]).toEqual({
+    command: 'gh',
+    args: [
+      'api', '--method', 'POST', `repos/${webRepository}/releases`,
+      '-f', 'tag_name=v0.5.1', '-f', `target_commitish=${webCommit}`,
+      '-f', 'name=Keco Studio 0.5.1', '-F', 'draft=true', '-F', 'prerelease=false',
+    ],
+  });
+  expect(runner.calls[1]).toEqual({ command: 'gh', args: ['api', `repos/${webRepository}/releases/tags/v0.5.1`] });
+  expect(runner.calls[2]).toEqual({ command: 'gh', args: ['api', '--method', 'DELETE', `repos/${webRepository}/releases/assets/201`] });
+  expect(runner.calls[3]).toEqual({
+    command: 'gh',
+    args: [
+      'api', '--method', 'POST', `repos/${webRepository}/releases/20/assets?name=product-release.json`,
+      '-H', 'Content-Type: application/octet-stream', '--input', '-',
+    ],
+    options: { stdin: `${JSON.stringify(reservation, null, 2)}\n` },
+  });
+});
+
+test('dispatches all workflow inputs deterministically and waits for the correlated success', async () => {
+  const runner = new RecordingRunner([
+    {},
+    { stdout: JSON.stringify([{ databaseId: 300, displayTitle: `Desktop 0.5.1 · ${releaseId}`, status: 'in_progress', conclusion: '', url: 'https://run/300' }]) },
+    { stdout: JSON.stringify([{ databaseId: 300, displayTitle: `Desktop 0.5.1 · ${releaseId}`, status: 'completed', conclusion: 'success', url: 'https://run/300' }]) },
+  ]);
+  const platform = new GitHubReleasePlatform(runner, { sleep: async () => undefined, maxPollAttempts: 3 });
+
+  await platform.dispatchWorkflow(desktopRepository, 'release-desktop.yml', desktopCommit, {
+    web_commit: webCommit,
+    product_version: '0.5.1',
+    release_id: releaseId,
+    dry_run: false,
+  });
+  await expect(platform.waitForWorkflow(desktopRepository, 'release-desktop.yml', releaseId)).resolves.toMatchObject({ databaseId: 300, conclusion: 'success' });
+
+  expect(runner.calls[0]).toEqual({
+    command: 'gh',
+    args: [
+      'workflow', 'run', 'release-desktop.yml', '--repo', desktopRepository, '--ref', desktopCommit,
+      '-f', 'dry_run=false', '-f', `product_version=0.5.1`, '-f', `release_id=${releaseId}`, '-f', `web_commit=${webCommit}`,
+    ],
+  });
+  expect(runner.calls[1].args).toEqual([
+    'run', 'list', '--repo', desktopRepository, '--workflow', 'release-desktop.yml', '--limit', '100',
+    '--json', 'databaseId,displayTitle,status,conclusion,url',
+  ]);
+});
+
+test('validates the correlated desktop draft and publishes by changing only draft state', async () => {
+  const installerAssets = [
+    { id: 401, name: 'Keco-Studio-0.5.1-macos-arm64.dmg', size: 11, digest: `sha256:${'a'.repeat(64)}` },
+    { id: 402, name: 'Keco-Studio-0.5.1-macos-x64.dmg', size: 12, digest: `sha256:${'b'.repeat(64)}` },
+    { id: 403, name: 'Keco-Studio-Setup-0.5.1-windows-x64.exe', size: 13, digest: `sha256:${'c'.repeat(64)}` },
+  ];
+  const metadataAsset = { id: 404, name: 'desktop-release.json', size: 500, url: 'https://api.github.test/assets/404' };
+  const release = { id: 40, tag_name: 'v0.5.1', target_commitish: desktopCommit, draft: true, prerelease: false, assets: [...installerAssets, metadataAsset] };
+  const metadata = {
+    schemaVersion: 1,
+    productVersion: '0.5.1', releaseId, webCommit, desktopCommit, desktopProtocolVersion: 2,
+    releaseUrl: 'https://github.com/Keco-Studio/keco-desktop/releases/tag/v0.5.1',
+    assets: installerAssets.map(({ name, size, digest }) => ({ name, size, sha256: digest.slice(7) })),
+  };
+  const runner = new RecordingRunner([
+    { stdout: JSON.stringify(release) },
+    { stdout: JSON.stringify(metadata) },
+    { stdout: JSON.stringify(release) },
+    { stdout: JSON.stringify({ ...release, draft: false }) },
+  ]);
+  const platform = new GitHubReleasePlatform(runner);
+
+  await expect(platform.readDesktopDraft(desktopRepository, manifest())).resolves.toEqual(metadata);
+  await platform.publishRelease(desktopRepository, '0.5.1');
+
+  expect(runner.calls[3]).toEqual({
+    command: 'gh',
+    args: ['api', '--method', 'PATCH', `repos/${desktopRepository}/releases/40`, '-F', 'draft=false'],
+  });
+});
+
+test('redacts token, authorization, and private key material from command failures', async () => {
+  const token = 'ghs_super_secret_token';
+  const privateKey = '-----BEGIN PRIVATE KEY-----\nsecret-key-body\n-----END PRIVATE KEY-----';
+  const runner = new ExecFileCommandRunner();
+
+  await expect(runner.run(process.execPath, [
+    '-e',
+    `process.stderr.write(${JSON.stringify(`Authorization: Bearer ${token}\n${privateKey}`)}); process.exit(7)`,
+  ], { env: { GH_TOKEN: token, KECO_RELEASE_APP_PRIVATE_KEY: privateKey } })).rejects.toThrow(/\[REDACTED\]/);
+
+  try {
+    await runner.run(process.execPath, ['-e', `process.stderr.write(${JSON.stringify(token)}); process.exit(7)`], { env: { GH_TOKEN: token } });
+  } catch (error) {
+    expect(String(error)).not.toContain(token);
+    expect(String(error)).not.toContain('secret-key-body');
+  }
+});
