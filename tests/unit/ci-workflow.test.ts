@@ -14,6 +14,10 @@ const playwrightWorkflow = readFileSync(
   path.join(repoRoot, '.github/workflows/playwright.yml'),
   'utf8'
 );
+const productionAcceptanceWorkflow = readFileSync(
+  path.join(repoRoot, '.github/workflows/mcp-account-connections-production.yml'),
+  'utf8'
+);
 
 function getWorkflowJob(
   source: string,
@@ -131,6 +135,14 @@ describe('CI workflow gates', () => {
     expect(workflow).not.toContain('version: latest');
     expect(playwrightWorkflow).not.toContain('version: latest');
     expect(deployWorkflow).not.toContain('version: latest');
+  });
+
+  it('runs Chromium installers on the Playwright-supported Ubuntu image', () => {
+    for (const browserWorkflow of [playwrightWorkflow, productionAcceptanceWorkflow]) {
+      expect(browserWorkflow).toContain('npx playwright install --with-deps chromium');
+      expect(browserWorkflow).toContain('runs-on: ubuntu-24.04');
+      expect(browserWorkflow).not.toContain('runs-on: ubuntu-latest');
+    }
   });
 
   it('verifies authenticated Realtime broadcast delivery before Playwright starts', () => {
