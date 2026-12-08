@@ -22,6 +22,7 @@ const githubReleaseSchema = z.object({
   id: z.number().int().positive(),
   tag_name: z.string().min(1),
   target_commitish: z.string().optional(),
+  upload_url: z.string().url().optional(),
   body: z.string().nullable().optional(),
   draft: z.boolean(),
   prerelease: z.boolean().default(false),
@@ -62,6 +63,7 @@ const desktopMetadataSchema = z.object({
 export type DesktopReleaseMetadata = z.infer<typeof desktopMetadataSchema>;
 export type WorkflowRun = z.infer<typeof workflowRunSchema>;
 export type CommitWorkflowRun = z.infer<typeof commitWorkflowRunSchema>;
+export type WorkflowDispatch = Readonly<{ existingRunIds: readonly number[] }>;
 
 export type DesktopMainIdentity = Readonly<{
   desktopCommit: string;
@@ -72,15 +74,16 @@ export type WorkflowInputs = Readonly<Record<string, string | number | boolean>>
 
 export interface ReleasePlatform {
   findLatestPublished(repository: string): Promise<ProductReleaseManifest | null>;
+  findUnfinishedReservation(repository: string): Promise<ProductReleaseManifest | null>;
   findReservation(repository: string, webCommit: string): Promise<ProductReleaseManifest | null>;
   readDesktopMainIdentity(repository: string): Promise<DesktopMainIdentity>;
   reserveStudioRelease(repository: string, manifest: ProductReleaseManifest): Promise<void>;
   putManifest(repository: string, manifest: ProductReleaseManifest): Promise<void>;
-  dispatchWorkflow(repository: string, workflow: string, ref: string, inputs: WorkflowInputs): Promise<void>;
-  waitForWorkflow(repository: string, workflow: string, releaseId: string): Promise<WorkflowRun>;
+  dispatchWorkflow(repository: string, workflow: string, ref: string, inputs: WorkflowInputs): Promise<WorkflowDispatch>;
+  waitForWorkflow(repository: string, workflow: string, releaseId: string, dispatch: WorkflowDispatch): Promise<WorkflowRun>;
   waitForCommitWorkflow(repository: string, workflow: string, commit: string): Promise<CommitWorkflowRun>;
   readDesktopDraft(repository: string, manifest: ProductReleaseManifest): Promise<DesktopReleaseMetadata>;
-  publishRelease(repository: string, productVersion: string): Promise<void>;
+  publishRelease(repository: string, manifest: ProductReleaseManifest, kind: 'desktop' | 'studio'): Promise<void>;
 }
 
 type PlatformOptions = Readonly<{
@@ -142,15 +145,60 @@ export class GitHubReleasePlatform implements ReleasePlatform {
   }
 
   private async readReleaseManifest(release: z.infer<typeof githubReleaseSchema>): Promise<ProductReleaseManifest | null> {
+    let bodyManifest: ProductReleaseManifest | null = null;
     if (release.body) {
       try {
-        return parseProductReleaseManifest(JSON.parse(release.body));
+        bodyManifest = parseProductReleaseManifest(JSON.parse(release.body));
       } catch {
         // Human-authored legacy release bodies are not unified manifests.
       }
     }
     const asset = release.assets.find(value => value.name === 'product-release.json');
-    return asset ? this.readManifestAsset(asset) : null;
+    const assetManifest = asset ? await this.readManifestAsset(asset) : null;
+    if (bodyManifest && assetManifest) {
+      const identityFields: Array<keyof ProductReleaseManifest> = [
+        'schemaVersion', 'productVersion', 'releaseId', 'webCommit', 'desktopCommit',
+        'desktopProtocolVersion', 'createdAt',
+      ];
+      for (const field of identityFields) {
+        if (bodyManifest[field] !== assetManifest[field]) {
+          throw new Error(`Release ${release.tag_name} body and product-release.json asset identity conflict at ${field}`);
+        }
+      }
+    }
+    const manifest = assetManifest ?? bodyManifest;
+    if (!manifest) return null;
+    if (release.prerelease) throw new Error(`Unified release ${release.tag_name} cannot be a prerelease`);
+    if (!release.draft && !asset) throw new Error(`Public release ${release.tag_name} is missing product-release.json asset`);
+    if (release.tag_name !== `v${manifest.productVersion}`) {
+      throw new Error(`Release tag ${release.tag_name} does not match product version ${manifest.productVersion}`);
+    }
+    if (release.target_commitish !== manifest.webCommit) {
+      throw new Error(`Release ${release.tag_name} target does not match manifest webCommit`);
+    }
+    if (!release.draft && manifest.status !== 'published') {
+      throw new Error(`Public release ${release.tag_name} has unfinished manifest status ${manifest.status}`);
+    }
+    return manifest;
+  }
+
+  private async listUnifiedReleases(repository: string) {
+    const records: Array<{ release: z.infer<typeof githubReleaseSchema>; manifest: ProductReleaseManifest }> = [];
+    const versions = new Set<string>();
+    const releaseIds = new Set<string>();
+    const webCommits = new Set<string>();
+    for (const release of await this.listReleases(repository)) {
+      const manifest = await this.readReleaseManifest(release);
+      if (!manifest) continue;
+      if (versions.has(manifest.productVersion)) throw new Error(`Duplicate product version ${manifest.productVersion}`);
+      if (releaseIds.has(manifest.releaseId)) throw new Error(`Duplicate release ID ${manifest.releaseId}`);
+      if (webCommits.has(manifest.webCommit)) throw new Error(`Duplicate web commit ${manifest.webCommit}`);
+      versions.add(manifest.productVersion);
+      releaseIds.add(manifest.releaseId);
+      webCommits.add(manifest.webCommit);
+      records.push({ release, manifest });
+    }
+    return records;
   }
 
   private async readReleaseByTag(repository: string, productVersion: string) {
@@ -161,13 +209,9 @@ export class GitHubReleasePlatform implements ReleasePlatform {
 
   async findLatestPublished(repository: string): Promise<ProductReleaseManifest | null> {
     const candidates: ProductReleaseManifest[] = [];
-    for (const release of await this.listReleases(repository)) {
+    for (const { release, manifest } of await this.listUnifiedReleases(repository)) {
       if (release.draft || release.prerelease) continue;
-      const asset = release.assets.find(value => value.name === 'product-release.json');
-      if (!asset) continue;
-      const manifest = await this.readManifestAsset(asset);
       if (manifest.status !== 'published') continue;
-      if (release.tag_name !== `v${manifest.productVersion}`) throw new Error(`Release tag ${release.tag_name} does not match its product manifest`);
       candidates.push(manifest);
     }
     candidates.sort((left, right) => {
@@ -178,12 +222,19 @@ export class GitHubReleasePlatform implements ReleasePlatform {
     return candidates.at(-1) ?? null;
   }
 
+  async findUnfinishedReservation(repository: string): Promise<ProductReleaseManifest | null> {
+    const candidates: ProductReleaseManifest[] = [];
+    for (const { release, manifest } of await this.listUnifiedReleases(repository)) {
+      if (release.draft || manifest.status !== 'published') candidates.push(manifest);
+    }
+    if (candidates.length > 1) throw new Error('Multiple unfinished unified release reservations exist');
+    return candidates[0] ?? null;
+  }
+
   async findReservation(repository: string, webCommit: string): Promise<ProductReleaseManifest | null> {
     if (!commitPattern.test(webCommit)) throw new Error(`Invalid web commit: ${webCommit}`);
     const matches: ProductReleaseManifest[] = [];
-    for (const release of await this.listReleases(repository)) {
-      const manifest = await this.readReleaseManifest(release);
-      if (!manifest) continue;
+    for (const { manifest } of await this.listUnifiedReleases(repository)) {
       if (manifest.webCommit === webCommit) matches.push(manifest);
     }
     if (matches.length > 1) throw new Error(`Multiple unified release records exist for web commit ${webCommit}`);
@@ -216,6 +267,7 @@ export class GitHubReleasePlatform implements ReleasePlatform {
 
   async putManifest(repository: string, manifest: ProductReleaseManifest): Promise<void> {
     const release = await this.readReleaseByTag(repository, manifest.productVersion);
+    if (!release.upload_url) throw new Error(`Release v${manifest.productVersion} has no upload_url`);
     const existing = release.assets.filter(asset => asset.name === 'product-release.json');
     if (existing.length > 1) throw new Error(`Release v${manifest.productVersion} has multiple product-release.json assets`);
     await this.runner.run('gh', [
@@ -225,28 +277,43 @@ export class GitHubReleasePlatform implements ReleasePlatform {
     if (existing[0]) {
       await this.runner.run('gh', ['api', '--method', 'DELETE', `repos/${repository}/releases/assets/${existing[0].id}`]);
     }
+    const uploadUrl = release.upload_url.replace('{?name,label}', '?name=product-release.json');
     await this.runner.run('gh', [
-      'api', '--method', 'POST', `repos/${repository}/releases/${release.id}/assets?name=product-release.json`,
+      'api', '--method', 'POST', uploadUrl,
       '-H', 'Content-Type: application/octet-stream', '--input', '-',
     ], { stdin: `${JSON.stringify(manifest, null, 2)}\n` });
+    const verifiedRelease = await this.readReleaseByTag(repository, manifest.productVersion);
+    const verifiedAssets = verifiedRelease.assets.filter(asset => asset.name === 'product-release.json');
+    if (verifiedAssets.length !== 1) throw new Error(`Release v${manifest.productVersion} must have exactly one product-release.json asset`);
+    const verifiedManifest = await this.readManifestAsset(verifiedAssets[0]);
+    if (JSON.stringify(verifiedManifest) !== JSON.stringify(manifest)) {
+      throw new Error(`Release v${manifest.productVersion} product-release.json does not match the requested manifest`);
+    }
   }
 
-  async dispatchWorkflow(repository: string, workflow: string, ref: string, inputs: WorkflowInputs): Promise<void> {
+  async dispatchWorkflow(repository: string, workflow: string, ref: string, inputs: WorkflowInputs): Promise<WorkflowDispatch> {
+    const existingRunIds = (await this.listWorkflowRuns(repository, workflow)).map(run => run.databaseId);
     const inputArgs = Object.entries(inputs)
       .sort(([left], [right]) => left.localeCompare(right))
       .flatMap(([name, value]) => ['-f', `${name}=${String(value)}`]);
     await this.runner.run('gh', ['workflow', 'run', workflow, '--repo', repository, '--ref', ref, ...inputArgs]);
+    return { existingRunIds };
   }
 
-  async waitForWorkflow(repository: string, workflow: string, releaseId: string): Promise<WorkflowRun> {
+  private async listWorkflowRuns(repository: string, workflow: string): Promise<WorkflowRun[]> {
+    const result = await this.runner.run('gh', [
+      'run', 'list', '--repo', repository, '--workflow', workflow, '--limit', '100',
+      '--json', 'databaseId,displayTitle,status,conclusion,url',
+    ]);
+    return z.array(workflowRunSchema).parse(JSON.parse(result.stdout));
+  }
+
+  async waitForWorkflow(repository: string, workflow: string, releaseId: string, dispatch: WorkflowDispatch): Promise<WorkflowRun> {
+    const existingRunIds = new Set(dispatch.existingRunIds);
     for (let attempt = 0; attempt < this.maxPollAttempts; attempt += 1) {
-      const result = await this.runner.run('gh', [
-        'run', 'list', '--repo', repository, '--workflow', workflow, '--limit', '100',
-        '--json', 'databaseId,displayTitle,status,conclusion,url',
-      ]);
-      const runs = z.array(workflowRunSchema).parse(JSON.parse(result.stdout));
+      const runs = await this.listWorkflowRuns(repository, workflow);
       const latest = runs
-        .filter(run => run.displayTitle.includes(releaseId))
+        .filter(run => !existingRunIds.has(run.databaseId) && run.displayTitle.includes(releaseId))
         .sort((left, right) => right.databaseId - left.databaseId)[0];
       if (latest?.status === 'completed') {
         if (latest.conclusion !== 'success') {
@@ -280,9 +347,16 @@ export class GitHubReleasePlatform implements ReleasePlatform {
     throw new Error(`Timed out waiting for ${workflow} on commit ${commit}`);
   }
 
-  async readDesktopDraft(repository: string, manifest: ProductReleaseManifest): Promise<DesktopReleaseMetadata> {
-    const release = await this.readReleaseByTag(repository, manifest.productVersion);
-    if (!release.draft || release.prerelease) throw new Error(`Desktop v${manifest.productVersion} is not a stable draft`);
+  private async readDesktopRelease(
+    repository: string,
+    manifest: ProductReleaseManifest,
+    expectedDraft: boolean,
+    existingRelease?: z.infer<typeof githubReleaseSchema>,
+  ): Promise<DesktopReleaseMetadata> {
+    const release = existingRelease ?? await this.readReleaseByTag(repository, manifest.productVersion);
+    if (release.draft !== expectedDraft || release.prerelease) {
+      throw new Error(`Desktop v${manifest.productVersion} is not the expected stable ${expectedDraft ? 'draft' : 'published release'}`);
+    }
     if (release.target_commitish !== manifest.desktopCommit) throw new Error('Desktop release target does not match the reserved desktop commit');
     assertExactNames(release.assets.map(asset => asset.name), expectedDesktopAssetNames(manifest.productVersion), 'Desktop release asset');
 
@@ -306,9 +380,34 @@ export class GitHubReleasePlatform implements ReleasePlatform {
     return metadata;
   }
 
-  async publishRelease(repository: string, productVersion: string): Promise<void> {
-    const release = await this.readReleaseByTag(repository, productVersion);
-    if (!release.draft) return;
+  async readDesktopDraft(repository: string, manifest: ProductReleaseManifest): Promise<DesktopReleaseMetadata> {
+    return this.readDesktopRelease(repository, manifest, true);
+  }
+
+  async publishRelease(repository: string, manifest: ProductReleaseManifest, kind: 'desktop' | 'studio'): Promise<void> {
+    const release = await this.readReleaseByTag(repository, manifest.productVersion);
+    if (!release.draft) {
+      if (kind === 'desktop') {
+        await this.readDesktopRelease(repository, manifest, false, release);
+      } else {
+        if (release.prerelease) throw new Error(`Studio v${manifest.productVersion} is a prerelease`);
+        assertExactNames(release.assets.map(asset => asset.name), ['product-release.json'], 'Studio release asset');
+        const actual = await this.readReleaseManifest(release);
+        if (!actual || JSON.stringify(actual) !== JSON.stringify(manifest)) {
+          throw new Error(`Studio v${manifest.productVersion} manifest identity does not match`);
+        }
+      }
+      return;
+    }
+    if (kind === 'desktop') {
+      await this.readDesktopRelease(repository, manifest, true, release);
+    } else {
+      assertExactNames(release.assets.map(asset => asset.name), ['product-release.json'], 'Studio release asset');
+      const actual = await this.readReleaseManifest(release);
+      if (!actual || JSON.stringify(actual) !== JSON.stringify(manifest)) {
+        throw new Error(`Studio v${manifest.productVersion} manifest identity does not match`);
+      }
+    }
     await this.runner.run('gh', ['api', '--method', 'PATCH', `repos/${repository}/releases/${release.id}`, '-F', 'draft=false']);
   }
 }

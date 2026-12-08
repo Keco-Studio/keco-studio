@@ -21,6 +21,11 @@ jobs:
   release:
     runs-on: ubuntu-24.04
     timeout-minutes: 360
+    env:
+      KECO_RELEASE_APP_ID: ${{ vars.KECO_RELEASE_APP_ID }}
+      KECO_RELEASE_APP_PRIVATE_KEY: ${{ secrets.KECO_RELEASE_APP_PRIVATE_KEY }}
+      KECO_RELEASE_APP_OWNER: Keco-Studio
+      KECO_RELEASE_APP_REPOSITORIES: keco-studio,keco-desktop
     permissions:
       contents: read
     steps:
@@ -32,26 +37,9 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci --ignore-scripts
-      - id: release-app-token
-        uses: actions/create-github-app-token@v2
-        with:
-          app-id: ${{ vars.KECO_RELEASE_APP_ID }}
-          private-key: ${{ secrets.KECO_RELEASE_APP_PRIVATE_KEY }}
-          owner: Keco-Studio
-          repositories: |
-            keco-studio
-            keco-desktop
-      - name: Mask release token
-        env:
-          RELEASE_TOKEN: ${{ steps.release-app-token.outputs.token }}
-        run: echo "::add-mask::$RELEASE_TOKEN"
       - name: Run non-publishing release verification
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
-        env:
-          GH_TOKEN: ${{ steps.release-app-token.outputs.token }}
         run: npm run release:product-controller -- --dry-run
       - name: Run release catch-up controller
         if: ${{ github.event_name == 'push' || !inputs.dry_run }}
-        env:
-          GH_TOKEN: ${{ steps.release-app-token.outputs.token }}
         run: npm run release:product-controller

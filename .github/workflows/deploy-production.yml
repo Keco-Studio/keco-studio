@@ -16,6 +16,10 @@ on:
         description: Previously published Keco Studio commit
         required: true
         type: string
+      desktop_commit:
+        description: Exact Keco Desktop main commit reserved for this release
+        required: true
+        type: string
       desktop_protocol_version:
         description: Desktop protocol contract version
         required: true
@@ -43,6 +47,7 @@ jobs:
       PRODUCT_VERSION: ${{ inputs.product_version }}
       WEB_COMMIT: ${{ inputs.web_commit }}
       PREVIOUS_WEB_COMMIT: ${{ inputs.previous_web_commit }}
+      DESKTOP_COMMIT: ${{ inputs.desktop_commit }}
       DESKTOP_PROTOCOL_VERSION: ${{ inputs.desktop_protocol_version }}
       RELEASE_ID: ${{ inputs.release_id }}
     steps:
@@ -50,6 +55,14 @@ jobs:
         with:
           ref: "${{ inputs.web_commit }}"
           fetch-depth: 0
+      - id: release-app-token
+        if: ${{ !inputs.dry_run }}
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.KECO_RELEASE_APP_ID }}
+          private-key: ${{ secrets.KECO_RELEASE_APP_PRIVATE_KEY }}
+          owner: Keco-Studio
+          repositories: keco-studio
       - name: Validate immutable release inputs
         run: |
           node --input-type=module <<'NODE'
@@ -57,12 +70,40 @@ jobs:
           const commit = /^[0-9a-f]{40}$/;
           const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
           if (!stable.test(process.env.PRODUCT_VERSION)) throw new Error('PRODUCT_VERSION must be stable SemVer');
-          if (!commit.test(process.env.WEB_COMMIT) || !commit.test(process.env.PREVIOUS_WEB_COMMIT)) throw new Error('Release commits must be full lowercase SHAs');
+          if (![process.env.WEB_COMMIT, process.env.PREVIOUS_WEB_COMMIT, process.env.DESKTOP_COMMIT].every(value => commit.test(value))) throw new Error('Release commits must be full lowercase SHAs');
           if (!/^[1-9]\d*$/.test(process.env.DESKTOP_PROTOCOL_VERSION)) throw new Error('DESKTOP_PROTOCOL_VERSION must be positive');
           if (!uuid.test(process.env.RELEASE_ID)) throw new Error('RELEASE_ID must be a canonical UUID');
           NODE
           test "$(git rev-parse HEAD)" = "$WEB_COMMIT"
           git merge-base --is-ancestor "$PREVIOUS_WEB_COMMIT" "$WEB_COMMIT"
+          if [[ "${{ inputs.dry_run }}" != "true" ]]; then
+            git fetch origin main
+            git merge-base --is-ancestor "$WEB_COMMIT" origin/main
+            git rev-list --first-parent origin/main | grep -Fx "$WEB_COMMIT"
+          fi
+      - name: Authorize production deployment from Studio reservation
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ steps.release-app-token.outputs.token }}
+        run: |
+          mkdir reservation
+          gh release download "v${PRODUCT_VERSION}" --repo Keco-Studio/keco-studio --pattern product-release.json --dir reservation
+          node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs';
+          const actual = JSON.parse(readFileSync('reservation/product-release.json', 'utf8'));
+          const expected = {
+            schemaVersion: 1,
+            status: 'desktop_ready',
+            productVersion: process.env.PRODUCT_VERSION,
+            releaseId: process.env.RELEASE_ID,
+            webCommit: process.env.WEB_COMMIT,
+            desktopCommit: process.env.DESKTOP_COMMIT,
+            desktopProtocolVersion: Number(process.env.DESKTOP_PROTOCOL_VERSION),
+          };
+          for (const [field, value] of Object.entries(expected)) {
+            if (actual[field] !== value) throw new Error(`Studio product-release.json ${field} does not match the authorized release`);
+          }
+          NODE
       - id: migrations
         name: Detect migrations in the exact release range
         run: |
@@ -254,18 +295,18 @@ jobs:
             local url="$1"
             for attempt in $(seq 1 18); do
               if BODY=$(curl --silent --show-error --fail "${url%/}/api/build-info"); then
-                BUILD_INFO="$BODY" node --input-type=module <<'NODE'
-                const actual = JSON.parse(process.env.BUILD_INFO);
-                const expected = {
-                  schemaVersion: 1,
-                  productVersion: process.env.PRODUCT_VERSION,
-                  webCommit: process.env.WEB_COMMIT,
-                  desktopProtocolVersion: Number(process.env.DESKTOP_PROTOCOL_VERSION),
-                  releaseId: process.env.RELEASE_ID,
-                };
-                if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error('build identity does not match release inputs');
-                NODE
-                return 0
+                if BUILD_INFO="$BODY" node --input-type=module <<'NODE'
+          const actual = JSON.parse(process.env.BUILD_INFO);
+          const expected = {
+            schemaVersion: 1,
+            productVersion: process.env.PRODUCT_VERSION,
+            webCommit: process.env.WEB_COMMIT,
+            desktopProtocolVersion: Number(process.env.DESKTOP_PROTOCOL_VERSION),
+            releaseId: process.env.RELEASE_ID,
+          };
+          if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error('build identity does not match release inputs');
+          NODE
+          then return 0; fi
               fi
               sleep 10
             done

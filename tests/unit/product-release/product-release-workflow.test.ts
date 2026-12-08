@@ -19,14 +19,13 @@ describe('unified product release worker', () => {
     expect(workflow).toContain('timeout-minutes: 360');
   });
 
-  test('uses a two-repository GitHub App installation token', () => {
-    expect(workflow).toContain('actions/create-github-app-token@v2');
-    expect(workflow).toContain('app-id: ${{ vars.KECO_RELEASE_APP_ID }}');
-    expect(workflow).toContain('private-key: ${{ secrets.KECO_RELEASE_APP_PRIVATE_KEY }}');
-    expect(workflow).toContain('owner: Keco-Studio');
-    expect(workflow).toMatch(/repositories: \|\n\s+keco-studio\n\s+keco-desktop/);
-    expect(workflow).toContain('GH_TOKEN: ${{ steps.release-app-token.outputs.token }}');
-    expect(workflow).toContain('::add-mask::');
+  test('gives the controller renewable two-repository GitHub App credentials', () => {
+    expect(workflow).not.toContain('actions/create-github-app-token');
+    expect(workflow).toContain('KECO_RELEASE_APP_ID: ${{ vars.KECO_RELEASE_APP_ID }}');
+    expect(workflow).toContain('KECO_RELEASE_APP_PRIVATE_KEY: ${{ secrets.KECO_RELEASE_APP_PRIVATE_KEY }}');
+    expect(workflow).toContain('KECO_RELEASE_APP_OWNER: Keco-Studio');
+    expect(workflow).toContain('KECO_RELEASE_APP_REPOSITORIES: keco-studio,keco-desktop');
+    expect(workflow).not.toContain('GH_TOKEN:');
     expect(workflow).not.toMatch(/PERSONAL|PAT|GH_PAT|GITHUB_PAT/);
   });
 

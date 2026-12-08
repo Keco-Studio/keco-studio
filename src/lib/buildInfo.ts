@@ -1,3 +1,5 @@
+import 'server-only';
+
 import { z } from 'zod';
 
 import { parseStableVersion } from '../../scripts/product-release/model';

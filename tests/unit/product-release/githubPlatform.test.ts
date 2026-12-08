@@ -42,9 +42,23 @@ function releaseList(release: Record<string, unknown>): string {
   return JSON.stringify([[release]]);
 }
 
+function githubRelease(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 10,
+    tag_name: 'v0.5.1',
+    target_commitish: webCommit,
+    upload_url: 'https://uploads.github.test/repos/Keco-Studio/keco-studio/releases/10/assets{?name,label}',
+    draft: true,
+    prerelease: false,
+    body: JSON.stringify(manifest()),
+    assets: [],
+    ...overrides,
+  };
+}
+
 describe('GitHub release discovery', () => {
   test('finds the highest stable published unified manifest', async () => {
-    const first = { id: 10, tag_name: 'v0.5.1', draft: false, prerelease: false, assets: [{ id: 101, name: 'product-release.json', url: 'https://api.github.test/assets/101' }] };
+    const first = { id: 10, tag_name: 'v0.5.1', target_commitish: webCommit, draft: false, prerelease: false, assets: [{ id: 101, name: 'product-release.json', url: 'https://api.github.test/assets/101' }] };
     const runner = new RecordingRunner([
       { stdout: releaseList(first) },
       { stdout: JSON.stringify(manifest('published')) },
@@ -58,7 +72,7 @@ describe('GitHub release discovery', () => {
   });
 
   test('finds an existing draft reservation by web commit', async () => {
-    const draft = { id: 11, tag_name: 'v0.5.1', draft: true, prerelease: false, assets: [{ id: 102, name: 'product-release.json', url: 'https://api.github.test/assets/102' }] };
+    const draft = { id: 11, tag_name: 'v0.5.1', target_commitish: webCommit, draft: true, prerelease: false, assets: [{ id: 102, name: 'product-release.json', url: 'https://api.github.test/assets/102' }] };
     const runner = new RecordingRunner([
       { stdout: releaseList(draft) },
       { stdout: JSON.stringify(manifest()) },
@@ -71,6 +85,7 @@ describe('GitHub release discovery', () => {
     const release = {
       id: 12,
       tag_name: 'v0.5.1',
+      target_commitish: webCommit,
       draft: false,
       prerelease: false,
       body: JSON.stringify(manifest('published')),
@@ -81,7 +96,7 @@ describe('GitHub release discovery', () => {
       { stdout: JSON.stringify(manifest('web_deployed')) },
     ]);
 
-    await expect(new GitHubReleasePlatform(runner).findLatestPublished(webRepository)).resolves.toBeNull();
+    await expect(new GitHubReleasePlatform(runner).findLatestPublished(webRepository)).rejects.toThrow(/conflict|unfinished/i);
   });
 
   test('recovers a reservation from the release body when asset upload was interrupted', async () => {
@@ -98,6 +113,56 @@ describe('GitHub release discovery', () => {
     const runner = new RecordingRunner([{ stdout: releaseList(draft) }]);
 
     await expect(new GitHubReleasePlatform(runner).findReservation(webRepository, webCommit)).resolves.toEqual(reservation);
+  });
+
+  test('uses the manifest asset as canonical when only the draft body status update was interrupted', async () => {
+    const body = parseProductReleaseManifest({ ...manifest(), status: 'desktop_ready' });
+    const draft = githubRelease({
+      body: JSON.stringify(body),
+      assets: [{ id: 98, name: 'product-release.json', url: 'https://api.github.test/assets/98' }],
+    });
+    const runner = new RecordingRunner([
+      { stdout: releaseList(draft) },
+      { stdout: JSON.stringify(manifest()) },
+    ]);
+
+    await expect(new GitHubReleasePlatform(runner).findReservation(webRepository, webCommit)).resolves.toEqual(manifest());
+  });
+
+  test.each([
+    ['tag', githubRelease({ tag_name: 'v9.9.9' }), /tag/i],
+    ['target', githubRelease({ target_commitish: desktopCommit }), /target/i],
+    ['prerelease state', githubRelease({ prerelease: true }), /prerelease/i],
+  ])('rejects a unified release with conflicting %s identity', async (_label, release, error) => {
+    const runner = new RecordingRunner([{ stdout: releaseList(release) }]);
+    await expect(new GitHubReleasePlatform(runner).findUnfinishedReservation(webRepository)).rejects.toThrow(error);
+  });
+
+  test('rejects a public unified release whose manifest status is unfinished', async () => {
+    const release = githubRelease({
+      draft: false,
+      assets: [{ id: 99, name: 'product-release.json', url: 'https://api.github.test/assets/99' }],
+    });
+    const runner = new RecordingRunner([
+      { stdout: releaseList(release) },
+      { stdout: JSON.stringify(manifest()) },
+    ]);
+    await expect(new GitHubReleasePlatform(runner).findUnfinishedReservation(webRepository)).rejects.toThrow(/public.*unfinished/i);
+  });
+
+  test('rejects a public unified release whose durable manifest asset is missing', async () => {
+    const published = manifest('published');
+    const release = githubRelease({ draft: false, body: JSON.stringify(published), assets: [] });
+    const runner = new RecordingRunner([{ stdout: releaseList(release) }]);
+    await expect(new GitHubReleasePlatform(runner).findLatestPublished(webRepository)).rejects.toThrow(/asset/i);
+  });
+
+  test('rejects duplicate product versions and release IDs across unified records', async () => {
+    const duplicate = parseProductReleaseManifest({ ...manifest(), webCommit: desktopCommit });
+    const releases = [[githubRelease(), githubRelease({ id: 11, target_commitish: desktopCommit, body: JSON.stringify(duplicate) })]];
+    const runner = new RecordingRunner([{ stdout: JSON.stringify(releases) }]);
+
+    await expect(new GitHubReleasePlatform(runner).findUnfinishedReservation(webRepository)).rejects.toThrow(/duplicate product version/i);
   });
 });
 
@@ -129,11 +194,21 @@ test('creates an exact draft reservation and replaces only its manifest asset', 
       target_commitish: webCommit,
       draft: true,
       prerelease: false,
+      upload_url: 'https://uploads.github.test/repos/Keco-Studio/keco-studio/releases/20/assets{?name,label}',
       assets: [{ id: 201, name: 'product-release.json' }],
     }) },
     {},
     {},
     {},
+    { stdout: JSON.stringify({
+      id: 20,
+      tag_name: 'v0.5.1',
+      target_commitish: webCommit,
+      draft: true,
+      prerelease: false,
+      assets: [{ id: 202, name: 'product-release.json', url: 'https://api.github.test/assets/202' }],
+    }) },
+    { stdout: JSON.stringify(manifest()) },
   ]);
   const platform = new GitHubReleasePlatform(runner);
   const reservation = manifest();
@@ -159,40 +234,72 @@ test('creates an exact draft reservation and replaces only its manifest asset', 
   expect(runner.calls[4]).toEqual({
     command: 'gh',
     args: [
-      'api', '--method', 'POST', `repos/${webRepository}/releases/20/assets?name=product-release.json`,
+      'api', '--method', 'POST', 'https://uploads.github.test/repos/Keco-Studio/keco-studio/releases/20/assets?name=product-release.json',
       '-H', 'Content-Type: application/octet-stream', '--input', '-',
     ],
     options: { stdin: `${JSON.stringify(reservation, null, 2)}\n` },
+  });
+  expect(runner.calls[5]).toEqual({ command: 'gh', args: ['api', `repos/${webRepository}/releases/tags/v0.5.1`] });
+  expect(runner.calls[6]).toEqual({
+    command: 'gh',
+    args: ['api', 'https://api.github.test/assets/202', '-H', 'Accept: application/octet-stream'],
   });
 });
 
 test('dispatches all workflow inputs deterministically and waits for the correlated success', async () => {
   const runner = new RecordingRunner([
+    { stdout: JSON.stringify([]) },
     {},
     { stdout: JSON.stringify([{ databaseId: 300, displayTitle: `Desktop 0.5.1 · ${releaseId}`, status: 'in_progress', conclusion: '', url: 'https://run/300' }]) },
     { stdout: JSON.stringify([{ databaseId: 300, displayTitle: `Desktop 0.5.1 · ${releaseId}`, status: 'completed', conclusion: 'success', url: 'https://run/300' }]) },
   ]);
   const platform = new GitHubReleasePlatform(runner, { sleep: async () => undefined, maxPollAttempts: 3 });
 
-  await platform.dispatchWorkflow(desktopRepository, 'release-desktop.yml', desktopCommit, {
+  const dispatch = await platform.dispatchWorkflow(desktopRepository, 'release-desktop.yml', desktopCommit, {
     web_commit: webCommit,
     product_version: '0.5.1',
     release_id: releaseId,
     dry_run: false,
   });
-  await expect(platform.waitForWorkflow(desktopRepository, 'release-desktop.yml', releaseId)).resolves.toMatchObject({ databaseId: 300, conclusion: 'success' });
+  await expect(platform.waitForWorkflow(desktopRepository, 'release-desktop.yml', releaseId, dispatch)).resolves.toMatchObject({ databaseId: 300, conclusion: 'success' });
 
   expect(runner.calls[0]).toEqual({
+    command: 'gh',
+    args: [
+      'run', 'list', '--repo', desktopRepository, '--workflow', 'release-desktop.yml', '--limit', '100',
+      '--json', 'databaseId,displayTitle,status,conclusion,url',
+    ],
+  });
+  expect(runner.calls[1]).toEqual({
     command: 'gh',
     args: [
       'workflow', 'run', 'release-desktop.yml', '--repo', desktopRepository, '--ref', desktopCommit,
       '-f', 'dry_run=false', '-f', `product_version=0.5.1`, '-f', `release_id=${releaseId}`, '-f', `web_commit=${webCommit}`,
     ],
   });
-  expect(runner.calls[1].args).toEqual([
+  expect(runner.calls[2].args).toEqual([
     'run', 'list', '--repo', desktopRepository, '--workflow', 'release-desktop.yml', '--limit', '100',
     '--json', 'databaseId,displayTitle,status,conclusion,url',
   ]);
+});
+
+test('does not accept a stale completed run while a retried dispatch is becoming visible', async () => {
+  const stale = { databaseId: 300, displayTitle: `Desktop 0.5.1 · ${releaseId}`, status: 'completed', conclusion: 'success', url: 'https://run/300' };
+  const fresh = { databaseId: 301, displayTitle: `Desktop 0.5.1 · ${releaseId}`, status: 'completed', conclusion: 'success', url: 'https://run/301' };
+  const runner = new RecordingRunner([
+    { stdout: JSON.stringify([stale]) },
+    {},
+    { stdout: JSON.stringify([stale]) },
+    { stdout: JSON.stringify([fresh, stale]) },
+  ]);
+  const platform = new GitHubReleasePlatform(runner, { sleep: async () => undefined, maxPollAttempts: 3 });
+
+  const dispatch = await platform.dispatchWorkflow(desktopRepository, 'release-desktop.yml', 'main', { release_id: releaseId });
+
+  await expect(platform.waitForWorkflow(desktopRepository, 'release-desktop.yml', releaseId, dispatch)).resolves.toMatchObject({
+    databaseId: 301,
+  });
+  expect(runner.calls).toHaveLength(4);
 });
 
 test('waits for the newest run when the same release identity is retried', async () => {
@@ -203,7 +310,7 @@ test('waits for the newest run when the same release identity is retried', async
     ]),
   }]);
 
-  await expect(new GitHubReleasePlatform(runner).waitForWorkflow(desktopRepository, 'release-desktop.yml', releaseId)).resolves.toMatchObject({
+  await expect(new GitHubReleasePlatform(runner).waitForWorkflow(desktopRepository, 'release-desktop.yml', releaseId, { existingRunIds: [] })).resolves.toMatchObject({
     databaseId: 301,
     conclusion: 'success',
   });
@@ -245,17 +352,28 @@ test('validates the correlated desktop draft and publishes by changing only draf
     { stdout: JSON.stringify(release) },
     { stdout: JSON.stringify(metadata) },
     { stdout: JSON.stringify(release) },
+    { stdout: JSON.stringify(metadata) },
     { stdout: JSON.stringify({ ...release, draft: false }) },
   ]);
   const platform = new GitHubReleasePlatform(runner);
 
   await expect(platform.readDesktopDraft(desktopRepository, manifest())).resolves.toEqual(metadata);
-  await platform.publishRelease(desktopRepository, '0.5.1');
+  await platform.publishRelease(desktopRepository, manifest(), 'desktop');
 
-  expect(runner.calls[3]).toEqual({
+  expect(runner.calls[4]).toEqual({
     command: 'gh',
     args: ['api', '--method', 'PATCH', `repos/${desktopRepository}/releases/40`, '-F', 'draft=false'],
   });
+});
+
+test('rejects an already-published desktop release whose immutable assets are incomplete', async () => {
+  const release = {
+    id: 40, tag_name: 'v0.5.1', target_commitish: desktopCommit,
+    draft: false, prerelease: false, assets: [],
+  };
+  const runner = new RecordingRunner([{ stdout: JSON.stringify(release) }]);
+
+  await expect(new GitHubReleasePlatform(runner).publishRelease(desktopRepository, manifest(), 'desktop')).rejects.toThrow(/asset/i);
 });
 
 test('redacts token, authorization, and private key material from command failures', async () => {

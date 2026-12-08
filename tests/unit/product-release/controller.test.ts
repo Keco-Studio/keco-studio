@@ -10,6 +10,7 @@ import type {
   DesktopReleaseMetadata,
   ReleasePlatform,
   WorkflowInputs,
+  WorkflowDispatch,
   WorkflowRun,
 } from '../../../scripts/product-release/githubPlatform';
 import { parseProductReleaseManifest, type ProductReleaseManifest } from '../../../scripts/product-release/model';
@@ -50,6 +51,10 @@ class FakeRepository {
   async refreshMain() { this.events.push('refresh'); }
   async resolveRef(ref: string) { this.events.push(`resolve:${ref}`); return this.baselineCommit; }
   async readMainHead() { return commits.first; }
+  async findFirstControllerCommitAfter(commit: string) {
+    this.events.push(`find controller:${commit}`);
+    return commits.first;
+  }
   async listFirstParentCommitsAfter(commit: string) {
     this.events.push(`list:${commit}`);
     return this.queues.shift() ?? [];
@@ -58,6 +63,7 @@ class FakeRepository {
 
 class FakePlatform implements ReleasePlatform {
   readonly events: string[] = [];
+  readonly dispatches: Array<{ repository: string; workflow: string; ref: string; inputs: WorkflowInputs }> = [];
   readonly reservations = new Map<string, ProductReleaseManifest>();
   latest: ProductReleaseManifest | null = null;
   failWorkflow: string | null = null;
@@ -65,6 +71,11 @@ class FakePlatform implements ReleasePlatform {
   desktopIdentity: DesktopMainIdentity = { desktopCommit: commits.desktop, desktopProtocolVersion: 2 };
 
   async findLatestPublished() { return this.latest; }
+  async findUnfinishedReservation() {
+    const unfinished = [...this.reservations.values()].filter(value => value.status !== 'published');
+    if (unfinished.length > 1) throw new Error('multiple unfinished reservations');
+    return unfinished[0] ?? null;
+  }
   async findReservation(_repository: string, webCommit: string) { return this.reservations.get(webCommit) ?? null; }
   async readDesktopMainIdentity() { this.events.push('read desktop identity'); return this.desktopIdentity; }
   async reserveStudioRelease(_repository: string, manifest: ProductReleaseManifest) {
@@ -75,10 +86,12 @@ class FakePlatform implements ReleasePlatform {
     this.events.push(`manifest:${manifest.status}`);
     this.reservations.set(manifest.webCommit, manifest);
   }
-  async dispatchWorkflow(_repository: string, workflow: string, _ref: string, _inputs: WorkflowInputs) {
+  async dispatchWorkflow(repository: string, workflow: string, ref: string, inputs: WorkflowInputs) {
     this.events.push(`dispatch:${workflow}`);
+    this.dispatches.push({ repository, workflow, ref, inputs });
+    return { existingRunIds: [] };
   }
-  async waitForWorkflow(_repository: string, workflow: string, releaseId: string): Promise<WorkflowRun> {
+  async waitForWorkflow(_repository: string, workflow: string, releaseId: string, _dispatch: WorkflowDispatch): Promise<WorkflowRun> {
     this.events.push(`wait:${workflow}`);
     if (workflow === this.failWorkflow) throw new Error(`${workflow} failed`);
     return { databaseId: 1, displayTitle: releaseId, status: 'completed', conclusion: 'success', url: 'https://run/1' };
@@ -97,8 +110,8 @@ class FakePlatform implements ReleasePlatform {
       assets: [],
     };
   }
-  async publishRelease(repository: string, productVersion: string) {
-    this.events.push(`publish:${repository}:${productVersion}`);
+  async publishRelease(repository: string, manifest: ProductReleaseManifest, _kind: 'desktop' | 'studio') {
+    this.events.push(`publish:${repository}:${manifest.productVersion}`);
     if (repository === this.failPublicationRepository) throw new Error(`publish failed: ${repository}`);
   }
 }
@@ -128,9 +141,31 @@ test('bootstraps only the controller-capable main commit as v0.5.1', async () =>
     `wait commit:ci.yml:${commits.first}`, 'read desktop identity', 'reserve', 'manifest:reserved',
     'dispatch:release-desktop.yml', 'wait:release-desktop.yml', 'verify desktop draft', 'manifest:desktop_ready',
     'dispatch:deploy-production.yml', 'wait:deploy-production.yml', 'manifest:web_deployed',
-    `publish:${config.desktopRepository}:0.5.1`, `publish:${config.webRepository}:0.5.1`, 'manifest:published',
+    'manifest:published', `publish:${config.desktopRepository}:0.5.1`, `publish:${config.webRepository}:0.5.1`,
   ]);
-  expect(repository.events).toEqual(['resolve:v0.5.0', 'refresh', `list:${commits.first}`]);
+  expect(repository.events).toEqual(['resolve:v0.5.0', 'refresh', `find controller:${commits.baseline}`, 'refresh', `list:${commits.first}`]);
+  expect(platform.dispatches.map(({ workflow, ref }) => [workflow, ref])).toEqual([
+    ['release-desktop.yml', 'main'],
+    ['deploy-production.yml', 'main'],
+  ]);
+  expect(platform.dispatches.find(({ workflow }) => workflow === 'deploy-production.yml')?.inputs).toMatchObject({
+    desktop_commit: commits.desktop,
+  });
+});
+
+test('resumes the original v0.5.1 reservation when a newer main push starts the worker', async () => {
+  const platform = new FakePlatform();
+  const reserved = release('0.5.1', commits.first, 'desktop_ready');
+  platform.reservations.set(commits.first, reserved);
+  const repository = new FakeRepository([[]]);
+
+  const summaries = await runReleaseCatchUp(dependencies(platform, repository), {
+    mode: 'release', bootstrapCommit: commits.second,
+  });
+
+  expect(summaries).toEqual([{ productVersion: '0.5.1', webCommit: commits.first, status: 'published' }]);
+  expect(platform.events).not.toContain('read desktop identity');
+  expect(repository.events).not.toContain(`find controller:${commits.baseline}`);
 });
 
 test('releases queued first-parent commits oldest first and refreshes after each release', async () => {
@@ -209,12 +244,12 @@ test('preserves web_deployed state when publication is interrupted so retry does
   const platform = new FakePlatform();
   platform.latest = release('0.5.1', commits.first);
   platform.reservations.set(commits.second, release('0.5.2', commits.second, 'web_deployed'));
-  platform.failPublicationRepository = config.webRepository;
+  platform.failPublicationRepository = config.desktopRepository;
   const repository = new FakeRepository([[commits.second]]);
 
   await expect(runReleaseCatchUp(dependencies(platform, repository), { mode: 'release' })).rejects.toThrow('publish failed');
 
-  expect(platform.reservations.get(commits.second)?.status).toBe('web_deployed');
+  expect(platform.reservations.get(commits.second)?.status).toBe('published');
   expect(platform.events).not.toContain('dispatch:release-desktop.yml');
   expect(platform.events).not.toContain('dispatch:deploy-production.yml');
 });
@@ -224,7 +259,7 @@ test('dry-run dispatches only non-publishing workflows', async () => {
   const repository = new FakeRepository([]);
 
   const summaries = await runReleaseCatchUp(dependencies(platform, repository), {
-    mode: 'dry-run', bootstrapCommit: commits.first,
+    mode: 'dry-run', bootstrapCommit: commits.first, workflowRef: 'codex/unified-release-controller',
   });
 
   expect(summaries).toEqual([{ productVersion: '0.5.1', webCommit: commits.first, status: 'web_deployed' }]);
@@ -232,6 +267,10 @@ test('dry-run dispatches only non-publishing workflows', async () => {
     'read desktop identity',
     'dispatch:release-desktop.yml', 'wait:release-desktop.yml',
     'dispatch:deploy-production.yml', 'wait:deploy-production.yml',
+  ]);
+  expect(platform.dispatches.map(({ workflow, ref }) => [workflow, ref])).toEqual([
+    ['release-desktop.yml', 'main'],
+    ['deploy-production.yml', 'codex/unified-release-controller'],
   ]);
 });
 
@@ -253,6 +292,9 @@ test('git repository uses argument-array first-parent commands', async () => {
     async run(command, args, options): Promise<CommandResult> {
       calls.push({ command, args, options });
       if (args[0] === 'rev-parse') return { stdout: `${commits.baseline}\n`, stderr: '', exitCode: 0 };
+      if (args[0] === 'rev-list' && args[1] === '--first-parent' && args[2] === 'origin/main') {
+        return { stdout: `${commits.second}\n${commits.first}\n${commits.baseline}\n`, stderr: '', exitCode: 0 };
+      }
       if (args[0] === 'rev-list') return { stdout: `${commits.first}\n${commits.second}\n`, stderr: '', exitCode: 0 };
       return { stdout: '', stderr: '', exitCode: 0 };
     },
@@ -264,8 +306,22 @@ test('git repository uses argument-array first-parent commands', async () => {
   await expect(repository.listFirstParentCommitsAfter(commits.baseline)).resolves.toEqual([commits.first, commits.second]);
 
   expect(calls).toEqual([
-    { command: 'git', args: ['fetch', 'origin', 'main', '--prune'] },
-    { command: 'git', args: ['rev-parse', 'v0.5.0^{commit}'] },
-    { command: 'git', args: ['rev-list', '--first-parent', '--reverse', `${commits.baseline}..origin/main`] },
+    { command: 'git', args: ['fetch', 'origin', 'main', '--prune'], options: undefined },
+    { command: 'git', args: ['rev-parse', 'v0.5.0^{commit}'], options: undefined },
+    { command: 'git', args: ['merge-base', '--is-ancestor', commits.baseline, 'origin/main'], options: undefined },
+    { command: 'git', args: ['rev-list', '--first-parent', 'origin/main'], options: undefined },
+    { command: 'git', args: ['rev-list', '--first-parent', '--reverse', `${commits.baseline}..origin/main`], options: undefined },
   ]);
+});
+
+test('git repository rejects a published commit that is not on the main first-parent chain', async () => {
+  const runner: CommandRunner = {
+    async run(_command, args): Promise<CommandResult> {
+      if (args[0] === 'merge-base') return { stdout: '', stderr: '', exitCode: 0 };
+      if (args[0] === 'rev-list') return { stdout: `${commits.second}\n${commits.baseline}\n`, stderr: '', exitCode: 0 };
+      return { stdout: '', stderr: '', exitCode: 0 };
+    },
+  };
+
+  await expect(new GitReleaseRepository(runner).listFirstParentCommitsAfter(commits.first)).rejects.toThrow(/first-parent/);
 });

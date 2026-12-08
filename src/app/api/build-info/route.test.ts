@@ -1,3 +1,5 @@
+jest.mock('server-only', () => ({}));
+
 import { GET } from './route';
 
 const originalEnvironment = {

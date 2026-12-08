@@ -31,6 +31,7 @@ export type ControllerMode = 'release' | 'plan' | 'dry-run';
 export type ControllerOptions = Readonly<{
   mode: ControllerMode;
   bootstrapCommit?: string;
+  workflowRef?: string;
 }>;
 
 export type ReleaseSummary = Readonly<{
@@ -87,7 +88,7 @@ async function dispatchDesktop(
   manifest: ProductReleaseManifest,
   dryRun: boolean,
 ): Promise<void> {
-  await platform.dispatchWorkflow(config.desktopRepository, 'release-desktop.yml', manifest.desktopCommit, {
+  const dispatch = await platform.dispatchWorkflow(config.desktopRepository, 'release-desktop.yml', 'main', {
     product_version: manifest.productVersion,
     web_commit: manifest.webCommit,
     desktop_commit: manifest.desktopCommit,
@@ -96,7 +97,7 @@ async function dispatchDesktop(
     publish_mode: 'draft',
     dry_run: dryRun,
   });
-  await platform.waitForWorkflow(config.desktopRepository, 'release-desktop.yml', manifest.releaseId);
+  await platform.waitForWorkflow(config.desktopRepository, 'release-desktop.yml', manifest.releaseId, dispatch);
 }
 
 async function dispatchProduction(
@@ -105,16 +106,18 @@ async function dispatchProduction(
   manifest: ProductReleaseManifest,
   previousWebCommit: string,
   dryRun: boolean,
+  workflowRef: string,
 ): Promise<void> {
-  await platform.dispatchWorkflow(config.webRepository, 'deploy-production.yml', manifest.webCommit, {
+  const dispatch = await platform.dispatchWorkflow(config.webRepository, 'deploy-production.yml', workflowRef, {
     product_version: manifest.productVersion,
     web_commit: manifest.webCommit,
     previous_web_commit: previousWebCommit,
+    desktop_commit: manifest.desktopCommit,
     desktop_protocol_version: manifest.desktopProtocolVersion,
     release_id: manifest.releaseId,
     dry_run: dryRun,
   });
-  await platform.waitForWorkflow(config.webRepository, 'deploy-production.yml', manifest.releaseId);
+  await platform.waitForWorkflow(config.webRepository, 'deploy-production.yml', manifest.releaseId, dispatch);
 }
 
 async function executeDryRun(
@@ -122,6 +125,7 @@ async function executeDryRun(
   productVersion: string,
   webCommit: string,
   previousWebCommit: string,
+  workflowRef: string,
 ): Promise<ReleaseSummary> {
   const { platform, config } = dependencies;
   const desktop = await platform.readDesktopMainIdentity(config.desktopRepository);
@@ -137,7 +141,7 @@ async function executeDryRun(
     publishedAt: null,
   });
   await dispatchDesktop(platform, config, manifest, true);
-  await dispatchProduction(platform, config, manifest, previousWebCommit, true);
+  await dispatchProduction(platform, config, manifest, previousWebCommit, true, workflowRef);
   return { productVersion, webCommit, status: 'web_deployed' };
 }
 
@@ -182,20 +186,20 @@ async function executeRelease(
     }
 
     if (current.status === 'desktop_ready') {
-      await dispatchProduction(platform, config, current, previousWebCommit, false);
+      await dispatchProduction(platform, config, current, previousWebCommit, false, 'main');
       current = transitionProductReleaseManifest(current, 'web_deployed', dependencies.now());
       await platform.putManifest(config.webRepository, current);
     }
 
     if (current.status === 'web_deployed') {
-      await platform.publishRelease(config.desktopRepository, current.productVersion);
-      await platform.publishRelease(config.webRepository, current.productVersion);
       current = transitionProductReleaseManifest(current, 'published', dependencies.now());
       await platform.putManifest(config.webRepository, current);
+      await platform.publishRelease(config.desktopRepository, current, 'desktop');
+      await platform.publishRelease(config.webRepository, current, 'studio');
     } else if (current.status === 'published') {
-      await platform.publishRelease(config.desktopRepository, current.productVersion);
-      await platform.publishRelease(config.webRepository, current.productVersion);
       await platform.putManifest(config.webRepository, current);
+      await platform.publishRelease(config.desktopRepository, current, 'desktop');
+      await platform.publishRelease(config.webRepository, current, 'studio');
     }
 
     return { productVersion: current.productVersion, webCommit: current.webCommit, status: 'published' };
@@ -214,12 +218,21 @@ export async function runReleaseCatchUp(
 ): Promise<ReleaseSummary[]> {
   const { platform, repository, config } = dependencies;
   const latest = await platform.findLatestPublished(config.webRepository);
+  const unfinished = await platform.findUnfinishedReservation(config.webRepository);
   let currentVersion = parseStableVersion(latest?.productVersion ?? config.initialBaselineVersion);
   let previousWebCommit = latest?.webCommit ?? await repository.resolveRef(config.initialBaselineTag);
   let pending: string[];
 
   if (!latest) {
-    const bootstrapCommit = assertCommit(options.bootstrapCommit ?? await repository.readMainHead(), 'bootstrapCommit');
+    let bootstrapCommit: string;
+    if (unfinished) {
+      bootstrapCommit = assertCommit(unfinished.webCommit, 'unfinished reservation webCommit');
+    } else if (options.mode === 'dry-run') {
+      bootstrapCommit = assertCommit(options.bootstrapCommit ?? await repository.readMainHead(), 'bootstrapCommit');
+    } else {
+      await repository.refreshMain();
+      bootstrapCommit = await repository.findFirstControllerCommitAfter(previousWebCommit);
+    }
     pending = [bootstrapCommit];
   } else {
     await repository.refreshMain();
@@ -236,8 +249,9 @@ export async function runReleaseCatchUp(
 
   if (options.mode === 'dry-run') {
     if (pending.length === 0) return [];
+    if (!options.workflowRef) throw new Error('workflowRef is required for dry-run mode');
     const nextVersion = incrementPatch(currentVersion).value;
-    return [await executeDryRun(dependencies, nextVersion, pending[0], previousWebCommit)];
+    return [await executeDryRun(dependencies, nextVersion, pending[0], previousWebCommit, options.workflowRef)];
   }
 
   const summaries: ReleaseSummary[] = [];
