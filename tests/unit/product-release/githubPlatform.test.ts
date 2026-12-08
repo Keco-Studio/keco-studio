@@ -66,6 +66,16 @@ describe('GitHub release discovery', () => {
 
     await expect(new GitHubReleasePlatform(runner).findReservation(webRepository, webCommit)).resolves.toEqual(manifest());
   });
+
+  test('leaves a published GitHub release with an unfinished manifest resumable', async () => {
+    const release = { id: 12, tag_name: 'v0.5.1', draft: false, prerelease: false, assets: [{ id: 103, name: 'product-release.json', url: 'https://api.github.test/assets/103' }] };
+    const runner = new RecordingRunner([
+      { stdout: releaseList(release) },
+      { stdout: JSON.stringify(manifest('web_deployed')) },
+    ]);
+
+    await expect(new GitHubReleasePlatform(runner).findLatestPublished(webRepository)).resolves.toBeNull();
+  });
 });
 
 test('reads the desktop main SHA and protocol contract at that exact SHA', async () => {
@@ -154,6 +164,20 @@ test('dispatches all workflow inputs deterministically and waits for the correla
     'run', 'list', '--repo', desktopRepository, '--workflow', 'release-desktop.yml', '--limit', '100',
     '--json', 'databaseId,displayTitle,status,conclusion,url',
   ]);
+});
+
+test('waits for the newest run when the same release identity is retried', async () => {
+  const runner = new RecordingRunner([{
+    stdout: JSON.stringify([
+      { databaseId: 300, displayTitle: `Desktop 0.5.1 · ${releaseId}`, status: 'completed', conclusion: 'failure', url: 'https://run/300' },
+      { databaseId: 301, displayTitle: `Desktop 0.5.1 · ${releaseId}`, status: 'completed', conclusion: 'success', url: 'https://run/301' },
+    ]),
+  }]);
+
+  await expect(new GitHubReleasePlatform(runner).waitForWorkflow(desktopRepository, 'release-desktop.yml', releaseId)).resolves.toMatchObject({
+    databaseId: 301,
+    conclusion: 'success',
+  });
 });
 
 test('validates the correlated desktop draft and publishes by changing only draft state', async () => {

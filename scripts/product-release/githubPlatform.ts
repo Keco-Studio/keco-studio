@@ -143,7 +143,7 @@ export class GitHubReleasePlatform implements ReleasePlatform {
       const asset = release.assets.find(value => value.name === 'product-release.json');
       if (!asset) continue;
       const manifest = await this.readManifestAsset(asset);
-      if (manifest.status !== 'published') throw new Error(`Published release ${release.tag_name} has non-published manifest state`);
+      if (manifest.status !== 'published') continue;
       if (release.tag_name !== `v${manifest.productVersion}`) throw new Error(`Release tag ${release.tag_name} does not match its product manifest`);
       candidates.push(manifest);
     }
@@ -218,13 +218,14 @@ export class GitHubReleasePlatform implements ReleasePlatform {
         '--json', 'databaseId,displayTitle,status,conclusion,url',
       ]);
       const runs = z.array(workflowRunSchema).parse(JSON.parse(result.stdout));
-      const matches = runs.filter(run => run.displayTitle.includes(releaseId));
-      if (matches.length > 1) throw new Error(`Multiple ${workflow} runs match release ID ${releaseId}`);
-      if (matches.length === 1 && matches[0].status === 'completed') {
-        if (matches[0].conclusion !== 'success') {
-          throw new Error(`${workflow} failed for release ID ${releaseId}: ${matches[0].conclusion}`);
+      const latest = runs
+        .filter(run => run.displayTitle.includes(releaseId))
+        .sort((left, right) => right.databaseId - left.databaseId)[0];
+      if (latest?.status === 'completed') {
+        if (latest.conclusion !== 'success') {
+          throw new Error(`${workflow} failed for release ID ${releaseId}: ${latest.conclusion}`);
         }
-        return matches[0];
+        return latest;
       }
       if (attempt + 1 < this.maxPollAttempts) await this.sleep(this.pollIntervalMs);
     }
