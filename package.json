@@ -1,6 +1,6 @@
 {
   "name": "keco-studio",
-  "version": "0.3.1",
+  "version": "0.0.0-development",
   "private": true,
   "dependencies": {
     "@ant-design/icons": "^5.6.1",
