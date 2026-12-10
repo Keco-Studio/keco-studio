@@ -159,6 +159,51 @@ export function createSystem(
   };
 }
 
+export function updateSystem(
+  state: SystemDesignerState,
+  systemId: string,
+  draft: SystemDraft,
+  now: string,
+): SystemDesignerState {
+  const current = state.systems.find((system) => system.id === systemId);
+  if (!current) throw new Error('System not found.');
+  const nameError = validateSystemName(state.systems, draft.name, systemId);
+  if (nameError) throw new Error(nameError);
+  return {
+    ...state,
+    systems: state.systems.map((system) => system.id === systemId ? {
+      ...system,
+      ...draft,
+      name: draft.name.trim(),
+      rules: cloneRules(draft.rules),
+      dependencies: cloneDependencies(draft.dependencies),
+      updatedAt: now,
+      changes: system.status === 'final'
+        ? [...system.changes, { at: now, summary: 'Updated system definition.' }]
+        : system.changes,
+    } : system),
+  };
+}
+
+export function finalizeSystem(
+  state: SystemDesignerState,
+  systemId: string,
+  now: string,
+): SystemDesignerState {
+  if (!state.systems.some((system) => system.id === systemId)) {
+    throw new Error('System not found.');
+  }
+  return {
+    ...state,
+    systems: state.systems.map((system) => system.id === systemId ? {
+      ...system,
+      status: 'final',
+      updatedAt: now,
+      changes: [...system.changes, { at: now, summary: 'Finalized system.' }],
+    } : system),
+  };
+}
+
 export function deleteSystem(
   state: SystemDesignerState,
   systemId: string,

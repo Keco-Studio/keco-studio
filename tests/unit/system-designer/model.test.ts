@@ -4,8 +4,10 @@ import {
   createTemplate,
   deleteSystem,
   filterSystems,
+  finalizeSystem,
   importTemplate,
   selectInboundReferences,
+  updateSystem,
   validateSystemName,
   type SystemDesignerState,
   type SystemDraft,
@@ -171,5 +173,38 @@ describe('System Designer domain model', () => {
       sourceTemplateId: 'template-combat',
       dependencies: [{ systemId: 'attributes', purpose: 'Read combat stats.' }],
     });
+  });
+
+  it('updates drafts without history and records changes to finalized systems', () => {
+    const draftState = state([system({ id: 'currency', name: 'Currency System', status: 'draft' })]);
+    const editedDraft = updateSystem(
+      draftState,
+      'currency',
+      { ...draftState.systems[0], description: 'Owns every wallet and transaction.' },
+      '2026-12-10T03:00:00.000Z',
+    );
+    expect(editedDraft.systems[0].description).toBe('Owns every wallet and transaction.');
+    expect(editedDraft.systems[0].changes).toEqual([]);
+
+    const finalState = state([system({ id: 'combat' })]);
+    const editedFinal = updateSystem(
+      finalState,
+      'combat',
+      { ...finalState.systems[0], description: 'Owns encounters and combat outcomes.' },
+      '2026-12-10T04:00:00.000Z',
+    );
+    expect(editedFinal.systems[0].changes.at(-1)).toEqual({
+      at: '2026-12-10T04:00:00.000Z',
+      summary: 'Updated system definition.',
+    });
+  });
+
+  it('finalizes a draft and records the transition', () => {
+    const initial = state([system({ id: 'currency', name: 'Currency System', status: 'draft' })]);
+
+    const next = finalizeSystem(initial, 'currency', '2026-12-10T05:00:00.000Z');
+
+    expect(next.systems[0]).toMatchObject({ status: 'final', updatedAt: '2026-12-10T05:00:00.000Z' });
+    expect(next.systems[0].changes.at(-1)?.summary).toBe('Finalized system.');
   });
 });
