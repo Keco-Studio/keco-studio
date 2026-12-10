@@ -1,375 +1,179 @@
-import type { CommandOptions, CommandResult, CommandRunner } from '../../../scripts/product-release/commandRunner';
-import {
-  auditUnifiedReleaseHistory,
-  planFixtureReleases,
-  runReleaseCatchUp,
-  type ProductReleaseControllerDependencies,
-} from '../../../scripts/product-release/controller';
-import { GitReleaseRepository } from '../../../scripts/product-release/gitRepository';
+import { runStableProductRelease, type ProductReleaseConfig, type StableReleaseControllerDependencies } from '../../../scripts/product-release/controller';
 import type {
   DesktopMainIdentity,
   DesktopReleaseMetadata,
-  ReleasePlatform,
-  WorkflowInputs,
+  StableReleasePlatform,
   WorkflowDispatch,
+  WorkflowInputs,
   WorkflowRun,
 } from '../../../scripts/product-release/githubPlatform';
-import { ReleaseControllerLeaseExpiredError } from '../../../scripts/product-release/githubPlatform';
 import { parseProductReleaseManifest, type ProductReleaseManifest } from '../../../scripts/product-release/model';
 
-const config = {
-  schemaVersion: 1 as const,
-  initialBaselineVersion: '0.5.0',
-  initialBaselineTag: 'v0.5.0',
+const config: ProductReleaseConfig = {
+  schemaVersion: 1,
   desktopRepository: 'Keco-Studio/keco-desktop',
   webRepository: 'Keco-Studio/keco-studio',
 };
-const commits = {
-  baseline: '0000000000000000000000000000000000000000',
-  first: '1111111111111111111111111111111111111111',
-  second: '2222222222222222222222222222222222222222',
-  third: '3333333333333333333333333333333333333333',
-  fourth: '4444444444444444444444444444444444444444',
-  desktop: 'dddddddddddddddddddddddddddddddddddddddd',
-};
+const webCommit = '1111111111111111111111111111111111111111';
+const desktopCommit = '2222222222222222222222222222222222222222';
+const releaseId = '4e6908de-0e2b-48d8-a98c-7c5183807b9a';
 
-function release(productVersion: string, webCommit: string, status: ProductReleaseManifest['status'] = 'published') {
+function manifest(status: ProductReleaseManifest['status'] = 'reserved') {
   return parseProductReleaseManifest({
     schemaVersion: 1,
     status,
-    productVersion,
-    releaseId: `${productVersion === '0.5.1' ? '1' : productVersion === '0.5.2' ? '2' : '3'}0000000-0000-4000-8000-000000000000`,
+    productVersion: '0.5.1',
+    releaseId,
     webCommit,
-    desktopCommit: commits.desktop,
+    desktopCommit,
     desktopProtocolVersion: 2,
-    createdAt: '2026-12-08T00:00:00.000Z',
-    publishedAt: status === 'published' ? '2026-12-08T01:00:00.000Z' : null,
+    createdAt: '2026-12-10T00:00:00.000Z',
+    publishedAt: status === 'published' ? '2026-12-10T01:00:00.000Z' : null,
   });
 }
 
-class FakeRepository {
-  readonly events: string[] = [];
-  constructor(private readonly queues: string[][], private readonly baselineCommit = commits.baseline) {}
-  async refreshMain() { this.events.push('refresh'); }
-  async resolveRef(ref: string) { this.events.push(`resolve:${ref}`); return this.baselineCommit; }
-  async readMainHead() { return commits.first; }
-  async findFirstControllerCommitAfter(commit: string) {
-    this.events.push(`find controller:${commit}`);
-    return commits.first;
-  }
-  async listFirstParentCommitsAfter(commit: string) {
-    this.events.push(`list:${commit}`);
-    return this.queues.shift() ?? [];
-  }
-}
-
-class FakePlatform implements ReleasePlatform {
-  readonly events: string[] = [];
-  readonly dispatches: Array<{ repository: string; workflow: string; ref: string; inputs: WorkflowInputs }> = [];
-  readonly reservations = new Map<string, ProductReleaseManifest>();
-  latest: ProductReleaseManifest | null = null;
-  failWorkflow: string | null = null;
-  leaseExpiredWorkflow: string | null = null;
-  failPublicationRepository: string | null = null;
-  desktopIdentity: DesktopMainIdentity = { desktopCommit: commits.desktop, desktopProtocolVersion: 2 };
-
-  async listUnifiedReleases() {
-    const records = new Map<string, { manifest: ProductReleaseManifest; published: boolean }>();
-    if (this.latest) records.set(this.latest.webCommit, { manifest: this.latest, published: true });
-    for (const manifest of this.reservations.values()) {
-      records.set(manifest.webCommit, { manifest, published: false });
-    }
-    return [...records.values()];
-  }
-  async findLatestPublished() { return this.latest; }
-  async findUnfinishedReservation() {
-    const unfinished = [...this.reservations.values()].filter(value => value.status !== 'published');
-    if (unfinished.length > 1) throw new Error('multiple unfinished reservations');
-    return unfinished[0] ?? null;
-  }
-  async findReservation(_repository: string, webCommit: string) { return this.reservations.get(webCommit) ?? null; }
-  async readDesktopMainIdentity() { this.events.push('read desktop identity'); return this.desktopIdentity; }
-  async reserveStudioRelease(_repository: string, manifest: ProductReleaseManifest) {
-    this.events.push('reserve');
-    this.reservations.set(manifest.webCommit, manifest);
-  }
-  async putManifest(_repository: string, manifest: ProductReleaseManifest) {
-    this.events.push(`manifest:${manifest.status}`);
-    this.reservations.set(manifest.webCommit, manifest);
-  }
-  async dispatchWorkflow(repository: string, workflow: string, ref: string, inputs: WorkflowInputs) {
-    this.events.push(`dispatch:${workflow}`);
-    this.dispatches.push({ repository, workflow, ref, inputs });
-    return { existingRunIds: [] };
-  }
-  async waitForWorkflow(_repository: string, workflow: string, releaseId: string, _dispatch: WorkflowDispatch): Promise<WorkflowRun> {
-    this.events.push(`wait:${workflow}`);
-    if (workflow === this.leaseExpiredWorkflow) throw new ReleaseControllerLeaseExpiredError(workflow, releaseId);
-    if (workflow === this.failWorkflow) throw new Error(`${workflow} failed`);
-    return { databaseId: 1, displayTitle: releaseId, status: 'completed', conclusion: 'success', url: 'https://run/1' };
-  }
-  async waitForCommitWorkflow(_repository: string, workflow: string, commit: string) {
-    this.events.push(`wait commit:${workflow}:${commit}`);
-    return { databaseId: 9, headSha: commit, status: 'completed', conclusion: 'success', url: 'https://run/9' };
-  }
-  async readDesktopDraft(_repository: string, manifest: ProductReleaseManifest): Promise<DesktopReleaseMetadata> {
-    this.events.push('verify desktop draft');
-    return {
-      schemaVersion: 1, productVersion: manifest.productVersion, releaseId: manifest.releaseId,
-      webCommit: manifest.webCommit, desktopCommit: manifest.desktopCommit,
-      desktopProtocolVersion: manifest.desktopProtocolVersion,
-      releaseUrl: `https://github.com/Keco-Studio/keco-desktop/releases/tag/v${manifest.productVersion}`,
-      assets: [],
-    };
-  }
-  async publishRelease(repository: string, manifest: ProductReleaseManifest, _kind: 'desktop' | 'studio') {
-    this.events.push(`publish:${repository}:${manifest.productVersion}`);
-    if (repository === this.failPublicationRepository) throw new Error(`publish failed: ${repository}`);
-  }
-}
-
-function dependencies(platform: FakePlatform, repository: FakeRepository): ProductReleaseControllerDependencies {
-  let sequence = 0;
-  return {
-    platform,
-    repository,
-    config,
-    createReleaseId: () => `${++sequence}0000000-0000-4000-8000-000000000000`,
-    now: () => '2026-12-08T00:00:00.000Z',
+function harness(options: { draft?: boolean; prerelease?: boolean; previousVersion?: string | null } = {}) {
+  const events: string[] = [];
+  const state: { manifest: ProductReleaseManifest | null; failPackaging: boolean } = { manifest: null, failPackaging: false };
+  const platform: StableReleasePlatform = {
+    async readStudioRelease(_repository, tag) {
+      events.push(`studio:${tag}`);
+      return { tag, webCommit, draft: options.draft ?? false, prerelease: options.prerelease ?? false };
+    },
+    async findPreviousStableVersion() { return options.previousVersion === undefined ? '0.5.0' : options.previousVersion; },
+    async findReservation() { return state.manifest; },
+    async readDesktopMainIdentity(): Promise<DesktopMainIdentity> {
+      events.push('desktop-main');
+      return { desktopCommit, desktopProtocolVersion: 2 };
+    },
+    async putManifest(_repository, next) {
+      events.push(`manifest:${next.status}`);
+      state.manifest = next;
+    },
+    async dispatchWorkflow(_repository, workflow, _ref, inputs: WorkflowInputs): Promise<WorkflowDispatch> {
+      events.push(`dispatch:${workflow}`);
+      events.push(`dry-run:${String(inputs.dry_run)}`);
+      return { existingRunIds: [] };
+    },
+    async waitForWorkflow(_repository, workflow, _releaseId, _dispatch): Promise<WorkflowRun> {
+      events.push(`wait:${workflow}`);
+      if (state.failPackaging) throw new Error('desktop build failed');
+      return { databaseId: 1, displayTitle: releaseId, status: 'completed', conclusion: 'success', url: 'https://github.test/run/1' };
+    },
+    async readDesktopDraft(_repository, identity): Promise<DesktopReleaseMetadata> {
+      events.push('verify-draft');
+      return {
+        schemaVersion: 1,
+        productVersion: identity.productVersion,
+        releaseId: identity.releaseId,
+        webCommit: identity.webCommit,
+        desktopCommit: identity.desktopCommit,
+        desktopProtocolVersion: identity.desktopProtocolVersion,
+        releaseUrl: `https://github.com/Keco-Studio/keco-desktop/releases/tag/v${identity.productVersion}`,
+        assets: [],
+      };
+    },
+    async publishRelease(_repository, identity, kind) {
+      events.push(`publish:${kind}:v${identity.productVersion}`);
+    },
   };
+  const dependencies: StableReleaseControllerDependencies = {
+    platform,
+    repository: {
+      async refreshMain() { events.push('refresh-main'); },
+      async assertCommitOnMain() { events.push('web-on-main'); },
+    },
+    config,
+    createReleaseId: () => releaseId,
+    now: () => '2026-12-10T00:00:00.000Z',
+  };
+  return { dependencies, events, state };
 }
 
-test('bootstraps only the controller-capable main commit as v0.5.1', async () => {
-  const platform = new FakePlatform();
-  const repository = new FakeRepository([[]]);
+test('creates and publishes a same-version desktop release without deploying the web app', async () => {
+  const { dependencies, events } = harness();
 
-  const summaries = await runReleaseCatchUp(dependencies(platform, repository), {
-    mode: 'release',
-    bootstrapCommit: commits.first,
+  await expect(runStableProductRelease(dependencies, { tag: 'v0.5.1' })).resolves.toEqual({
+    productVersion: '0.5.1', webCommit, status: 'published',
   });
-
-  expect(summaries).toEqual([{ productVersion: '0.5.1', webCommit: commits.first, status: 'published' }]);
-  expect(platform.events).toEqual([
-    `wait commit:ci.yml:${commits.first}`, 'read desktop identity', 'reserve', 'manifest:reserved',
-    'dispatch:release-desktop.yml', 'wait:release-desktop.yml', 'verify desktop draft', 'manifest:desktop_ready',
-    'dispatch:deploy-production.yml', 'wait:deploy-production.yml', 'manifest:web_deployed',
-    'manifest:published', `publish:${config.desktopRepository}:0.5.1`, `publish:${config.webRepository}:0.5.1`,
+  expect(events).toEqual([
+    'refresh-main', 'studio:v0.5.1', 'web-on-main', 'desktop-main', 'manifest:reserved',
+    'dispatch:release-desktop.yml', 'dry-run:false', 'wait:release-desktop.yml', 'verify-draft',
+    'manifest:desktop_ready', 'publish:desktop:v0.5.1', 'manifest:published',
   ]);
-  expect(repository.events).toEqual([
-    'resolve:v0.5.0', 'refresh', `find controller:${commits.baseline}`, `list:${commits.first}`,
-    'refresh', `list:${commits.first}`,
-  ]);
-  expect(platform.dispatches.map(({ workflow, ref }) => [workflow, ref])).toEqual([
-    ['release-desktop.yml', 'main'],
-    ['deploy-production.yml', 'main'],
-  ]);
-  expect(platform.dispatches.find(({ workflow }) => workflow === 'deploy-production.yml')?.inputs).toMatchObject({
-    desktop_commit: commits.desktop,
-  });
 });
 
-test('resumes the original v0.5.1 reservation when a newer main push starts the worker', async () => {
-  const platform = new FakePlatform();
-  const reserved = release('0.5.1', commits.first, 'desktop_ready');
-  platform.reservations.set(commits.first, reserved);
-  const repository = new FakeRepository([[]]);
+test('retries a reserved release with the original desktop commit after desktop main advances', async () => {
+  const { dependencies, events, state } = harness();
+  state.manifest = manifest('desktop_ready');
 
-  const summaries = await runReleaseCatchUp(dependencies(platform, repository), {
-    mode: 'release', bootstrapCommit: commits.second,
-  });
+  await runStableProductRelease(dependencies, { tag: 'v0.5.1' });
 
-  expect(summaries).toEqual([{ productVersion: '0.5.1', webCommit: commits.first, status: 'published' }]);
-  expect(platform.events).not.toContain('read desktop identity');
-  expect(repository.events).toContain(`find controller:${commits.baseline}`);
+  expect(events).not.toContain('desktop-main');
+  expect(events).not.toContain('dispatch:release-desktop.yml');
+  expect(events).toContain('publish:desktop:v0.5.1');
+  expect(state.manifest).toMatchObject({ desktopCommit, desktopProtocolVersion: 2, status: 'published' });
 });
 
-test('releases queued first-parent commits oldest first and refreshes after each release', async () => {
-  const platform = new FakePlatform();
-  platform.latest = release('0.5.1', commits.first);
-  const repository = new FakeRepository([
-    [commits.second, commits.third],
-    [commits.third, commits.fourth],
-    [commits.fourth],
-    [],
-  ]);
+test('persists a failed reservation and retries it without changing its identity', async () => {
+  const { dependencies, events, state } = harness();
+  state.failPackaging = true;
 
-  const summaries = await runReleaseCatchUp(dependencies(platform, repository), { mode: 'release' });
+  await expect(runStableProductRelease(dependencies, { tag: 'v0.5.1' })).rejects.toThrow('desktop build failed');
+  expect(state.manifest).toMatchObject({ status: 'failed', productVersion: '0.5.1', releaseId, desktopCommit });
 
-  expect(summaries.map(({ productVersion, webCommit }) => [productVersion, webCommit])).toEqual([
-    ['0.5.2', commits.second], ['0.5.3', commits.third], ['0.5.4', commits.fourth],
-  ]);
-  expect(repository.events.filter(event => event === 'refresh')).toHaveLength(4);
-});
+  state.failPackaging = false;
+  await runStableProductRelease(dependencies, { tag: 'v0.5.1' });
 
-test('reuses a failed reservation identity and blocks newer commits when retry fails', async () => {
-  const platform = new FakePlatform();
-  platform.latest = release('0.5.1', commits.first);
-  const failed = release('0.5.2', commits.second, 'failed');
-  platform.reservations.set(commits.second, failed);
-  platform.failWorkflow = 'release-desktop.yml';
-  const repository = new FakeRepository([[commits.second, commits.third]]);
-
-  await expect(runReleaseCatchUp(dependencies(platform, repository), { mode: 'release' })).rejects.toThrow('release-desktop.yml failed');
-
-  expect(platform.events).not.toContain('read desktop identity');
-  expect(platform.reservations.get(commits.second)).toMatchObject({
-    status: 'failed', productVersion: '0.5.2', releaseId: failed.releaseId,
-  });
-  expect(platform.reservations.has(commits.third)).toBe(false);
-});
-
-test('resumes desktop_ready without rebuilding desktop artifacts', async () => {
-  const platform = new FakePlatform();
-  platform.latest = release('0.5.1', commits.first);
-  platform.reservations.set(commits.second, release('0.5.2', commits.second, 'desktop_ready'));
-  const repository = new FakeRepository([[commits.second], []]);
-
-  await runReleaseCatchUp(dependencies(platform, repository), { mode: 'release' });
-
-  expect(platform.events).toContain('manifest:desktop_ready');
-  expect(platform.events.indexOf('manifest:desktop_ready')).toBeLessThan(platform.events.indexOf('dispatch:deploy-production.yml'));
-  expect(platform.events).not.toContain('dispatch:release-desktop.yml');
-  expect(platform.events).toContain('dispatch:deploy-production.yml');
-});
-
-test('history audit rejects skipped product versions before reserving another release', () => {
-  expect(() => auditUnifiedReleaseHistory([
-    { manifest: release('0.5.1', commits.first), published: true },
-    { manifest: release('0.5.3', commits.second), published: true },
-  ], config.initialBaselineVersion, [commits.first, commits.second])).toThrow(/expected 0\.5\.2/i);
-});
-
-test('history audit rejects a unified release assigned to the wrong first-parent commit', () => {
-  expect(() => auditUnifiedReleaseHistory([
-    { manifest: release('0.5.1', commits.first), published: true },
-    { manifest: release('0.5.2', commits.third), published: false },
-  ], config.initialBaselineVersion, [commits.first, commits.second, commits.third])).toThrow(/first-parent/i);
-});
-
-test('repairs the manifest asset when the release body reached published first', async () => {
-  const platform = new FakePlatform();
-  platform.reservations.set(commits.first, release('0.5.1', commits.first, 'published'));
-  const repository = new FakeRepository([[]]);
-
-  await runReleaseCatchUp(dependencies(platform, repository), {
-    mode: 'release', bootstrapCommit: commits.first,
-  });
-
-  expect(platform.events).toContain('manifest:published');
-  expect(platform.events).not.toContain('dispatch:release-desktop.yml');
-  expect(platform.events).not.toContain('dispatch:deploy-production.yml');
-});
-
-test('persists failed state and stops when production verification fails', async () => {
-  const platform = new FakePlatform();
-  platform.latest = release('0.5.1', commits.first);
-  platform.failWorkflow = 'deploy-production.yml';
-  const repository = new FakeRepository([[commits.second, commits.third]]);
-
-  await expect(runReleaseCatchUp(dependencies(platform, repository), { mode: 'release' })).rejects.toThrow('deploy-production.yml failed');
-  expect(platform.reservations.get(commits.second)?.status).toBe('failed');
-  expect(platform.reservations.has(commits.third)).toBe(false);
+  expect(events.filter(event => event === 'desktop-main')).toHaveLength(1);
+  expect(state.manifest).toMatchObject({ status: 'published', productVersion: '0.5.1', releaseId, desktopCommit });
 });
 
 test.each([
-  { status: 'reserved' as const, workflow: 'release-desktop.yml' },
-  { status: 'desktop_ready' as const, workflow: 'deploy-production.yml' },
-])('preserves $status when the controller lease expires during $workflow', async ({ status, workflow }) => {
-  const platform = new FakePlatform();
-  platform.latest = release('0.5.1', commits.first);
-  platform.reservations.set(commits.second, release('0.5.2', commits.second, status));
-  platform.leaseExpiredWorkflow = workflow;
-  const repository = new FakeRepository([[commits.second]]);
+  ['draft', { draft: true }],
+  ['prerelease', { prerelease: true }],
+])('rejects a Studio %s before reserving a desktop build', async (_label, options) => {
+  const { dependencies, events } = harness(options);
 
-  await expect(runReleaseCatchUp(dependencies(platform, repository), { mode: 'release' }))
-    .rejects.toBeInstanceOf(ReleaseControllerLeaseExpiredError);
-
-  expect(platform.reservations.get(commits.second)?.status).toBe(status);
-  expect(platform.events).not.toContain('manifest:failed');
+  await expect(runStableProductRelease(dependencies, { tag: 'v0.5.1' })).rejects.toThrow('published stable release');
+  expect(events).not.toContain('desktop-main');
+  expect(events.some(event => event.startsWith('manifest:'))).toBe(false);
 });
 
-test('preserves web_deployed state when publication is interrupted so retry does not rebuild', async () => {
-  const platform = new FakePlatform();
-  platform.latest = release('0.5.1', commits.first);
-  platform.reservations.set(commits.second, release('0.5.2', commits.second, 'web_deployed'));
-  platform.failPublicationRepository = config.desktopRepository;
-  const repository = new FakeRepository([[commits.second]]);
+test('rejects a stable tag that does not advance the latest release version', async () => {
+  const { dependencies, events } = harness();
 
-  await expect(runReleaseCatchUp(dependencies(platform, repository), { mode: 'release' })).rejects.toThrow('publish failed');
-
-  expect(platform.reservations.get(commits.second)?.status).toBe('published');
-  expect(platform.events).not.toContain('dispatch:release-desktop.yml');
-  expect(platform.events).not.toContain('dispatch:deploy-production.yml');
+  await expect(runStableProductRelease(dependencies, { tag: 'v0.5.0' })).rejects.toThrow('must advance');
+  expect(events).not.toContain('desktop-main');
 });
 
-test('dry-run dispatches only non-publishing workflows', async () => {
-  const platform = new FakePlatform();
-  const repository = new FakeRepository([]);
-
-  const summaries = await runReleaseCatchUp(dependencies(platform, repository), {
-    mode: 'dry-run', bootstrapCommit: commits.first, workflowRef: 'codex/unified-release-controller',
+test('allows the one-time v0.5.0 bootstrap and rejects a bootstrap for any other tag', async () => {
+  const first = harness();
+  await expect(runStableProductRelease(first.dependencies, { tag: 'v0.5.0', bootstrap: true, dryRun: true })).resolves.toMatchObject({
+    productVersion: '0.5.0', status: 'reserved',
   });
+  expect(first.events).not.toContain('manifest:reserved');
 
-  expect(summaries).toEqual([{ productVersion: '0.5.1', webCommit: commits.first, status: 'web_deployed' }]);
-  expect(platform.events).toEqual([
-    'read desktop identity',
-    'dispatch:release-desktop.yml', 'wait:release-desktop.yml',
-    'dispatch:deploy-production.yml', 'wait:deploy-production.yml',
-  ]);
-  expect(platform.dispatches.map(({ workflow, ref }) => [workflow, ref])).toEqual([
-    ['release-desktop.yml', 'main'],
-    ['deploy-production.yml', 'codex/unified-release-controller'],
-  ]);
+  const second = harness();
+  await expect(runStableProductRelease(second.dependencies, { tag: 'v0.5.1', bootstrap: true })).rejects.toThrow('only accepts v0.5.0');
+  expect(second.events).not.toContain('desktop-main');
+
+  const third = harness();
+  third.state.manifest = manifest('desktop_ready');
+  await expect(runStableProductRelease(third.dependencies, { tag: 'v0.5.1', bootstrap: true })).rejects.toThrow('only accepts v0.5.0');
+  expect(third.events).not.toContain('publish:desktop:v0.5.1');
 });
 
-test('fixture plan maps commits to patch versions without platform or repository calls', () => {
-  expect(planFixtureReleases({
-    lastPublishedVersion: '0.5.0',
-    previousWebCommit: commits.baseline,
-    commits: [commits.first, commits.second, commits.third],
-  })).toEqual([
-    { productVersion: '0.5.1', webCommit: commits.first, previousWebCommit: commits.baseline },
-    { productVersion: '0.5.2', webCommit: commits.second, previousWebCommit: commits.first },
-    { productVersion: '0.5.3', webCommit: commits.third, previousWebCommit: commits.second },
-  ]);
-});
+test('dry-run builds and verifies desktop artifacts without reserving or publishing a release', async () => {
+  const { dependencies, events, state } = harness();
 
-test('git repository uses argument-array first-parent commands', async () => {
-  const calls: Array<{ command: string; args: string[]; options?: CommandOptions }> = [];
-  const runner: CommandRunner = {
-    async run(command, args, options): Promise<CommandResult> {
-      calls.push({ command, args, options });
-      if (args[0] === 'rev-parse') return { stdout: `${commits.baseline}\n`, stderr: '', exitCode: 0 };
-      if (args[0] === 'rev-list' && args[1] === '--first-parent' && args[2] === 'origin/main') {
-        return { stdout: `${commits.second}\n${commits.first}\n${commits.baseline}\n`, stderr: '', exitCode: 0 };
-      }
-      if (args[0] === 'rev-list') return { stdout: `${commits.first}\n${commits.second}\n`, stderr: '', exitCode: 0 };
-      return { stdout: '', stderr: '', exitCode: 0 };
-    },
-  };
-  const repository = new GitReleaseRepository(runner);
-
-  await repository.refreshMain();
-  await expect(repository.resolveRef('v0.5.0')).resolves.toBe(commits.baseline);
-  await expect(repository.listFirstParentCommitsAfter(commits.baseline)).resolves.toEqual([commits.first, commits.second]);
-
-  expect(calls).toEqual([
-    { command: 'git', args: ['fetch', 'origin', 'main', '--prune'], options: undefined },
-    { command: 'git', args: ['rev-parse', 'v0.5.0^{commit}'], options: undefined },
-    { command: 'git', args: ['merge-base', '--is-ancestor', commits.baseline, 'origin/main'], options: undefined },
-    { command: 'git', args: ['rev-list', '--first-parent', 'origin/main'], options: undefined },
-    { command: 'git', args: ['rev-list', '--first-parent', '--reverse', `${commits.baseline}..origin/main`], options: undefined },
-  ]);
-});
-
-test('git repository rejects a published commit that is not on the main first-parent chain', async () => {
-  const runner: CommandRunner = {
-    async run(_command, args): Promise<CommandResult> {
-      if (args[0] === 'merge-base') return { stdout: '', stderr: '', exitCode: 0 };
-      if (args[0] === 'rev-list') return { stdout: `${commits.second}\n${commits.baseline}\n`, stderr: '', exitCode: 0 };
-      return { stdout: '', stderr: '', exitCode: 0 };
-    },
-  };
-
-  await expect(new GitReleaseRepository(runner).listFirstParentCommitsAfter(commits.first)).rejects.toThrow(/first-parent/);
+  await expect(runStableProductRelease(dependencies, { tag: 'v0.5.1', dryRun: true })).resolves.toEqual({
+    productVersion: '0.5.1', webCommit, status: 'reserved',
+  });
+  expect(events).toContain('dispatch:release-desktop.yml');
+  expect(events).toContain('dry-run:true');
+  expect(events).toContain('wait:release-desktop.yml');
+  expect(events.some(event => event.startsWith('manifest:'))).toBe(false);
+  expect(events.some(event => event.startsWith('publish:'))).toBe(false);
+  expect(state.manifest).toBeNull();
 });
