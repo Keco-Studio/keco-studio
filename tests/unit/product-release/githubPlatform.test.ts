@@ -71,6 +71,29 @@ function exactTagRef(repository: string, commit: string) {
 }
 
 describe('GitHub release discovery', () => {
+  test('reads the published Studio tag commit from its immutable tag reference', async () => {
+    const runner = new RecordingRunner([
+      { stdout: JSON.stringify(githubRelease({ draft: false })) },
+      { stdout: JSON.stringify([exactTagRef(webRepository, webCommit)]) },
+      { stdout: `${webCommit}\n` },
+    ]);
+
+    await expect(new GitHubReleasePlatform(runner).readStudioRelease(webRepository, 'v0.5.1')).resolves.toEqual({
+      tag: 'v0.5.1', webCommit, draft: false, prerelease: false,
+    });
+  });
+
+  test('finds the highest stable release other than the current release tag', async () => {
+    const releases = [
+      { id: 20, tag_name: 'v0.5.10', draft: false, prerelease: false, assets: [] },
+      { id: 19, tag_name: 'v0.5.9', draft: false, prerelease: false, assets: [] },
+      { id: 18, tag_name: 'v0.6.0-rc.1', draft: false, prerelease: true, assets: [] },
+    ];
+    const runner = new RecordingRunner([{ stdout: JSON.stringify([releases]) }]);
+
+    await expect(new GitHubReleasePlatform(runner).findPreviousStableVersion(webRepository, 'v0.5.10')).resolves.toBe('0.5.9');
+  });
+
   test('rejects a published unified release whose real tag resolves to another commit', async () => {
     const published = {
       id: 10,
@@ -129,22 +152,24 @@ describe('GitHub release discovery', () => {
     await expect(new GitHubReleasePlatform(runner).findReservation(webRepository, webCommit)).resolves.toEqual(manifest());
   });
 
-  test('leaves a published GitHub release with an unfinished manifest resumable', async () => {
+  test('finds a published Studio release with desktop_ready manifest as an unfinished reservation', async () => {
     const release = {
       id: 12,
       tag_name: 'v0.5.1',
       target_commitish: webCommit,
       draft: false,
       prerelease: false,
-      body: JSON.stringify(manifest('published')),
+      body: JSON.stringify(manifest('desktop_ready')),
       assets: [{ id: 103, name: 'product-release.json', url: 'https://api.github.test/assets/103' }],
     };
     const runner = new RecordingRunner([
       { stdout: releaseList(release) },
-      { stdout: JSON.stringify(manifest('web_deployed')) },
+      { stdout: JSON.stringify(manifest('desktop_ready')) },
+      { stdout: JSON.stringify([exactTagRef(webRepository, webCommit)]) },
+      { stdout: `${webCommit}\n` },
     ]);
 
-    await expect(new GitHubReleasePlatform(runner).findLatestPublished(webRepository)).rejects.toThrow(/conflict|unfinished/i);
+    await expect(new GitHubReleasePlatform(runner).findUnfinishedReservation(webRepository)).resolves.toEqual(manifest('desktop_ready'));
   });
 
   test('recovers a reservation from the release body when asset upload was interrupted', async () => {
@@ -183,14 +208,13 @@ describe('GitHub release discovery', () => {
 
   test.each([
     ['tag', githubRelease({ tag_name: 'v9.9.9' }), /tag/i],
-    ['target', githubRelease({ target_commitish: desktopCommit }), /target/i],
     ['prerelease state', githubRelease({ prerelease: true }), /prerelease/i],
   ])('rejects a unified release with conflicting %s identity', async (_label, release, error) => {
     const runner = new RecordingRunner([{ stdout: releaseList(release) }]);
     await expect(new GitHubReleasePlatform(runner).findUnfinishedReservation(webRepository)).rejects.toThrow(error);
   });
 
-  test('rejects a public unified release whose manifest status is unfinished', async () => {
+  test('accepts a public Studio release whose desktop manifest remains reserved', async () => {
     const release = githubRelease({
       draft: false,
       assets: [{ id: 99, name: 'product-release.json', url: 'https://api.github.test/assets/99' }],
@@ -198,8 +222,26 @@ describe('GitHub release discovery', () => {
     const runner = new RecordingRunner([
       { stdout: releaseList(release) },
       { stdout: JSON.stringify(manifest()) },
+      { stdout: JSON.stringify([exactTagRef(webRepository, webCommit)]) },
+      { stdout: `${webCommit}\n` },
     ]);
-    await expect(new GitHubReleasePlatform(runner).findUnfinishedReservation(webRepository)).rejects.toThrow(/public.*unfinished/i);
+    await expect(new GitHubReleasePlatform(runner).findUnfinishedReservation(webRepository)).resolves.toEqual(manifest());
+  });
+
+  test('uses the immutable Studio tag commit instead of GitHub target_commitish metadata', async () => {
+    const release = githubRelease({
+      target_commitish: 'main',
+      draft: false,
+      assets: [{ id: 100, name: 'product-release.json', url: 'https://api.github.test/assets/100' }],
+    });
+    const runner = new RecordingRunner([
+      { stdout: releaseList(release) },
+      { stdout: JSON.stringify(manifest()) },
+      { stdout: JSON.stringify([exactTagRef(webRepository, webCommit)]) },
+      { stdout: `${webCommit}\n` },
+    ]);
+
+    await expect(new GitHubReleasePlatform(runner).findReservation(webRepository, webCommit)).resolves.toEqual(manifest());
   });
 
   test('rejects a public unified release whose durable manifest asset is missing', async () => {

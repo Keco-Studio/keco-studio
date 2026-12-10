@@ -181,7 +181,6 @@ describe('CI workflow gates', () => {
   });
 
   it('deploys MCP before Vercel and synchronizes the production codec secret', () => {
-    expect(deployMcpFunctionJob).toContain('!inputs.dry_run');
     expect(deployMcpFunctionJob).toContain(
       'supabase functions deploy mcp --no-verify-jwt --project-ref "$PROJECT_REF"'
     );
@@ -191,6 +190,8 @@ describe('CI workflow gates', () => {
     expect(deployMcpFunctionJob).toContain(
       'needs: [validate, migrate-production, deploy]'
     );
+    expect(deployMcpFunctionJob).toContain("needs.validate.result == 'success'");
+    expect(deployMcpFunctionJob).toContain("needs.migrate-production.result == 'skipped'");
     expect(deployMcpFunctionJob).toContain("needs.deploy.result == 'success'");
     expect(deployMcpFunctionJob).toContain('Production MCP codec health check failed');
     expect(deployMcpFunctionJob).toContain(

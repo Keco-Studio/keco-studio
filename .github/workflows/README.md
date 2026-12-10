@@ -9,8 +9,8 @@ sync with the actual `.yml` files in this directory.
 | --- | --- | --- | --- |
 | CI | `ci.yml` | Pull requests to `main`; pushes to `main` | Installs dependencies, resets local Supabase, runs lint/typechecks/tests/build, validates MCP probes and RLS, builds the representative MCP load fixture, and scans production evidence. |
 | Deploy Preview to Vercel | `deploy-vercel.yml` | Pull requests to `main`, `master`, and `release/**`; pushes to `release/**` | Checks migration changes and builds an isolated Vercel preview. It never deploys `main` to production. |
-| Deploy Identity-Pinned Production | `deploy-production.yml` | Authenticated dispatch from the product release controller | Checks out one exact web commit, applies production migrations, injects and verifies release identity, deploys Vercel, then deploys the production MCP and PixelLab Edge Functions. Dry runs use only a preview deployment. |
-| Unified Product Release | `product-release.yml` | Pushes to `main`; manual dispatch | Waits for CI, allocates patch versions, builds matching desktop installers, deploys the exact web commit, and publishes both repositories. Manual dry runs do not reserve or publish a release. |
+| Deploy Production from Main | `deploy-production.yml` | Pushes to `main` | Deploys the exact pushed web commit, applies migrations when present, reads the latest stable Studio product version independently, syncs production environment values, then deploys MCP and PixelLab Edge Functions. It does not allocate a product version or build desktop installers. |
+| Unified Product Release | `product-release.yml` | Published Studio Releases; manual dry run or one-time `v0.5.0` bootstrap | Reserves the stable Studio tag identity, builds and verifies same-version Windows/macOS installers, publishes the matching Desktop Release, then marks the Studio manifest complete. Main pushes do not trigger it. |
 | Playwright Tests | `playwright.yml` | Pull requests and pushes to `main`, `master`, and `release/**` | Starts local Supabase and runs Playwright E2E tests in a 4-way shard matrix. |
 | MCP Account Connections Production Acceptance | `mcp-account-connections-production.yml` | Manual dispatch from `main` | Creates isolated temporary production fixtures; verifies OAuth account isolation/revocation, responsive UI, local-image writeback, and table/document reference insertion with authoritative read-back; then removes the fixtures. |
 | Game Design System Worker | `game-design-system-worker.yml` | Every five minutes; manual dispatch | Recovers queued, leased, and retryable Game Design System generation jobs through the protected production worker endpoint. |
@@ -59,13 +59,26 @@ Production evidence is scanned only after an observed evidence file exists.
 
 ## Unified Release Tag Protection
 
-Configure matching GitHub rulesets in both `Keco-Studio/keco-studio` and
-`Keco-Studio/keco-desktop` for `refs/tags/v*`. Restrict tag creation to the
-release GitHub App and block tag updates and deletions. The release controller
-creates and verifies each immutable version tag before making either draft
-Release public, then verifies the tag again after publication. Repository
-rulesets are the enforcement boundary that prevents a published version tag
-from being moved or deleted later.
+Configure GitHub rulesets in both `Keco-Studio/keco-studio` and
+`Keco-Studio/keco-desktop` for `refs/tags/v*`, and block tag updates and
+deletions. Studio tag creation must remain available to authorized Studio
+release maintainers; the controller verifies that published tag and attaches
+the retryable manifest without moving it. Desktop tag creation should be
+restricted to the release GitHub App. The controller creates and verifies the
+matching Desktop tag before publishing the Desktop Release, then verifies it
+again afterward.
+
+## Product Release Cadence
+
+Merging to `main` deploys the live web application and does not increment the
+product version. Publishing a stable Studio Release is the only normal trigger
+for a same-version Desktop Release. Desktop installers remain thin WebView
+shells pointed at the live production URL, so their interface can change after
+the installer is published. A failed desktop build is retried from the
+`product-release.json` reservation attached to the Studio Release; it reuses
+the original web commit, desktop commit, protocol version, and release ID.
+The manual bootstrap is restricted to the already-published Studio `v0.5.0`
+release and creates only the missing Desktop `v0.5.0` release.
 
 ## Account MCP Rollout
 

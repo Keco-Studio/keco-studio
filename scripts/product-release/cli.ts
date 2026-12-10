@@ -4,13 +4,7 @@ import { resolve } from 'node:path';
 
 import { ExecFileCommandRunner } from './commandRunner';
 import { AppAuthenticatedCommandRunner, GitHubAppTokenProvider } from './appToken';
-import {
-  planFixtureReleases,
-  runReleaseCatchUp,
-  type ControllerMode,
-  type ProductReleaseConfig,
-  type ReleasePlanFixture,
-} from './controller';
+import { runStableProductRelease, type ProductReleaseConfig } from './controller';
 import { GitReleaseRepository } from './gitRepository';
 import { GitHubReleasePlatform } from './githubPlatform';
 
@@ -24,19 +18,10 @@ async function readJson<T>(path: string): Promise<T> {
 }
 
 async function main(): Promise<void> {
-  const fixturePath = readOption('--fixture');
-  if (fixturePath) {
-    if (!process.argv.includes('--plan')) throw new Error('--fixture is allowed only with --plan');
-    const fixture = await readJson<ReleasePlanFixture>(fixturePath);
-    for (const item of planFixtureReleases(fixture)) {
-      process.stdout.write(`${item.productVersion} ${item.webCommit} previous=${item.previousWebCommit}\n`);
-    }
-    return;
-  }
-
-  const mode: ControllerMode = process.argv.includes('--dry-run')
-    ? 'dry-run'
-    : process.argv.includes('--plan') ? 'plan' : 'release';
+  const tag = readOption('--tag') ?? process.env.RELEASE_TAG;
+  if (!tag) throw new Error('--tag or RELEASE_TAG is required');
+  const dryRun = process.argv.includes('--dry-run');
+  const bootstrap = process.argv.includes('--bootstrap');
   const config = await readJson<ProductReleaseConfig>('config/product-release.json');
   const appId = process.env.KECO_RELEASE_APP_ID;
   const privateKey = process.env.KECO_RELEASE_APP_PRIVATE_KEY;
@@ -50,18 +35,15 @@ async function main(): Promise<void> {
     new GitHubAppTokenProvider({ appId, privateKey, owner, repositories }),
   );
   const repository = new GitReleaseRepository(runner);
-  const summaries = await runReleaseCatchUp({
+  await repository.refreshMain();
+  const summary = await runStableProductRelease({
     platform: new GitHubReleasePlatform(runner),
     repository,
     config,
     createReleaseId: randomUUID,
     now: () => new Date().toISOString(),
-  }, {
-    mode,
-    bootstrapCommit: process.env.GITHUB_SHA,
-    workflowRef: process.env.GITHUB_REF_NAME,
-  });
-  for (const summary of summaries) process.stdout.write(`${JSON.stringify(summary)}\n`);
+  }, { tag, bootstrap, dryRun });
+  process.stdout.write(`${JSON.stringify(summary)}\n`);
 }
 
 main().catch(error => {

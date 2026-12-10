@@ -2,7 +2,9 @@ import { z } from 'zod';
 
 import type { CommandRunner } from './commandRunner';
 import {
+  compareStableVersions,
   parseProductReleaseManifest,
+  parseStableReleaseTag,
   parseStableVersion,
   type ProductReleaseManifest,
 } from './model';
@@ -86,6 +88,13 @@ export type DesktopMainIdentity = Readonly<{
   desktopProtocolVersion: number;
 }>;
 
+export type StudioReleaseIdentity = Readonly<{
+  tag: string;
+  webCommit: string;
+  draft: boolean;
+  prerelease: boolean;
+}>;
+
 export type WorkflowInputs = Readonly<Record<string, string | number | boolean>>;
 
 export class ReleaseControllerLeaseExpiredError extends Error {
@@ -109,6 +118,19 @@ export interface ReleasePlatform {
   readDesktopDraft(repository: string, manifest: ProductReleaseManifest): Promise<DesktopReleaseMetadata>;
   publishRelease(repository: string, manifest: ProductReleaseManifest, kind: 'desktop' | 'studio'): Promise<void>;
 }
+
+export type StableReleasePlatform = Pick<ReleasePlatform,
+  | 'findReservation'
+  | 'readDesktopMainIdentity'
+  | 'putManifest'
+  | 'dispatchWorkflow'
+  | 'waitForWorkflow'
+  | 'readDesktopDraft'
+  | 'publishRelease'
+> & Readonly<{
+  readStudioRelease(repository: string, tag: string): Promise<StudioReleaseIdentity>;
+  findPreviousStableVersion(repository: string, excludingTag: string): Promise<string | null>;
+}>;
 
 type PlatformOptions = Readonly<{
   sleep?: (milliseconds: number) => Promise<void>;
@@ -148,7 +170,7 @@ function sameReleaseIdentity(actual: DesktopReleaseMetadata, expected: ProductRe
   }
 }
 
-export class GitHubReleasePlatform implements ReleasePlatform {
+export class GitHubReleasePlatform implements ReleasePlatform, StableReleasePlatform {
   private readonly sleep: (milliseconds: number) => Promise<void>;
   private readonly now: () => number;
   private readonly pollIntervalMs: number;
@@ -271,12 +293,6 @@ export class GitHubReleasePlatform implements ReleasePlatform {
     if (release.tag_name !== `v${manifest.productVersion}`) {
       throw new Error(`Release tag ${release.tag_name} does not match product version ${manifest.productVersion}`);
     }
-    if (release.target_commitish !== manifest.webCommit) {
-      throw new Error(`Release ${release.tag_name} target does not match manifest webCommit`);
-    }
-    if (!release.draft && manifest.status !== 'published') {
-      throw new Error(`Public release ${release.tag_name} has unfinished manifest status ${manifest.status}`);
-    }
     await this.assertReleaseTag(
       repository,
       release.tag_name,
@@ -317,6 +333,31 @@ export class GitHubReleasePlatform implements ReleasePlatform {
     const version = parseStableVersion(productVersion).value;
     const result = await this.runner.run('gh', ['api', `repos/${repository}/releases/tags/v${version}`]);
     return githubReleaseSchema.parse(JSON.parse(result.stdout));
+  }
+
+  async readStudioRelease(repository: string, tag: string): Promise<StudioReleaseIdentity> {
+    parseStableReleaseTag(tag);
+    const release = await this.readReleaseByTag(repository, tag.slice(1));
+    if (release.tag_name !== tag) throw new Error(`Studio release lookup returned ${release.tag_name} for ${tag}`);
+    if (release.draft || release.prerelease) throw new Error(`Studio ${tag} must be a published stable release`);
+    const references = await this.listExactTagReferences(repository, tag);
+    if (references.length !== 1) throw new Error(`Published Studio release tag ${tag} must have exactly one tag reference`);
+    const webCommit = await this.resolveTagCommit(repository, tag);
+    return { tag, webCommit, draft: release.draft, prerelease: release.prerelease };
+  }
+
+  async findPreviousStableVersion(repository: string, excludingTag: string): Promise<string | null> {
+    const versions: string[] = [];
+    for (const release of await this.listReleases(repository)) {
+      if (release.tag_name === excludingTag || release.draft || release.prerelease) continue;
+      try {
+        versions.push(parseStableReleaseTag(release.tag_name).value);
+      } catch {
+        // Releases with legacy or non-SemVer tags do not participate in product version ordering.
+      }
+    }
+    versions.sort(compareStableVersions);
+    return versions.at(-1) ?? null;
   }
 
   async findLatestPublished(repository: string): Promise<ProductReleaseManifest | null> {

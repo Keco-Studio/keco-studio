@@ -5,16 +5,23 @@ const root = process.cwd();
 const workflow = readFileSync(path.join(root, '.github/workflows/product-release.yml'), 'utf8');
 
 describe('unified product release worker', () => {
-  test('runs for main pushes and explicit manual dry runs', () => {
-    expect(workflow).toContain('push:');
-    expect(workflow).toContain('- main');
+  test('runs product packaging only when a Studio Release is published', () => {
+    expect(workflow).toContain('release:');
+    expect(workflow).toContain('types: [published]');
+    expect(workflow).not.toMatch(/\n  push:/);
+    expect(workflow).toContain('release.tag_name');
+  });
+
+  test('allows only a dry run or the guarded v0.5.0 bootstrap by manual dispatch', () => {
     expect(workflow).toContain('workflow_dispatch:');
+    expect(workflow).toContain('bootstrap_v0_5_0:');
+    expect(workflow).toContain('"$RELEASE_TAG" != "v0.5.0"');
     expect(workflow).toContain('dry_run:');
     expect(workflow).toContain('type: boolean');
   });
 
-  test('serializes catch-up workers without cancelling active releases', () => {
-    expect(workflow).toContain('group: product-release-main');
+  test('serializes work per release tag without cancelling active packaging', () => {
+    expect(workflow).toContain('group: product-release-${{ github.event.release.tag_name || inputs.tag }}');
     expect(workflow).toContain('cancel-in-progress: false');
     expect(workflow).toContain('timeout-minutes: 360');
   });
@@ -29,11 +36,11 @@ describe('unified product release worker', () => {
     expect(workflow).not.toMatch(/PERSONAL|PAT|GH_PAT|GITHUB_PAT/);
   });
 
-  test('checks out full history and invokes the controller in the requested mode', () => {
-    expect(workflow).toContain('fetch-depth: 0');
+  test('passes the Studio release tag and requested safe mode to the controller', () => {
     expect(workflow).toContain("node-version: '24'");
     expect(workflow).toContain('npm ci --ignore-scripts');
-    expect(workflow).toContain('npm run release:product-controller -- --dry-run');
-    expect(workflow).toContain('npm run release:product-controller');
+    expect(workflow).toContain('npm run release:product-controller -- --tag "$RELEASE_TAG"');
+    expect(workflow).toContain('--bootstrap');
+    expect(workflow).toContain('--dry-run');
   });
 });
