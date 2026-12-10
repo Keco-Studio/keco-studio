@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   SYSTEM_CATEGORIES,
   applyBaseSystem,
@@ -47,10 +47,23 @@ const agentDraft: SystemDraft = {
   dependencies: [],
 };
 
-const steps = ['Basic information', 'Rule content', 'Relationships', 'Review and create'] as const;
+const steps = ['Basic information', 'AI generated rules', 'Relationships', 'Review and create'] as const;
+const generationPhases = ['Analyze system intent', 'Structure behavior rules', 'Check boundaries', 'Rules ready'];
 
 function ruleWordCount(draft: SystemDraft): number {
   return Object.values(draft.rules).join(' ').trim().split(/\s+/).filter(Boolean).length;
+}
+
+function createDemoRules(draft: SystemDraft, guidance: string): SystemDraft['rules'] {
+  const scope = draft.applicableScope.trim() || 'the defined gameplay scope';
+  const ownership = draft.description.trim() || draft.name.trim();
+  const focus = guidance.trim() ? ` Generation focus: ${guidance.trim()}` : '';
+  return {
+    triggers: `When ${draft.name.trim()} is activated within ${scope}, validate its prerequisites and required inputs before execution.${focus}`,
+    effects: `Apply ${ownership} and publish the resolved state changes to dependent systems. Keep the result consistent across the full ${scope} lifecycle.`,
+    parameters: `Define tunable values for ${draft.category.toLowerCase()} behavior. Document each value's default, allowed range, and the point at which it is evaluated.`,
+    boundaries: `This system owns ${ownership} within ${scope}. Reject invalid inputs without partial updates, and leave adjacent system responsibilities to their owners.`,
+  };
 }
 
 export function SystemWizard({ mode, systems, initialDraft, onCreate, onCancel }: Props) {
@@ -60,6 +73,24 @@ export function SystemWizard({ mode, systems, initialDraft, onCreate, onCancel }
     rules: { ...(initialDraft ?? (mode === 'agent' ? agentDraft : emptyDraft)).rules },
     dependencies: (initialDraft ?? (mode === 'agent' ? agentDraft : emptyDraft)).dependencies.map((item) => ({ ...item })),
   }));
+  const [generationGuidance, setGenerationGuidance] = useState('');
+  const [generationStep, setGenerationStep] = useState(mode === 'agent' ? generationPhases.length : -1);
+  const [rulesReady, setRulesReady] = useState(mode === 'agent');
+  const generating = generationStep >= 0 && generationStep < generationPhases.length;
+
+  useEffect(() => {
+    if (generationStep < 0 || generationStep >= generationPhases.length) return;
+    const timer = window.setTimeout(() => {
+      if (generationStep + 1 < generationPhases.length) {
+        setGenerationStep(generationStep + 1);
+        return;
+      }
+      setDraft((current) => ({ ...current, rules: createDemoRules(current, generationGuidance) }));
+      setRulesReady(true);
+      setGenerationStep(generationPhases.length);
+    }, 520);
+    return () => window.clearTimeout(timer);
+  }, [generationStep, generationGuidance]);
   const [nameTouched, setNameTouched] = useState(mode !== 'manual');
   const nameError = validateSystemName(systems, draft.name);
   const finalizedBases = systems.filter((system) => system.status === 'final');
@@ -94,22 +125,27 @@ export function SystemWizard({ mode, systems, initialDraft, onCreate, onCancel }
     if (base) setDraft((current) => applyBaseSystem(current, base));
   };
 
+  const startRuleGeneration = () => {
+    setRulesReady(false);
+    setGenerationStep(0);
+  };
+
   const next = () => setStep((current) => Math.min(3, current + 1));
   const back = () => setStep((current) => Math.max(0, current - 1));
   const ruleSectionCount = Object.values(draft.rules).filter((value) => value.trim()).length;
 
   return (
-    <div className={styles.modalBackdrop} role="presentation">
-      <section className={styles.wizard} role="dialog" aria-modal="true" aria-labelledby="system-wizard-title">
+    <main className={styles.wizard} aria-labelledby="system-wizard-title">
         <header className={styles.wizardHeader}>
           <div>
             <span className={styles.kicker}>{mode === 'agent' ? 'Agent import' : mode === 'template' ? 'Template import' : 'New architecture component'}</span>
-            <h2 id="system-wizard-title">Create system</h2>
+            <h1 id="system-wizard-title">Create System Designer system</h1>
+            <p>Define the system, generate its rules, and map how it connects to the project.</p>
           </div>
-          <button type="button" className={styles.closeButton} aria-label="Close creation wizard" onClick={onCancel}>×</button>
+          <button type="button" className={styles.secondaryButton} onClick={onCancel}>Back to systems</button>
         </header>
 
-        <ol className={styles.stepper} aria-label="Creation progress">
+        <ol className={styles.stepper} aria-label="Creation stages">
           {steps.map((label, index) => (
             <li data-state={index === step ? 'active' : index < step ? 'complete' : 'upcoming'} key={label}>
               <span>{index < step ? '✓' : index + 1}</span>{label}
@@ -149,9 +185,31 @@ export function SystemWizard({ mode, systems, initialDraft, onCreate, onCancel }
 
           {step === 1 ? (
             <section className={styles.wizardSection} aria-labelledby="rules-heading">
-              <div className={styles.sectionIntro}><span className={styles.kicker}>Step 2</span><h3 id="rules-heading">Rule content</h3><p>Write the behavior as four inspectable contracts.</p></div>
-              {mode === 'agent' ? <div className={styles.infoBanner}>Agent content is editable. Add relationships in the next step.</div> : null}
-              <div className={styles.ruleGrid}>
+              <div className={styles.sectionIntro}><span className={styles.kicker}>Step 2</span><h3 id="rules-heading">Generate structured rules</h3><p>Turn the system definition into four editable behavior contracts.</p></div>
+              <div className={styles.generationWorkbench}>
+                <div className={styles.generationInput}>
+                  <span className={styles.kicker}>Generation input</span>
+                  <strong>{draft.name || 'Untitled system'}</strong>
+                  <p>{draft.description || 'No system description provided.'}</p>
+                  <small>{draft.category} · {draft.applicableScope || 'Scope not specified'}</small>
+                  <label className={styles.field}>Additional generation guidance
+                    <textarea aria-label="Additional generation guidance" value={generationGuidance} onChange={(event) => setGenerationGuidance(event.target.value)} placeholder="Optional: call out edge cases, pacing, or constraints." />
+                  </label>
+                </div>
+                <div className={styles.generationPanel}>
+                  <div className={styles.generationPanelHeader}><div><span className={styles.kicker}>Rule generation</span><h4>{rulesReady ? generationStep === generationPhases.length ? 'Rules ready' : 'Manual rule entry' : generating ? 'Building rule draft' : 'Ready to generate'}</h4></div><span className={styles.demoBadge}>Demo generation only</span></div>
+                  <div className={styles.generationPhases} aria-live="polite">
+                    {generationPhases.map((phase, index) => <div className={styles.generationPhase} data-state={generationStep >= generationPhases.length || index < generationStep ? 'complete' : index === generationStep ? 'active' : 'upcoming'} key={phase}><span>{generationStep >= generationPhases.length || index < generationStep ? '✓' : index + 1}</span>{phase}</div>)}
+                  </div>
+                  <div className={styles.generationActions}>
+                    <button type="button" className={styles.primaryButton} disabled={generating} onClick={startRuleGeneration}>{rulesReady ? 'Regenerate rules' : 'Generate rules with AI'}</button>
+                    {!rulesReady && !generating ? <button type="button" className={styles.secondaryButton} onClick={() => setRulesReady(true)}>Write rules manually</button> : null}
+                  </div>
+                  <p className={styles.generationDisclaimer}>This demo simulates AI output in your browser. No model or external service is called.</p>
+                </div>
+              </div>
+              {mode === 'agent' && rulesReady ? <div className={styles.infoBanner}>Agent draft loaded. Review or edit each rule before continuing.</div> : null}
+              {rulesReady ? <div className={styles.ruleGrid}>
                 <label className={styles.ruleField}><span>01</span><strong>Trigger conditions</strong><small>When does this system run?</small>
                   <textarea aria-label="Trigger conditions" value={draft.rules.triggers} onChange={(event) => setDraft({ ...draft, rules: { ...draft.rules, triggers: event.target.value } })} />
                 </label>
@@ -164,7 +222,7 @@ export function SystemWizard({ mode, systems, initialDraft, onCreate, onCancel }
                 <label className={styles.ruleField}><span>04</span><strong>Boundaries and exceptions</strong><small>Where does ownership stop?</small>
                   <textarea aria-label="Boundaries and exceptions" value={draft.rules.boundaries} onChange={(event) => setDraft({ ...draft, rules: { ...draft.rules, boundaries: event.target.value } })} />
                 </label>
-              </div>
+              </div> : null}
             </section>
           ) : null}
 
@@ -218,12 +276,11 @@ export function SystemWizard({ mode, systems, initialDraft, onCreate, onCancel }
 
         <footer className={styles.wizardFooter}>
           <button type="button" className={styles.secondaryButton} onClick={step === 0 ? onCancel : back}>{step === 0 ? 'Cancel' : 'Back'}</button>
-          {step === 0 ? <button type="button" className={styles.primaryButton} disabled={Boolean(nameError)} onClick={next}>Next: Rules</button> : null}
-          {step === 1 ? <button type="button" className={styles.primaryButton} onClick={next}>Next: Relationships</button> : null}
+          {step === 0 ? <button type="button" className={styles.primaryButton} disabled={Boolean(nameError)} onClick={next}>Next: AI rules</button> : null}
+          {step === 1 ? <button type="button" className={styles.primaryButton} disabled={!rulesReady} onClick={next}>Next: Relationships</button> : null}
           {step === 2 ? <button type="button" className={styles.primaryButton} onClick={next}>Next: Review</button> : null}
           {step === 3 ? <button type="button" className={styles.primaryButton} disabled={Boolean(nameError)} onClick={() => onCreate(draft)}>Create system</button> : null}
         </footer>
-      </section>
-    </div>
+    </main>
   );
 }

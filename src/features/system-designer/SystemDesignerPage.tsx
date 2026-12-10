@@ -165,7 +165,7 @@ export function SystemDesignerPage() {
 
         {feedback ? <div className={styles.toast} role="status"><span>{feedback}</span><button type="button" aria-label="Dismiss message" onClick={() => setFeedback(null)}>×</button></div> : null}
 
-        {scope !== 'current' ? templatePreview : selectedSystem ? (
+        {wizard ? <SystemWizard mode={wizard.mode} systems={state.systems} initialDraft={wizard.draft} onCreate={createFromWizard} onCancel={() => setWizard(null)} /> : scope !== 'current' ? templatePreview : selectedSystem ? (
           <SystemDetail
             key={selectedSystem.id}
             state={state}
@@ -186,7 +186,6 @@ export function SystemDesignerPage() {
         ) : <main className={styles.detail} aria-label="System details"><div className={styles.workspaceEmpty}><h2>No systems yet</h2><p>Create a system or import a template to begin.</p></div></main>}
       </div>
 
-      {wizard ? <SystemWizard mode={wizard.mode} systems={state.systems} initialDraft={wizard.draft} onCreate={createFromWizard} onCancel={() => setWizard(null)} /> : null}
       {templateImportOpen ? <TemplateImportDialog templates={state.templates} onUse={openTemplateWizard} onCancel={() => setTemplateImportOpen(false)} /> : null}
       {saveTemplateOpen && selectedSystem ? <SaveTemplateDialog system={selectedSystem} onCancel={() => setSaveTemplateOpen(false)} onSave={(input) => {
         try {

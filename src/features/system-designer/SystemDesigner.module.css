@@ -308,14 +308,14 @@
 
 .wizard {
   display: grid;
-  width: min(1040px, 100%);
-  max-height: min(820px, calc(100vh - 48px));
+  width: 100%;
+  height: 100%;
+  min-height: 0;
   grid-template-rows: auto auto minmax(0, 1fr) auto;
   overflow: hidden;
-  border: 1px solid #c7d2dc;
-  border-radius: 10px;
-  background: #f7f9fb;
-  box-shadow: 0 26px 72px rgba(9, 25, 39, 0.28);
+  border: 0;
+  border-radius: 0;
+  background: #fff;
   color: #172b3a;
 }
 
@@ -331,6 +331,19 @@
 
 .wizardHeader {
   border-bottom: 1px solid #e0e6ec;
+  padding: 22px 36px 18px;
+}
+
+.wizardHeader h1 {
+  margin: 5px 0 0;
+  color: #172b3a;
+  font: 680 23px/1.25 Archivo, Roboto, sans-serif;
+}
+
+.wizardHeader p {
+  margin: 6px 0 0;
+  color: #607583;
+  font: 12px/1.45 Roboto, sans-serif;
 }
 
 .wizardHeader h2 {
@@ -352,8 +365,8 @@
   grid-template-columns: repeat(4, minmax(0, 1fr));
   margin: 0;
   border-bottom: 1px solid #dae2e9;
-  background: #edf2f6;
-  padding: 0 18px;
+  background: #fff;
+  padding: 0 28px;
   list-style: none;
 }
 
@@ -394,10 +407,130 @@
 .wizardBody {
   min-height: 0;
   overflow-y: auto;
+  background: #fff;
 }
 
 .wizardSection {
-  padding: 22px 24px 28px;
+  max-width: 1260px;
+  margin: 0 auto;
+  padding: 30px 36px 34px;
+}
+
+.generationWorkbench {
+  display: grid;
+  grid-template-columns: minmax(250px, 0.8fr) minmax(360px, 1.2fr);
+  gap: 16px;
+  margin-bottom: 18px;
+}
+
+.generationInput,
+.generationPanel {
+  min-width: 0;
+  border: 1px solid #dce4eb;
+  border-radius: 4px;
+  background: #fff;
+  padding: 16px;
+}
+
+.generationInput > strong {
+  display: block;
+  margin-top: 8px;
+  color: #18364b;
+  font: 680 16px/1.3 Archivo, Roboto, sans-serif;
+}
+
+.generationInput > p {
+  margin: 7px 0 9px;
+  color: #526878;
+  font: 12px/1.55 Roboto, sans-serif;
+}
+
+.generationInput > small {
+  display: block;
+  margin-bottom: 18px;
+  color: #718391;
+  font: 11px/1.4 Roboto, sans-serif;
+}
+
+.generationInput textarea {
+  min-height: 76px;
+}
+
+.generationPanelHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.generationPanelHeader h4 {
+  margin: 5px 0 0;
+  color: #17364c;
+  font: 680 16px/1.25 Archivo, Roboto, sans-serif;
+}
+
+.demoBadge {
+  flex: none;
+  border: 1px solid #d4e3ef;
+  border-radius: 3px;
+  background: #f2f8fc;
+  padding: 5px 7px;
+  color: #436b87;
+  font: 600 9px/1.2 Roboto, sans-serif;
+}
+
+.generationPhases {
+  display: grid;
+  gap: 0;
+  margin: 18px 0 14px;
+}
+
+.generationPhase {
+  display: flex;
+  min-height: 35px;
+  align-items: center;
+  gap: 9px;
+  border-bottom: 1px solid #edf0f3;
+  color: #85929c;
+  font: 11px/1.3 Roboto, sans-serif;
+}
+
+.generationPhase > span {
+  display: grid;
+  width: 19px;
+  height: 19px;
+  flex: none;
+  place-items: center;
+  border: 1px solid #c4ced6;
+  border-radius: 50%;
+  font: 600 9px Roboto, sans-serif;
+}
+
+.generationPhase[data-state='active'] {
+  color: #155b89;
+}
+
+.generationPhase[data-state='active'] > span,
+.generationPhase[data-state='complete'] > span {
+  border-color: #2476ae;
+  background: #2476ae;
+  color: #fff;
+}
+
+.generationPhase[data-state='complete'] {
+  color: #405c6e;
+}
+
+.generationActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.generationDisclaimer {
+  margin: 10px 0 0;
+  color: #788893;
+  font: 10px/1.4 Roboto, sans-serif;
 }
 
 .sectionIntro h3 {
@@ -664,6 +797,11 @@
 .wizardFooter {
   justify-content: flex-end;
   border-top: 1px solid #dce4ea;
+  padding: 13px 36px;
+}
+
+.wizardFooter > :first-child {
+  margin-right: auto;
 }
 
 .primaryButton,
@@ -700,7 +838,7 @@
   display: grid;
   height: 100%;
   min-height: 0;
-  grid-template-columns: 300px minmax(0, 1fr);
+  grid-template-columns: 374px minmax(0, 1fr);
 }
 
 .detail {
@@ -719,10 +857,7 @@
   justify-content: space-between;
   gap: 24px;
   border-bottom: 1px solid #dfe6ec;
-  background:
-    linear-gradient(90deg, rgba(39, 112, 157, 0.055) 1px, transparent 1px) 0 0 / 24px 24px,
-    linear-gradient(rgba(39, 112, 157, 0.055) 1px, transparent 1px) 0 0 / 24px 24px,
-    #fff;
+  background: #fff;
   padding: 18px 26px 14px;
 }
 
@@ -1479,7 +1614,7 @@
 
 @media (max-width: 1100px) {
   .shell {
-    grid-template-columns: 270px minmax(0, 1fr);
+    grid-template-columns: 300px minmax(0, 1fr);
   }
 
   .detailHeader {
@@ -1494,7 +1629,8 @@
 
   .relationshipColumns,
   .relationshipEditGrid,
-  .projectGrid {
+  .projectGrid,
+  .generationWorkbench {
     grid-template-columns: 1fr;
   }
 
@@ -1518,6 +1654,19 @@
 
   .detail {
     min-height: 640px;
+  }
+
+  .wizard {
+    min-height: 700px;
+  }
+
+  .wizardHeader,
+  .wizardFooter {
+    padding-inline: 16px;
+  }
+
+  .wizardSection {
+    padding: 24px 16px;
   }
 
   .detailTabs {
@@ -1577,7 +1726,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .page *,
-  .modalBackdrop * {
+  .modalBackdrop *,
+  .wizard * {
     scroll-behavior: auto !important;
     transition: none !important;
   }

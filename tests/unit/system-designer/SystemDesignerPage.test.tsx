@@ -22,6 +22,16 @@ describe('SystemDesignerPage', () => {
     expect(screen.getByRole('tab', { name: 'Templates & projects' })).toBeTruthy();
   });
 
+  it('opens the creation flow in the workspace while keeping the system library visible', () => {
+    render(<SystemDesignerPage />);
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'New system' })[0]);
+
+    expect(screen.getByRole('main', { name: 'Create System Designer system' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'System Designer' })).toBeTruthy();
+    expect(screen.queryByRole('dialog', { name: 'Create system' })).toBeNull();
+  });
+
   it('edits and persists basic information while guarding dirty system switches', () => {
     const confirm = jest.spyOn(window, 'confirm').mockReturnValue(false);
     render(<SystemDesignerPage />);

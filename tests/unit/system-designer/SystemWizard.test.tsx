@@ -7,7 +7,33 @@ import { SystemWizard } from '@/features/system-designer/SystemWizard';
 import type { SystemDraft } from '@/features/system-designer/model';
 
 describe('SystemWizard', () => {
-  it('gates the manual four-step flow on a unique non-empty name', () => {
+  it('simulates AI rule generation after basic information and keeps the result editable', async () => {
+    const onCreate = jest.fn();
+    render(
+      <SystemWizard
+        mode="manual"
+        systems={createDemoState().systems}
+        onCreate={onCreate}
+        onCancel={jest.fn()}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText('System name'), { target: { value: 'Boss Combat' } });
+    fireEvent.change(screen.getByLabelText('Applicable scope'), { target: { value: 'Multi-phase bosses' } });
+    fireEvent.change(screen.getByLabelText('System description'), { target: { value: 'Coordinates boss phases.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Next: AI rules' }));
+
+    expect(screen.getByRole('heading', { name: 'Generate structured rules' })).toBeTruthy();
+    expect(screen.getByText(/Demo generation only/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Generate rules with AI' }));
+    expect(await screen.findByRole('heading', { name: 'Rules ready' }, { timeout: 4000 })).toBeTruthy();
+    expect((screen.getByLabelText('Trigger conditions') as HTMLTextAreaElement).value).toContain('Boss Combat');
+
+    fireEvent.change(screen.getByLabelText('Trigger conditions'), { target: { value: 'Start during phase one.' } });
+    expect((screen.getByLabelText('Trigger conditions') as HTMLTextAreaElement).value).toBe('Start during phase one.');
+  });
+
+  it('gates the manual four-step flow on a unique non-empty name', async () => {
     const onCreate = jest.fn();
     render(
       <SystemWizard
@@ -19,7 +45,7 @@ describe('SystemWizard', () => {
     );
 
     expect(screen.getByRole('heading', { name: 'Basic information' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Next: Rules' }).hasAttribute('disabled')).toBe(true);
+    expect(screen.getByRole('button', { name: 'Next: AI rules' }).hasAttribute('disabled')).toBe(true);
 
     fireEvent.change(screen.getByLabelText('System name'), { target: { value: 'Combat System' } });
     expect(screen.getByText('A system with this name already exists.')).toBeTruthy();
@@ -27,9 +53,11 @@ describe('SystemWizard', () => {
     fireEvent.change(screen.getByLabelText('System name'), { target: { value: 'Boss Combat' } });
     fireEvent.change(screen.getByLabelText('Applicable scope'), { target: { value: 'Multi-phase bosses' } });
     fireEvent.change(screen.getByLabelText('System description'), { target: { value: 'Coordinates boss phases.' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Next: Rules' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next: AI rules' }));
 
-    expect(screen.getByRole('heading', { name: 'Rule content' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Generate structured rules' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Generate rules with AI' }));
+    await screen.findByRole('heading', { name: 'Rules ready' }, { timeout: 4000 });
     fireEvent.change(screen.getByLabelText('Trigger conditions'), { target: { value: 'Boss combat starts.' } });
     fireEvent.change(screen.getByLabelText('Effects and state changes'), { target: { value: 'Advance phases.' } });
     fireEvent.change(screen.getByLabelText('Parameters and ranges'), { target: { value: 'Three phases.' } });
@@ -67,8 +95,8 @@ describe('SystemWizard', () => {
       />,
     );
 
-    expect(screen.getByRole('heading', { name: 'Rule content' })).toBeTruthy();
-    expect(screen.getByText('Agent content is editable. Add relationships in the next step.')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Generate structured rules' })).toBeTruthy();
+    expect(screen.getByText('Agent draft loaded. Review or edit each rule before continuing.')).toBeTruthy();
     expect((screen.getByLabelText('Trigger conditions') as HTMLTextAreaElement).value).toContain('runner enters');
 
     fireEvent.click(screen.getByRole('button', { name: 'Next: Relationships' }));
