@@ -30,6 +30,9 @@ describe('SystemDesignerPage', () => {
     fireEvent.change(screen.getByLabelText('System description'), {
       target: { value: 'Coordinates every encounter and outcome.' },
     });
+    fireEvent.change(screen.getByLabelText('System category'), {
+      target: { value: 'Foundation' },
+    });
     fireEvent.click(screen.getByRole('button', { name: 'Currency System' }));
 
     expect(confirm).toHaveBeenCalledWith('Discard unsaved System Designer changes?');
@@ -37,6 +40,7 @@ describe('SystemDesignerPage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     expect(within(screen.getByRole('main', { name: 'System details' })).getByText('Coordinates every encounter and outcome.')).toBeTruthy();
+    expect(within(screen.getByRole('main', { name: 'System details' })).getByText(/Foundation/)).toBeTruthy();
     const stored = window.localStorage.getItem(SYSTEM_DESIGNER_STORAGE_KEY) ?? '';
     expect(stored).toContain('Coordinates every encounter and outcome.');
   });
@@ -55,6 +59,20 @@ describe('SystemDesignerPage', () => {
     expect(screen.getByText('CURRENT')).toBeTruthy();
   });
 
+  it('edits dependency relationships from the read-only relationship view', () => {
+    render(<SystemDesignerPage />);
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Relationships' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit relationships' }));
+    fireEvent.click(screen.getByLabelText('Depends on Currency System'));
+    fireEvent.change(screen.getByLabelText('Why Combat System depends on Currency System'), {
+      target: { value: 'Pay encounter entry costs.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    expect(within(screen.getByRole('main', { name: 'System details' })).getByText('Pay encounter entry costs.')).toBeTruthy();
+  });
+
   it('finalizes a draft, saves it as a template, and exposes it in My templates', () => {
     render(<SystemDesignerPage />);
 
@@ -64,11 +82,23 @@ describe('SystemDesignerPage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Save as template' }));
     fireEvent.change(screen.getByLabelText('Template name'), { target: { value: 'Economy Wallet Kit' } });
+    fireEvent.change(screen.getByLabelText('Template category'), { target: { value: 'Core Gameplay' } });
     fireEvent.change(screen.getByLabelText('Template description'), { target: { value: 'Reusable wallet rules.' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save template' }));
 
     fireEvent.click(screen.getByRole('tab', { name: /My templates/ }));
-    expect(screen.getByRole('button', { name: 'Economy Wallet Kit' })).toBeTruthy();
+    expect(within(screen.getByRole('button', { name: 'Economy Wallet Kit' })).getByText('Core Gameplay')).toBeTruthy();
+  });
+
+  it('persists the selected current-project system across reloads', () => {
+    const { unmount } = render(<SystemDesignerPage />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Currency System' }));
+    expect(JSON.parse(window.localStorage.getItem(SYSTEM_DESIGNER_STORAGE_KEY) ?? '{}').state.selectedSystemId).toBe('currency');
+
+    unmount();
+    render(<SystemDesignerPage />);
+    expect(screen.getByRole('heading', { name: 'Currency System' })).toBeTruthy();
   });
 
   it('imports a template through the shared wizard and creates a selected draft', () => {

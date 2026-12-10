@@ -457,7 +457,7 @@ export function LeftNav({ userId, assistantAvailable = false, assistantOpen = fa
             <span className={styles.iconWrap}>
               <IconSystemDesigner active={onSystemDesigner} />
             </span>
-            <span className={styles.label}>Designer</span>
+            <span className={styles.label}>System Designer</span>
           </button>
         </DesignSection>
       </div>

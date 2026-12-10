@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { DependencyView } from './DependencyView';
-import type { SystemDesignerState, SystemDraft, SystemRecord } from './model';
+import { SYSTEM_CATEGORIES, applyBaseSystem, type SystemCategory, type SystemDesignerState, type SystemDraft, type SystemRecord } from './model';
 import styles from './SystemDesigner.module.css';
 
 type DetailTab = 'overview' | 'rules' | 'relationships' | 'templates';
@@ -39,7 +39,7 @@ function toDraft(system: SystemRecord): SystemDraft {
 
 export function SystemDetail(props: Props) {
   const [activeTab, setActiveTab] = useState<DetailTab>('overview');
-  const [editing, setEditing] = useState<'basic' | 'rules' | null>(null);
+  const [editing, setEditing] = useState<'basic' | 'rules' | 'relationships' | null>(null);
   const [draft, setDraft] = useState<SystemDraft>(() => toDraft(props.system));
   const [dirty, setDirty] = useState(false);
 
@@ -64,6 +64,29 @@ export function SystemDetail(props: Props) {
     if (dirty && !window.confirm('Discard unsaved System Designer changes?')) return;
     if (dirty) cancel();
     setActiveTab(tab);
+  };
+  const dependencyCandidates = props.state.systems.filter((system) => system.id !== props.system.id);
+  const toggleDependency = (systemId: string, checked: boolean) => {
+    editDraft({
+      ...draft,
+      dependencies: checked
+        ? [...draft.dependencies, { systemId, purpose: '' }]
+        : draft.dependencies.filter((dependency) => dependency.systemId !== systemId),
+    });
+  };
+  const updateDependencyPurpose = (systemId: string, purpose: string) => {
+    editDraft({
+      ...draft,
+      dependencies: draft.dependencies.map((dependency) => dependency.systemId === systemId ? { ...dependency, purpose } : dependency),
+    });
+  };
+  const changeBase = (baseId: string) => {
+    if (!baseId) {
+      editDraft({ ...draft, baseSystemId: null });
+      return;
+    }
+    const base = dependencyCandidates.find((candidate) => candidate.id === baseId);
+    if (base) editDraft(applyBaseSystem(draft, base));
   };
   const modified = new Date(props.system.updatedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
@@ -95,7 +118,7 @@ export function SystemDetail(props: Props) {
             {editing === 'basic' ? <div className={styles.editorCard}>
               <div className={styles.formGrid}>
                 <label className={styles.field}>System name<input aria-label="System name" value={draft.name} onChange={(event) => editDraft({ ...draft, name: event.target.value })} /></label>
-                <label className={styles.field}>System category<input aria-label="System category" value={draft.category} readOnly /></label>
+                <label className={styles.field}>System category<select aria-label="System category" value={draft.category} onChange={(event) => editDraft({ ...draft, category: event.target.value as SystemCategory })}>{SYSTEM_CATEGORIES.map((category) => <option key={category}>{category}</option>)}</select></label>
                 <label className={`${styles.field} ${styles.fieldWide}`}>Applicable scope<input aria-label="Applicable scope" value={draft.applicableScope} onChange={(event) => editDraft({ ...draft, applicableScope: event.target.value })} /></label>
                 <label className={`${styles.field} ${styles.fieldWide}`}>System description<textarea aria-label="System description" value={draft.description} onChange={(event) => editDraft({ ...draft, description: event.target.value })} /></label>
               </div>
@@ -116,7 +139,25 @@ export function SystemDetail(props: Props) {
           </section>
         ) : null}
 
-        {activeTab === 'relationships' ? <DependencyView state={props.state} system={props.system} /> : null}
+        {activeTab === 'relationships' ? editing === 'relationships' ? (
+          <section className={styles.dependencyView} role="tabpanel">
+            <div className={styles.sectionBar}><div><span className={styles.kicker}>Architecture editor</span><h3>Edit relationships</h3></div></div>
+            <div className={styles.relationshipEditGrid}>
+              <section className={styles.editorCard}>
+                <label className={styles.field}>Base system<select aria-label="Base system" value={draft.baseSystemId ?? ''} onChange={(event) => changeBase(event.target.value)}><option value="">Do not use a base</option>{dependencyCandidates.map((candidate) => <option value={candidate.id} disabled={candidate.status !== 'final'} key={candidate.id}>{candidate.name}</option>)}</select></label>
+                <p className={styles.helperText}>Selecting a finalized base inherits its rule frame and dependencies.</p>
+              </section>
+              <section className={styles.editorCard}>
+                <div className={styles.panelTitle}><strong>Dependency systems</strong><span>{draft.dependencies.length} selected</span></div>
+                <div className={styles.dependencyPicker}>{dependencyCandidates.map((candidate) => {
+                  const dependency = draft.dependencies.find((item) => item.systemId === candidate.id);
+                  return <div className={dependency ? styles.dependencyOptionActive : styles.dependencyOption} key={candidate.id}><label><input type="checkbox" aria-label={`Depends on ${candidate.name}`} checked={Boolean(dependency)} onChange={(event) => toggleDependency(candidate.id, event.target.checked)} /><span><strong>{candidate.name}</strong><small>{candidate.category}</small></span></label>{dependency ? <input aria-label={`Why ${draft.name} depends on ${candidate.name}`} value={dependency.purpose} onChange={(event) => updateDependencyPurpose(candidate.id, event.target.value)} placeholder="What does this dependency provide?" /> : null}</div>;
+                })}</div>
+              </section>
+            </div>
+            <div className={styles.editorActions}><button type="button" className={styles.secondaryButton} onClick={cancel}>Cancel</button><button type="button" className={styles.primaryButton} onClick={save}>Save changes</button></div>
+          </section>
+        ) : <DependencyView state={props.state} system={props.system} onEdit={() => setEditing('relationships')} /> : null}
 
         {activeTab === 'templates' ? (
           <section className={styles.templateProjects} role="tabpanel">

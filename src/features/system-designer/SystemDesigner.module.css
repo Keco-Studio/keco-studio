@@ -997,6 +997,19 @@
   background: #fff;
 }
 
+.relationshipControls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.relationshipEditGrid {
+  display: grid;
+  grid-template-columns: minmax(220px, 0.7fr) minmax(340px, 1.3fr);
+  gap: 14px;
+  align-items: start;
+}
+
 .segmented button {
   border: 0;
   border-right: 1px solid #d7e0e6;
@@ -1480,6 +1493,7 @@
   }
 
   .relationshipColumns,
+  .relationshipEditGrid,
   .projectGrid {
     grid-template-columns: 1fr;
   }
@@ -1535,6 +1549,11 @@
 
   .relationshipColumns {
     grid-template-columns: 1fr;
+  }
+
+  .relationshipControls {
+    align-items: flex-end;
+    flex-direction: column;
   }
 
   .graphCanvas {

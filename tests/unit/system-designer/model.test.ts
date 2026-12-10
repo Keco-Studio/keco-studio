@@ -148,13 +148,14 @@ describe('System Designer domain model', () => {
     const templated = createTemplate(
       state([combat, attributes]),
       'combat',
-      { name: 'Tactical Combat Kit', description: 'Reusable turn-based combat.' },
+      { name: 'Tactical Combat Kit', description: 'Reusable turn-based combat.', category: 'Foundation' },
       { id: 'template-combat', now: '2026-12-10T01:00:00.000Z' },
     );
 
     expect(templated.templates[0]).toMatchObject({
       id: 'template-combat',
       name: 'Tactical Combat Kit',
+      category: 'Foundation',
       source: 'mine',
     });
     expect(templated.templates[0].dependencyBlueprints).toEqual([

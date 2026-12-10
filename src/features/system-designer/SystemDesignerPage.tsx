@@ -68,7 +68,11 @@ export function SystemDesignerPage() {
     setState(next);
     if (typeof window !== 'undefined') {
       const result = writeSystemDesignerState(window.localStorage, next);
-      setFeedback(result.ok ? successMessage ?? null : result.message);
+      if ('message' in result) {
+        setFeedback(result.message);
+      } else {
+        setFeedback(successMessage ?? null);
+      }
     }
   };
 
@@ -93,7 +97,7 @@ export function SystemDesignerPage() {
   const selectSystem = (id: string) => leaveDirty(() => {
     setScope('current');
     setSelectedTemplateId(null);
-    setState((current) => ({ ...current, selectedSystemId: id }));
+    persist({ ...state, selectedSystemId: id });
   });
 
   const selectTemplate = (id: string) => leaveDirty(() => setSelectedTemplateId(id));

@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { selectInboundReferences, type SystemDesignerState, type SystemRecord } from './model';
 import styles from './SystemDesigner.module.css';
 
-export function DependencyView({ state, system }: { state: SystemDesignerState; system: SystemRecord }) {
+export function DependencyView({ state, system, onEdit }: { state: SystemDesignerState; system: SystemRecord; onEdit: () => void }) {
   const [view, setView] = useState<'list' | 'graph'>('list');
   const inbound = selectInboundReferences(state, system.id);
   const dependencies = system.dependencies.flatMap((dependency) => {
@@ -16,9 +16,12 @@ export function DependencyView({ state, system }: { state: SystemDesignerState; 
     <section className={styles.dependencyView} role="tabpanel">
       <header className={styles.sectionBar}>
         <div><span className={styles.kicker}>Architecture map</span><h3>System relationships</h3></div>
-        <div className={styles.segmented} aria-label="Relationship view">
-          <button type="button" aria-pressed={view === 'list'} onClick={() => setView('list')}>List view</button>
-          <button type="button" aria-pressed={view === 'graph'} onClick={() => setView('graph')}>Graph view</button>
+        <div className={styles.relationshipControls}>
+          <div className={styles.segmented} aria-label="Relationship view">
+            <button type="button" aria-pressed={view === 'list'} onClick={() => setView('list')}>List view</button>
+            <button type="button" aria-pressed={view === 'graph'} onClick={() => setView('graph')}>Graph view</button>
+          </div>
+          <button type="button" className={styles.secondaryButton} onClick={onEdit}>Edit relationships</button>
         </div>
       </header>
 

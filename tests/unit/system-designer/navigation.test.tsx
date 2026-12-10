@@ -61,6 +61,8 @@ describe('System Designer product navigation', () => {
       .map((button) => button.getAttribute('aria-label'));
     expect(labels.slice(-2)).toEqual(['System', 'System Designer']);
 
+    expect(screen.getByRole('button', { name: 'System Designer' }).textContent).toContain('System Designer');
+
     fireEvent.click(screen.getByRole('button', { name: 'System Designer' }));
     expect(push).toHaveBeenCalledWith('/system-designer');
   });

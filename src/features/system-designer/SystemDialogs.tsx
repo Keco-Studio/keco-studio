@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import type { SystemCategory, SystemRecord } from './model';
+import { SYSTEM_CATEGORIES, type SystemCategory, type SystemRecord } from './model';
 import styles from './SystemDesigner.module.css';
 
 function DialogShell({ title, children, onCancel }: { title: string; children: React.ReactNode; onCancel: () => void }) {
@@ -23,15 +23,16 @@ export function SaveTemplateDialog({ system, onSave, onCancel }: {
 }) {
   const [name, setName] = useState(`${system.name} Template`);
   const [description, setDescription] = useState(system.description);
+  const [category, setCategory] = useState<SystemCategory>(system.category);
   return (
     <DialogShell title="Save as template" onCancel={onCancel}>
       <div className={styles.dialogBody}>
         <label className={styles.field}>Template name<input aria-label="Template name" value={name} onChange={(event) => setName(event.target.value)} /></label>
-        <label className={styles.field}>Category<input aria-label="Template category" value={system.category} readOnly /></label>
+        <label className={styles.field}>Category<select aria-label="Template category" value={category} onChange={(event) => setCategory(event.target.value as SystemCategory)}>{SYSTEM_CATEGORIES.map((option) => <option key={option}>{option}</option>)}</select></label>
         <label className={styles.field}>Template description<textarea aria-label="Template description" value={description} onChange={(event) => setDescription(event.target.value)} /></label>
         <p className={styles.helperText}>The snapshot keeps rule structure and dependency names, but no project asset references.</p>
       </div>
-      <footer className={styles.dialogFooter}><button type="button" className={styles.secondaryButton} onClick={onCancel}>Cancel</button><button type="button" className={styles.primaryButton} disabled={!name.trim()} onClick={() => onSave({ name, description, category: system.category })}>Save template</button></footer>
+      <footer className={styles.dialogFooter}><button type="button" className={styles.secondaryButton} onClick={onCancel}>Cancel</button><button type="button" className={styles.primaryButton} disabled={!name.trim()} onClick={() => onSave({ name, description, category })}>Save template</button></footer>
     </DialogShell>
   );
 }

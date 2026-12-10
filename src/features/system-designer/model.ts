@@ -227,7 +227,7 @@ export function deleteSystem(
 export function createTemplate(
   state: SystemDesignerState,
   systemId: string,
-  input: { name: string; description: string },
+  input: { name: string; description: string; category?: SystemCategory },
   meta: TransitionMeta,
 ): SystemDesignerState {
   const source = state.systems.find((system) => system.id === systemId);
@@ -236,7 +236,7 @@ export function createTemplate(
   const template: SystemTemplate = {
     id: meta.id,
     name: input.name.trim(),
-    category: source.category,
+    category: input.category ?? source.category,
     description: input.description.trim(),
     source: 'mine',
     sourceSystemName: source.name,
