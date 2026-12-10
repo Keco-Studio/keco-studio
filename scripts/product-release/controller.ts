@@ -7,7 +7,11 @@ import {
   type ReleaseStatus,
 } from './model';
 import type { ReleaseGitRepository } from './gitRepository';
-import type { ReleasePlatform } from './githubPlatform';
+import {
+  ReleaseControllerLeaseExpiredError,
+  type ReleasePlatform,
+  type UnifiedReleaseRecord,
+} from './githubPlatform';
 
 const commitPattern = /^[0-9a-f]{40}$/;
 
@@ -70,6 +74,48 @@ export function planFixtureReleases(fixture: ReleasePlanFixture): ReleasePlanIte
     previousWebCommit = webCommit;
     return item;
   });
+}
+
+export type AuditedReleaseHistory = Readonly<{
+  latestPublished: ProductReleaseManifest | null;
+  unfinished: ProductReleaseManifest | null;
+}>;
+
+export function auditUnifiedReleaseHistory(
+  records: readonly UnifiedReleaseRecord[],
+  initialBaselineVersion: string,
+  expectedWebCommits: readonly string[],
+): AuditedReleaseHistory {
+  const sorted = [...records].sort((left, right) => {
+    const a = parseStableVersion(left.manifest.productVersion);
+    const b = parseStableVersion(right.manifest.productVersion);
+    return a.major - b.major || a.minor - b.minor || a.patch - b.patch;
+  });
+  let expectedVersion = parseStableVersion(initialBaselineVersion);
+  let latestPublished: ProductReleaseManifest | null = null;
+  let unfinished: ProductReleaseManifest | null = null;
+
+  for (const [index, record] of sorted.entries()) {
+    expectedVersion = incrementPatch(expectedVersion);
+    if (record.manifest.productVersion !== expectedVersion.value) {
+      throw new Error(`Unified release history expected ${expectedVersion.value}, found ${record.manifest.productVersion}`);
+    }
+    const expectedCommit = expectedWebCommits[index];
+    if (!expectedCommit || record.manifest.webCommit !== expectedCommit) {
+      throw new Error(`Unified release ${record.manifest.productVersion} does not match the expected main first-parent commit`);
+    }
+    if (record.published) {
+      if (record.manifest.status !== 'published') {
+        throw new Error(`Published unified release ${record.manifest.productVersion} has status ${record.manifest.status}`);
+      }
+      if (unfinished) throw new Error('Published unified release exists after an unfinished reservation');
+      latestPublished = record.manifest;
+    } else {
+      if (unfinished) throw new Error('Multiple unfinished unified release reservations exist');
+      unfinished = record.manifest;
+    }
+  }
+  return { latestPublished, unfinished };
 }
 
 function assertReservationIdentity(
@@ -158,8 +204,8 @@ async function executeRelease(
     assertReservationIdentity(current, productVersion, webCommit);
     if (current.status === 'failed') {
       current = transitionProductReleaseManifest(current, 'reserved', dependencies.now());
-      await platform.putManifest(config.webRepository, current);
     }
+    await platform.putManifest(config.webRepository, current);
   } else {
     const desktop = await platform.readDesktopMainIdentity(config.desktopRepository);
     current = parseProductReleaseManifest({
@@ -204,6 +250,7 @@ async function executeRelease(
 
     return { productVersion: current.productVersion, webCommit: current.webCommit, status: 'published' };
   } catch (error) {
+    if (error instanceof ReleaseControllerLeaseExpiredError) throw error;
     if (current.status !== 'failed' && current.status !== 'web_deployed' && current.status !== 'published') {
       current = transitionProductReleaseManifest(current, 'failed', dependencies.now());
       await platform.putManifest(config.webRepository, current);
@@ -217,13 +264,35 @@ export async function runReleaseCatchUp(
   options: ControllerOptions,
 ): Promise<ReleaseSummary[]> {
   const { platform, repository, config } = dependencies;
-  const latest = await platform.findLatestPublished(config.webRepository);
-  const unfinished = await platform.findUnfinishedReservation(config.webRepository);
+  let latest: ProductReleaseManifest | null;
+  let unfinished: ProductReleaseManifest | null;
+  let auditedCommits: string[] | null = null;
+  let baselineCommit: string | null = null;
+
+  if (options.mode === 'dry-run') {
+    latest = await platform.findLatestPublished(config.webRepository);
+    unfinished = await platform.findUnfinishedReservation(config.webRepository);
+  } else {
+    baselineCommit = await repository.resolveRef(config.initialBaselineTag);
+    await repository.refreshMain();
+    const controllerCommit = await repository.findFirstControllerCommitAfter(baselineCommit);
+    auditedCommits = [controllerCommit, ...await repository.listFirstParentCommitsAfter(controllerCommit)];
+    const history = auditUnifiedReleaseHistory(
+      await platform.listUnifiedReleases(config.webRepository),
+      config.initialBaselineVersion,
+      auditedCommits,
+    );
+    latest = history.latestPublished;
+    unfinished = history.unfinished;
+  }
   let currentVersion = parseStableVersion(latest?.productVersion ?? config.initialBaselineVersion);
-  let previousWebCommit = latest?.webCommit ?? await repository.resolveRef(config.initialBaselineTag);
+  let previousWebCommit = latest?.webCommit ?? baselineCommit ?? await repository.resolveRef(config.initialBaselineTag);
   let pending: string[];
 
-  if (!latest) {
+  if (auditedCommits) {
+    const publishedCount = latest ? parseStableVersion(latest.productVersion).patch - parseStableVersion(config.initialBaselineVersion).patch : 0;
+    pending = auditedCommits.slice(publishedCount);
+  } else if (!latest) {
     let bootstrapCommit: string;
     if (unfinished) {
       bootstrapCommit = assertCommit(unfinished.webCommit, 'unfinished reservation webCommit');

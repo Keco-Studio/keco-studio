@@ -16,9 +16,9 @@ test('renews an expiring GitHub App token between gh commands while leaving git 
   const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   let now = Date.parse('2026-12-08T00:00:00.000Z');
   const responses = [
-    new Response(JSON.stringify([{ id: 42, account: { login: 'Keco-Studio' } }]), { status: 200 }),
+    new Response(JSON.stringify({ id: 42, account: { login: 'Keco-Studio' } }), { status: 200 }),
     new Response(JSON.stringify({ token: 'ghs_first', expires_at: '2026-12-08T01:00:00.000Z' }), { status: 201 }),
-    new Response(JSON.stringify([{ id: 42, account: { login: 'Keco-Studio' } }]), { status: 200 }),
+    new Response(JSON.stringify({ id: 42, account: { login: 'Keco-Studio' } }), { status: 200 }),
     new Response(JSON.stringify({ token: 'ghs_second', expires_at: '2026-12-08T02:00:00.000Z' }), { status: 201 }),
   ];
   const requests: Array<{ url: string; init?: RequestInit }> = [];
@@ -44,7 +44,11 @@ test('renews an expiring GitHub App token between gh commands while leaving git 
   await runner.run('gh', ['api', 'repos/Keco-Studio/keco-desktop']);
 
   expect(requests).toHaveLength(4);
-  expect(JSON.parse(String(requests[1].init?.body))).toEqual({ repositories: ['keco-studio', 'keco-desktop'] });
+  expect(requests[0].url).toBe('https://api.github.com/orgs/Keco-Studio/installation');
+  expect(JSON.parse(String(requests[1].init?.body))).toEqual({
+    repositories: ['keco-studio', 'keco-desktop'],
+    permissions: { actions: 'write', contents: 'write' },
+  });
   expect(requests[1].init?.headers).toMatchObject({ 'Content-Type': 'application/json' });
   expect(base.calls.map(call => call.options?.env?.GH_TOKEN)).toEqual(['ghs_first', undefined, 'ghs_second']);
 });

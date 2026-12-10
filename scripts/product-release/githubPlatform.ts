@@ -29,6 +29,15 @@ const githubReleaseSchema = z.object({
   assets: z.array(releaseAssetSchema).default([]),
 }).passthrough();
 
+const gitReferenceSchema = z.object({
+  ref: z.string(),
+  object: z.object({
+    type: z.string(),
+    sha: z.string().regex(commitPattern),
+    url: z.string().url(),
+  }).passthrough(),
+}).passthrough();
+
 const workflowRunSchema = z.object({
   databaseId: z.number().int().positive(),
   displayTitle: z.string(),
@@ -63,7 +72,14 @@ const desktopMetadataSchema = z.object({
 export type DesktopReleaseMetadata = z.infer<typeof desktopMetadataSchema>;
 export type WorkflowRun = z.infer<typeof workflowRunSchema>;
 export type CommitWorkflowRun = z.infer<typeof commitWorkflowRunSchema>;
-export type WorkflowDispatch = Readonly<{ existingRunIds: readonly number[] }>;
+export type UnifiedReleaseRecord = Readonly<{
+  manifest: ProductReleaseManifest;
+  published: boolean;
+}>;
+export type WorkflowDispatch = Readonly<{
+  existingRunIds: readonly number[];
+  expectedRunId?: number;
+}>;
 
 export type DesktopMainIdentity = Readonly<{
   desktopCommit: string;
@@ -72,7 +88,15 @@ export type DesktopMainIdentity = Readonly<{
 
 export type WorkflowInputs = Readonly<Record<string, string | number | boolean>>;
 
+export class ReleaseControllerLeaseExpiredError extends Error {
+  constructor(workflow: string, releaseId: string) {
+    super(`Controller lease expired while waiting for ${workflow} release ID ${releaseId}`);
+    this.name = 'ReleaseControllerLeaseExpiredError';
+  }
+}
+
 export interface ReleasePlatform {
+  listUnifiedReleases(repository: string): Promise<UnifiedReleaseRecord[]>;
   findLatestPublished(repository: string): Promise<ProductReleaseManifest | null>;
   findUnfinishedReservation(repository: string): Promise<ProductReleaseManifest | null>;
   findReservation(repository: string, webCommit: string): Promise<ProductReleaseManifest | null>;
@@ -88,8 +112,11 @@ export interface ReleasePlatform {
 
 type PlatformOptions = Readonly<{
   sleep?: (milliseconds: number) => Promise<void>;
+  now?: () => number;
   pollIntervalMs?: number;
+  pollTimeoutMs?: number;
   maxPollAttempts?: number;
+  minimumDispatchLeaseMs?: number;
 }>;
 
 function expectedDesktopAssetNames(version: string): string[] {
@@ -123,13 +150,19 @@ function sameReleaseIdentity(actual: DesktopReleaseMetadata, expected: ProductRe
 
 export class GitHubReleasePlatform implements ReleasePlatform {
   private readonly sleep: (milliseconds: number) => Promise<void>;
+  private readonly now: () => number;
   private readonly pollIntervalMs: number;
   private readonly maxPollAttempts: number;
+  private readonly pollDeadlineMs: number;
+  private readonly minimumDispatchLeaseMs: number;
 
   constructor(private readonly runner: CommandRunner, options: PlatformOptions = {}) {
     this.sleep = options.sleep ?? (milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds)));
+    this.now = options.now ?? Date.now;
     this.pollIntervalMs = options.pollIntervalMs ?? 10_000;
-    this.maxPollAttempts = options.maxPollAttempts ?? 360;
+    this.maxPollAttempts = options.maxPollAttempts ?? Number.POSITIVE_INFINITY;
+    this.pollDeadlineMs = this.now() + (options.pollTimeoutMs ?? 350 * 60_000);
+    this.minimumDispatchLeaseMs = options.minimumDispatchLeaseMs ?? 60 * 60_000;
   }
 
   private async listReleases(repository: string) {
@@ -144,7 +177,72 @@ export class GitHubReleasePlatform implements ReleasePlatform {
     return parseProductReleaseManifest(JSON.parse(result.stdout));
   }
 
-  private async readReleaseManifest(release: z.infer<typeof githubReleaseSchema>): Promise<ProductReleaseManifest | null> {
+  private async listExactTagReferences(repository: string, tagName: string) {
+    const result = await this.runner.run('gh', [
+      'api', `repos/${repository}/git/matching-refs/tags/${tagName}`,
+    ]);
+    return z.array(gitReferenceSchema).parse(JSON.parse(result.stdout))
+      .filter(reference => reference.ref === `refs/tags/${tagName}`);
+  }
+
+  private async resolveTagCommit(repository: string, tagName: string): Promise<string> {
+    const result = await this.runner.run('gh', [
+      'api', `repos/${repository}/commits/${tagName}`, '--jq', '.sha',
+    ]);
+    const commit = result.stdout.trim();
+    if (!commitPattern.test(commit)) throw new Error(`Tag ${tagName} resolved to an invalid commit: ${commit}`);
+    return commit;
+  }
+
+  private async assertReleaseTag(
+    repository: string,
+    tagName: string,
+    expectedCommit: string,
+    required: boolean,
+    commitLabel: 'webCommit' | 'desktopCommit',
+  ): Promise<void> {
+    const references = await this.listExactTagReferences(repository, tagName);
+    if (references.length > 1) throw new Error(`Multiple exact Git references exist for tag ${tagName}`);
+    if (references.length === 0) {
+      if (required) throw new Error(`Published release tag ${tagName} does not exist`);
+      return;
+    }
+    const actualCommit = await this.resolveTagCommit(repository, tagName);
+    if (actualCommit !== expectedCommit) {
+      throw new Error(`Release tag ${tagName} does not resolve to manifest ${commitLabel}`);
+    }
+  }
+
+  private async lockReleaseTag(
+    repository: string,
+    tagName: string,
+    expectedCommit: string,
+    commitLabel: 'webCommit' | 'desktopCommit',
+  ): Promise<void> {
+    const references = await this.listExactTagReferences(repository, tagName);
+    if (references.length > 1) throw new Error(`Multiple exact Git references exist for tag ${tagName}`);
+    if (references.length === 0) {
+      await this.runner.run('gh', [
+        'api', '--method', 'POST', `repos/${repository}/git/refs`,
+        '-f', `ref=refs/tags/${tagName}`, '-f', `sha=${expectedCommit}`,
+      ]);
+    }
+    const actualCommit = await this.resolveTagCommit(repository, tagName);
+    if (actualCommit !== expectedCommit) {
+      throw new Error(`Release tag ${tagName} does not resolve to manifest ${commitLabel}`);
+    }
+  }
+
+  private async assertTagAbsent(repository: string, tagName: string): Promise<void> {
+    if ((await this.listExactTagReferences(repository, tagName)).length > 0) {
+      throw new Error(`Release tag ${tagName} already exists`);
+    }
+  }
+
+  private async readReleaseManifest(
+    repository: string,
+    release: z.infer<typeof githubReleaseSchema>,
+  ): Promise<ProductReleaseManifest | null> {
     let bodyManifest: ProductReleaseManifest | null = null;
     if (release.body) {
       try {
@@ -179,16 +277,23 @@ export class GitHubReleasePlatform implements ReleasePlatform {
     if (!release.draft && manifest.status !== 'published') {
       throw new Error(`Public release ${release.tag_name} has unfinished manifest status ${manifest.status}`);
     }
+    await this.assertReleaseTag(
+      repository,
+      release.tag_name,
+      manifest.webCommit,
+      !release.draft,
+      'webCommit',
+    );
     return manifest;
   }
 
-  private async listUnifiedReleases(repository: string) {
+  private async listUnifiedReleaseDetails(repository: string) {
     const records: Array<{ release: z.infer<typeof githubReleaseSchema>; manifest: ProductReleaseManifest }> = [];
     const versions = new Set<string>();
     const releaseIds = new Set<string>();
     const webCommits = new Set<string>();
     for (const release of await this.listReleases(repository)) {
-      const manifest = await this.readReleaseManifest(release);
+      const manifest = await this.readReleaseManifest(repository, release);
       if (!manifest) continue;
       if (versions.has(manifest.productVersion)) throw new Error(`Duplicate product version ${manifest.productVersion}`);
       if (releaseIds.has(manifest.releaseId)) throw new Error(`Duplicate release ID ${manifest.releaseId}`);
@@ -201,6 +306,13 @@ export class GitHubReleasePlatform implements ReleasePlatform {
     return records;
   }
 
+  async listUnifiedReleases(repository: string): Promise<UnifiedReleaseRecord[]> {
+    return (await this.listUnifiedReleaseDetails(repository)).map(({ release, manifest }) => ({
+      manifest,
+      published: !release.draft && manifest.status === 'published',
+    }));
+  }
+
   private async readReleaseByTag(repository: string, productVersion: string) {
     const version = parseStableVersion(productVersion).value;
     const result = await this.runner.run('gh', ['api', `repos/${repository}/releases/tags/v${version}`]);
@@ -209,7 +321,7 @@ export class GitHubReleasePlatform implements ReleasePlatform {
 
   async findLatestPublished(repository: string): Promise<ProductReleaseManifest | null> {
     const candidates: ProductReleaseManifest[] = [];
-    for (const { release, manifest } of await this.listUnifiedReleases(repository)) {
+    for (const { release, manifest } of await this.listUnifiedReleaseDetails(repository)) {
       if (release.draft || release.prerelease) continue;
       if (manifest.status !== 'published') continue;
       candidates.push(manifest);
@@ -224,7 +336,7 @@ export class GitHubReleasePlatform implements ReleasePlatform {
 
   async findUnfinishedReservation(repository: string): Promise<ProductReleaseManifest | null> {
     const candidates: ProductReleaseManifest[] = [];
-    for (const { release, manifest } of await this.listUnifiedReleases(repository)) {
+    for (const { release, manifest } of await this.listUnifiedReleaseDetails(repository)) {
       if (release.draft || manifest.status !== 'published') candidates.push(manifest);
     }
     if (candidates.length > 1) throw new Error('Multiple unfinished unified release reservations exist');
@@ -234,7 +346,7 @@ export class GitHubReleasePlatform implements ReleasePlatform {
   async findReservation(repository: string, webCommit: string): Promise<ProductReleaseManifest | null> {
     if (!commitPattern.test(webCommit)) throw new Error(`Invalid web commit: ${webCommit}`);
     const matches: ProductReleaseManifest[] = [];
-    for (const { manifest } of await this.listUnifiedReleases(repository)) {
+    for (const { manifest } of await this.listUnifiedReleaseDetails(repository)) {
       if (manifest.webCommit === webCommit) matches.push(manifest);
     }
     if (matches.length > 1) throw new Error(`Multiple unified release records exist for web commit ${webCommit}`);
@@ -254,6 +366,7 @@ export class GitHubReleasePlatform implements ReleasePlatform {
   }
 
   async reserveStudioRelease(repository: string, manifest: ProductReleaseManifest): Promise<void> {
+    await this.assertTagAbsent(repository, `v${manifest.productVersion}`);
     await this.runner.run('gh', [
       'api', '--method', 'POST', `repos/${repository}/releases`,
       '-f', `tag_name=v${manifest.productVersion}`,
@@ -292,7 +405,18 @@ export class GitHubReleasePlatform implements ReleasePlatform {
   }
 
   async dispatchWorkflow(repository: string, workflow: string, ref: string, inputs: WorkflowInputs): Promise<WorkflowDispatch> {
-    const existingRunIds = (await this.listWorkflowRuns(repository, workflow)).map(run => run.databaseId);
+    const existingRuns = await this.listWorkflowRuns(repository, workflow);
+    const releaseId = String(inputs.release_id ?? '');
+    const latestCorrelated = existingRuns
+      .filter(run => releaseId.length > 0 && run.displayTitle.includes(releaseId))
+      .sort((left, right) => right.databaseId - left.databaseId)[0];
+    if (latestCorrelated && (latestCorrelated.status !== 'completed' || latestCorrelated.conclusion === 'success')) {
+      return { existingRunIds: [], expectedRunId: latestCorrelated.databaseId };
+    }
+    if (this.pollDeadlineMs - this.now() < this.minimumDispatchLeaseMs) {
+      throw new ReleaseControllerLeaseExpiredError(workflow, releaseId);
+    }
+    const existingRunIds = existingRuns.map(run => run.databaseId);
     const inputArgs = Object.entries(inputs)
       .sort(([left], [right]) => left.localeCompare(right))
       .flatMap(([name, value]) => ['-f', `${name}=${String(value)}`]);
@@ -308,12 +432,19 @@ export class GitHubReleasePlatform implements ReleasePlatform {
     return z.array(workflowRunSchema).parse(JSON.parse(result.stdout));
   }
 
+  private async sleepUntilNextPoll(): Promise<void> {
+    const remaining = this.pollDeadlineMs - this.now();
+    if (remaining > 0) await this.sleep(Math.min(this.pollIntervalMs, remaining));
+  }
+
   async waitForWorkflow(repository: string, workflow: string, releaseId: string, dispatch: WorkflowDispatch): Promise<WorkflowRun> {
     const existingRunIds = new Set(dispatch.existingRunIds);
-    for (let attempt = 0; attempt < this.maxPollAttempts; attempt += 1) {
+    for (let attempt = 0; attempt < this.maxPollAttempts && this.now() < this.pollDeadlineMs; attempt += 1) {
       const runs = await this.listWorkflowRuns(repository, workflow);
       const latest = runs
-        .filter(run => !existingRunIds.has(run.databaseId) && run.displayTitle.includes(releaseId))
+        .filter(run => dispatch.expectedRunId === undefined
+          ? !existingRunIds.has(run.databaseId) && run.displayTitle.includes(releaseId)
+          : run.databaseId === dispatch.expectedRunId)
         .sort((left, right) => right.databaseId - left.databaseId)[0];
       if (latest?.status === 'completed') {
         if (latest.conclusion !== 'success') {
@@ -321,14 +452,17 @@ export class GitHubReleasePlatform implements ReleasePlatform {
         }
         return latest;
       }
-      if (attempt + 1 < this.maxPollAttempts) await this.sleep(this.pollIntervalMs);
+      if (attempt + 1 < this.maxPollAttempts) await this.sleepUntilNextPoll();
     }
-    throw new Error(`Timed out waiting for ${workflow} release ID ${releaseId}`);
+    if (this.now() >= this.pollDeadlineMs) {
+      throw new ReleaseControllerLeaseExpiredError(workflow, releaseId);
+    }
+    throw new Error(`Stopped waiting for ${workflow} release ID ${releaseId} after reaching the polling attempt limit`);
   }
 
   async waitForCommitWorkflow(repository: string, workflow: string, commit: string): Promise<CommitWorkflowRun> {
     if (!commitPattern.test(commit)) throw new Error(`Invalid workflow commit: ${commit}`);
-    for (let attempt = 0; attempt < this.maxPollAttempts; attempt += 1) {
+    for (let attempt = 0; attempt < this.maxPollAttempts && this.now() < this.pollDeadlineMs; attempt += 1) {
       const result = await this.runner.run('gh', [
         'run', 'list', '--repo', repository, '--workflow', workflow, '--commit', commit,
         '--event', 'push', '--limit', '20', '--json', 'databaseId,headSha,status,conclusion,url',
@@ -342,7 +476,7 @@ export class GitHubReleasePlatform implements ReleasePlatform {
         }
         return latest;
       }
-      if (attempt + 1 < this.maxPollAttempts) await this.sleep(this.pollIntervalMs);
+      if (attempt + 1 < this.maxPollAttempts) await this.sleepUntilNextPoll();
     }
     throw new Error(`Timed out waiting for ${workflow} on commit ${commit}`);
   }
@@ -358,6 +492,13 @@ export class GitHubReleasePlatform implements ReleasePlatform {
       throw new Error(`Desktop v${manifest.productVersion} is not the expected stable ${expectedDraft ? 'draft' : 'published release'}`);
     }
     if (release.target_commitish !== manifest.desktopCommit) throw new Error('Desktop release target does not match the reserved desktop commit');
+    await this.assertReleaseTag(
+      repository,
+      release.tag_name,
+      manifest.desktopCommit,
+      !release.draft,
+      'desktopCommit',
+    );
     assertExactNames(release.assets.map(asset => asset.name), expectedDesktopAssetNames(manifest.productVersion), 'Desktop release asset');
 
     const metadataAsset = release.assets.find(asset => asset.name === 'desktop-release.json');
@@ -392,7 +533,7 @@ export class GitHubReleasePlatform implements ReleasePlatform {
       } else {
         if (release.prerelease) throw new Error(`Studio v${manifest.productVersion} is a prerelease`);
         assertExactNames(release.assets.map(asset => asset.name), ['product-release.json'], 'Studio release asset');
-        const actual = await this.readReleaseManifest(release);
+        const actual = await this.readReleaseManifest(repository, release);
         if (!actual || JSON.stringify(actual) !== JSON.stringify(manifest)) {
           throw new Error(`Studio v${manifest.productVersion} manifest identity does not match`);
         }
@@ -403,11 +544,24 @@ export class GitHubReleasePlatform implements ReleasePlatform {
       await this.readDesktopRelease(repository, manifest, true, release);
     } else {
       assertExactNames(release.assets.map(asset => asset.name), ['product-release.json'], 'Studio release asset');
-      const actual = await this.readReleaseManifest(release);
+      const actual = await this.readReleaseManifest(repository, release);
       if (!actual || JSON.stringify(actual) !== JSON.stringify(manifest)) {
         throw new Error(`Studio v${manifest.productVersion} manifest identity does not match`);
       }
     }
+    await this.lockReleaseTag(
+      repository,
+      release.tag_name,
+      kind === 'desktop' ? manifest.desktopCommit : manifest.webCommit,
+      kind === 'desktop' ? 'desktopCommit' : 'webCommit',
+    );
     await this.runner.run('gh', ['api', '--method', 'PATCH', `repos/${repository}/releases/${release.id}`, '-F', 'draft=false']);
+    await this.assertReleaseTag(
+      repository,
+      release.tag_name,
+      kind === 'desktop' ? manifest.desktopCommit : manifest.webCommit,
+      true,
+      kind === 'desktop' ? 'desktopCommit' : 'webCommit',
+    );
   }
 }

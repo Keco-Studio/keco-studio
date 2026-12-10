@@ -37,6 +37,13 @@ describe('identity-pinned production deployment workflow', () => {
     expect(productionWorkflow).toContain('app-id: ${{ vars.KECO_RELEASE_APP_ID }}');
     expect(productionWorkflow).toContain('private-key: ${{ secrets.KECO_RELEASE_APP_PRIVATE_KEY }}');
     expect(productionWorkflow).toContain('gh release download "v${PRODUCT_VERSION}" --repo Keco-Studio/keco-studio');
+    expect(productionWorkflow).toContain('repos/Keco-Studio/keco-studio/releases/tags/v${PRODUCT_VERSION}');
+    expect(productionWorkflow).toContain('repos/Keco-Studio/keco-studio/git/matching-refs/tags/v${PRODUCT_VERSION}');
+    expect(productionWorkflow).toContain('repos/Keco-Studio/keco-studio/commits/v${PRODUCT_VERSION}');
+    for (const field of ['draft', 'prerelease', 'tag_name', 'target_commitish', 'assets']) {
+      expect(productionWorkflow).toContain(field);
+    }
+    expect(productionWorkflow).toContain('permission-contents: read');
     expect(productionWorkflow).toContain("status: 'desktop_ready'");
     for (const field of ['productVersion', 'releaseId', 'webCommit', 'desktopCommit', 'desktopProtocolVersion']) {
       expect(productionWorkflow).toContain(field);

@@ -58,21 +58,26 @@ export class GitHubAppTokenProvider {
       'Content-Type': 'application/json',
       'X-GitHub-Api-Version': '2022-11-28',
     };
-    const installationsResponse = await this.request('https://api.github.com/app/installations?per_page=100', { headers });
-    const installations = await readJson(installationsResponse, 'List GitHub App installations');
-    if (!Array.isArray(installations)) throw new Error('GitHub App installations response must be an array');
-    const installation = installations.find(value => {
-      if (!value || typeof value !== 'object') return false;
-      const account = (value as { account?: unknown }).account;
-      return account && typeof account === 'object' && (account as { login?: unknown }).login === this.options.owner;
-    }) as { id?: unknown } | undefined;
-    if (!installation || typeof installation.id !== 'number') {
+    const installationResponse = await this.request(
+      `https://api.github.com/orgs/${encodeURIComponent(this.options.owner)}/installation`,
+      { headers },
+    );
+    const installation = await readJson(installationResponse, 'Get GitHub App organization installation');
+    if (!installation || typeof installation !== 'object' || typeof (installation as { id?: unknown }).id !== 'number') {
       throw new Error(`GitHub App is not installed for ${this.options.owner}`);
     }
+    const installationId = (installation as { id: number }).id;
 
     const tokenResponse = await this.request(
-      `https://api.github.com/app/installations/${installation.id}/access_tokens`,
-      { method: 'POST', headers, body: JSON.stringify({ repositories: [...this.options.repositories] }) },
+      `https://api.github.com/app/installations/${installationId}/access_tokens`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          repositories: [...this.options.repositories],
+          permissions: { actions: 'write', contents: 'write' },
+        }),
+      },
     );
     const tokenData = await readJson(tokenResponse, 'Create GitHub App installation token');
     if (!tokenData || typeof tokenData !== 'object') throw new Error('GitHub App token response must be an object');

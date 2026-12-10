@@ -63,6 +63,7 @@ jobs:
           private-key: ${{ secrets.KECO_RELEASE_APP_PRIVATE_KEY }}
           owner: Keco-Studio
           repositories: keco-studio
+          permission-contents: read
       - name: Validate immutable release inputs
         run: |
           node --input-type=module <<'NODE'
@@ -87,6 +88,27 @@ jobs:
           GH_TOKEN: ${{ steps.release-app-token.outputs.token }}
         run: |
           mkdir reservation
+          gh api "repos/Keco-Studio/keco-studio/releases/tags/v${PRODUCT_VERSION}" > reservation/release.json
+          gh api "repos/Keco-Studio/keco-studio/git/matching-refs/tags/v${PRODUCT_VERSION}" > reservation/tag-refs.json
+          TAG_PRESENT=$(node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs';
+          const release = JSON.parse(readFileSync('reservation/release.json', 'utf8'));
+          const expectedTag = `v${process.env.PRODUCT_VERSION}`;
+          if (!release.draft || release.prerelease) throw new Error('Studio authorization release must be a stable draft');
+          if (release.tag_name !== expectedTag) throw new Error('Studio authorization release tag_name does not match');
+          if (release.target_commitish !== process.env.WEB_COMMIT) throw new Error('Studio authorization release target_commitish does not match WEB_COMMIT');
+          const assets = release.assets?.filter(asset => asset.name === 'product-release.json') ?? [];
+          if (release.assets?.length !== 1 || assets.length !== 1) throw new Error('Studio authorization release must contain exactly one product-release.json asset');
+          const refs = JSON.parse(readFileSync('reservation/tag-refs.json', 'utf8'))
+            .filter(ref => ref.ref === `refs/tags/${expectedTag}`);
+          if (refs.length > 1) throw new Error('Studio authorization release has multiple exact tag references');
+          process.stdout.write(refs.length === 1 ? 'true' : 'false');
+          NODE
+          )
+          if [ "$TAG_PRESENT" = true ]; then
+            TAG_COMMIT=$(gh api "repos/Keco-Studio/keco-studio/commits/v${PRODUCT_VERSION}" --jq .sha)
+            test "$TAG_COMMIT" = "$WEB_COMMIT"
+          fi
           gh release download "v${PRODUCT_VERSION}" --repo Keco-Studio/keco-studio --pattern product-release.json --dir reservation
           node --input-type=module <<'NODE'
           import { readFileSync } from 'node:fs';

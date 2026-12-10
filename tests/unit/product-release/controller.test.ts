@@ -1,5 +1,6 @@
 import type { CommandOptions, CommandResult, CommandRunner } from '../../../scripts/product-release/commandRunner';
 import {
+  auditUnifiedReleaseHistory,
   planFixtureReleases,
   runReleaseCatchUp,
   type ProductReleaseControllerDependencies,
@@ -13,6 +14,7 @@ import type {
   WorkflowDispatch,
   WorkflowRun,
 } from '../../../scripts/product-release/githubPlatform';
+import { ReleaseControllerLeaseExpiredError } from '../../../scripts/product-release/githubPlatform';
 import { parseProductReleaseManifest, type ProductReleaseManifest } from '../../../scripts/product-release/model';
 
 const config = {
@@ -67,9 +69,18 @@ class FakePlatform implements ReleasePlatform {
   readonly reservations = new Map<string, ProductReleaseManifest>();
   latest: ProductReleaseManifest | null = null;
   failWorkflow: string | null = null;
+  leaseExpiredWorkflow: string | null = null;
   failPublicationRepository: string | null = null;
   desktopIdentity: DesktopMainIdentity = { desktopCommit: commits.desktop, desktopProtocolVersion: 2 };
 
+  async listUnifiedReleases() {
+    const records = new Map<string, { manifest: ProductReleaseManifest; published: boolean }>();
+    if (this.latest) records.set(this.latest.webCommit, { manifest: this.latest, published: true });
+    for (const manifest of this.reservations.values()) {
+      records.set(manifest.webCommit, { manifest, published: false });
+    }
+    return [...records.values()];
+  }
   async findLatestPublished() { return this.latest; }
   async findUnfinishedReservation() {
     const unfinished = [...this.reservations.values()].filter(value => value.status !== 'published');
@@ -93,6 +104,7 @@ class FakePlatform implements ReleasePlatform {
   }
   async waitForWorkflow(_repository: string, workflow: string, releaseId: string, _dispatch: WorkflowDispatch): Promise<WorkflowRun> {
     this.events.push(`wait:${workflow}`);
+    if (workflow === this.leaseExpiredWorkflow) throw new ReleaseControllerLeaseExpiredError(workflow, releaseId);
     if (workflow === this.failWorkflow) throw new Error(`${workflow} failed`);
     return { databaseId: 1, displayTitle: releaseId, status: 'completed', conclusion: 'success', url: 'https://run/1' };
   }
@@ -143,7 +155,10 @@ test('bootstraps only the controller-capable main commit as v0.5.1', async () =>
     'dispatch:deploy-production.yml', 'wait:deploy-production.yml', 'manifest:web_deployed',
     'manifest:published', `publish:${config.desktopRepository}:0.5.1`, `publish:${config.webRepository}:0.5.1`,
   ]);
-  expect(repository.events).toEqual(['resolve:v0.5.0', 'refresh', `find controller:${commits.baseline}`, 'refresh', `list:${commits.first}`]);
+  expect(repository.events).toEqual([
+    'resolve:v0.5.0', 'refresh', `find controller:${commits.baseline}`, `list:${commits.first}`,
+    'refresh', `list:${commits.first}`,
+  ]);
   expect(platform.dispatches.map(({ workflow, ref }) => [workflow, ref])).toEqual([
     ['release-desktop.yml', 'main'],
     ['deploy-production.yml', 'main'],
@@ -165,7 +180,7 @@ test('resumes the original v0.5.1 reservation when a newer main push starts the 
 
   expect(summaries).toEqual([{ productVersion: '0.5.1', webCommit: commits.first, status: 'published' }]);
   expect(platform.events).not.toContain('read desktop identity');
-  expect(repository.events).not.toContain(`find controller:${commits.baseline}`);
+  expect(repository.events).toContain(`find controller:${commits.baseline}`);
 });
 
 test('releases queued first-parent commits oldest first and refreshes after each release', async () => {
@@ -211,8 +226,24 @@ test('resumes desktop_ready without rebuilding desktop artifacts', async () => {
 
   await runReleaseCatchUp(dependencies(platform, repository), { mode: 'release' });
 
+  expect(platform.events).toContain('manifest:desktop_ready');
+  expect(platform.events.indexOf('manifest:desktop_ready')).toBeLessThan(platform.events.indexOf('dispatch:deploy-production.yml'));
   expect(platform.events).not.toContain('dispatch:release-desktop.yml');
   expect(platform.events).toContain('dispatch:deploy-production.yml');
+});
+
+test('history audit rejects skipped product versions before reserving another release', () => {
+  expect(() => auditUnifiedReleaseHistory([
+    { manifest: release('0.5.1', commits.first), published: true },
+    { manifest: release('0.5.3', commits.second), published: true },
+  ], config.initialBaselineVersion, [commits.first, commits.second])).toThrow(/expected 0\.5\.2/i);
+});
+
+test('history audit rejects a unified release assigned to the wrong first-parent commit', () => {
+  expect(() => auditUnifiedReleaseHistory([
+    { manifest: release('0.5.1', commits.first), published: true },
+    { manifest: release('0.5.2', commits.third), published: false },
+  ], config.initialBaselineVersion, [commits.first, commits.second, commits.third])).toThrow(/first-parent/i);
 });
 
 test('repairs the manifest asset when the release body reached published first', async () => {
@@ -238,6 +269,23 @@ test('persists failed state and stops when production verification fails', async
   await expect(runReleaseCatchUp(dependencies(platform, repository), { mode: 'release' })).rejects.toThrow('deploy-production.yml failed');
   expect(platform.reservations.get(commits.second)?.status).toBe('failed');
   expect(platform.reservations.has(commits.third)).toBe(false);
+});
+
+test.each([
+  { status: 'reserved' as const, workflow: 'release-desktop.yml' },
+  { status: 'desktop_ready' as const, workflow: 'deploy-production.yml' },
+])('preserves $status when the controller lease expires during $workflow', async ({ status, workflow }) => {
+  const platform = new FakePlatform();
+  platform.latest = release('0.5.1', commits.first);
+  platform.reservations.set(commits.second, release('0.5.2', commits.second, status));
+  platform.leaseExpiredWorkflow = workflow;
+  const repository = new FakeRepository([[commits.second]]);
+
+  await expect(runReleaseCatchUp(dependencies(platform, repository), { mode: 'release' }))
+    .rejects.toBeInstanceOf(ReleaseControllerLeaseExpiredError);
+
+  expect(platform.reservations.get(commits.second)?.status).toBe(status);
+  expect(platform.events).not.toContain('manifest:failed');
 });
 
 test('preserves web_deployed state when publication is interrupted so retry does not rebuild', async () => {

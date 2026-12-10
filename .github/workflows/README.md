@@ -57,6 +57,16 @@ The CI load fixture is isolated under project
 `22222222-2222-4222-8222-222222222222` and is recreated transactionally.
 Production evidence is scanned only after an observed evidence file exists.
 
+## Unified Release Tag Protection
+
+Configure matching GitHub rulesets in both `Keco-Studio/keco-studio` and
+`Keco-Studio/keco-desktop` for `refs/tags/v*`. Restrict tag creation to the
+release GitHub App and block tag updates and deletions. The release controller
+creates and verifies each immutable version tag before making either draft
+Release public, then verifies the tag again after publication. Repository
+rulesets are the enforcement boundary that prevents a published version tag
+from being moved or deleted later.
+
 ## Account MCP Rollout
 
 The account-scoped MCP endpoint is additive. The deployment dependency order is
