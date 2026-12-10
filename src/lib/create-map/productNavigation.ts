@@ -2,6 +2,7 @@ import { isCreateMapPath } from './isCreateMapPath';
 import { isScriptSystemPath } from '@/lib/script-system/isScriptSystemPath';
 import { isKeco101Path } from '@/lib/keco-101/isKeco101Path';
 import { isLevelDesignPath } from '@/lib/level-design/isLevelDesignPath';
+import { isSystemDesignerPath } from '@/lib/system-designer/isSystemDesignerPath';
 import { parseRouteParams } from '@/lib/utils/routeParams';
 
 export type ProductNavigationItem =
@@ -11,6 +12,7 @@ export type ProductNavigationItem =
   | 'levelDesign'
   | 'createMap'
   | 'gameDesignSystem'
+  | 'systemDesigner'
   | 'keco101'
   | 'kecoAdmin';
 
@@ -45,6 +47,7 @@ export function getProductNavigationState(pathname: string | null): ProductNavig
   const levelDesign = isLevelDesignPath(pathname);
   const createMap = isCreateMapPath(pathname);
   const gameDesignSystem = isGameDesignSystemPath(pathname);
+  const systemDesigner = isSystemDesignerPath(pathname);
   const keco101 = isKeco101Path(pathname);
   const kecoAdmin = isKecoAdminPath(pathname);
 
@@ -55,6 +58,7 @@ export function getProductNavigationState(pathname: string | null): ProductNavig
       !levelDesign &&
       !createMap &&
       !gameDesignSystem &&
+      !systemDesigner &&
       !keco101 &&
       !kecoAdmin,
     simulation,
@@ -62,6 +66,7 @@ export function getProductNavigationState(pathname: string | null): ProductNavig
     levelDesign,
     createMap,
     gameDesignSystem,
+    systemDesigner,
     keco101,
     kecoAdmin,
   };
@@ -136,6 +141,7 @@ export function getProductNavigationDestination(
     return projectId ? `/script-system/${projectId}` : '/script-system';
   }
   if (item === 'gameDesignSystem') return '/game-design-systems';
+  if (item === 'systemDesigner') return '/system-designer';
   if (item === 'keco101') return '/keco-101';
   if (item === 'kecoAdmin') return '/keco-admin';
   return '/create-map';

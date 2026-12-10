@@ -51,6 +51,6 @@ describe('Level Design product navigation', () => {
       .getAllByRole('button')
       .map((button) => button.getAttribute('aria-label'));
 
-    expect(labels).toEqual(['Simulator', 'Script', 'Level Design', 'Map', 'System']);
+    expect(labels).toEqual(['Simulator', 'Script', 'Level Design', 'Map', 'System', 'System Designer']);
   });
 });

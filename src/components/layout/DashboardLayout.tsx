@@ -14,6 +14,7 @@ import { getCreateMapDashboardChrome } from '@/lib/create-map/dashboardChrome';
 import { isScriptSystemPath } from '@/lib/script-system/isScriptSystemPath';
 import { isKeco101Path } from '@/lib/keco-101/isKeco101Path';
 import { isLevelDesignPath } from '@/lib/level-design/isLevelDesignPath';
+import { isSystemDesignerPath } from '@/lib/system-designer/isSystemDesignerPath';
 import styles from './DashboardLayout.module.css';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { usePathname } from 'next/navigation';
@@ -45,18 +46,20 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
   const assistantVisible = assistantOpen && assistantOpenKey === assistantContextKey;
   const hideSidebarForSimulation = pathname?.startsWith('/simulation-system') ?? false;
   const hideSidebarForGameDesignSystems = pathname?.startsWith('/game-design-systems') ?? false;
+  const onSystemDesigner = isSystemDesignerPath(pathname);
   const onScriptSystem = isScriptSystemPath(pathname);
   const createMapChrome = getCreateMapDashboardChrome(pathname);
   const hideSidebarForCreateMap = !createMapChrome.showStudioSidebar;
   const onKeco101 = isKeco101Path(pathname);
   const onLevelDesign = isLevelDesignPath(pathname);
   const isKecoAdminPage = pathname === '/keco-admin';
-  const showLeftNav = Boolean(assistantContext) || createMapChrome.showLeftNav || hideSidebarForGameDesignSystems || isKecoAdminPage;
+  const showLeftNav = Boolean(assistantContext) || createMapChrome.showLeftNav || hideSidebarForGameDesignSystems || onSystemDesigner || isKecoAdminPage;
   // Dedicated product workspaces hide Studio resource chrome.
   // Script mounts ScriptSidebar as a left sibling of TopBar/main.
   const showStudioSidebar =
     !hideSidebarForSimulation &&
     !hideSidebarForGameDesignSystems &&
+    !onSystemDesigner &&
     !onScriptSystem &&
     !hideSidebarForCreateMap &&
     !onLevelDesign &&

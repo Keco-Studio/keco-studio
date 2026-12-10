@@ -94,6 +94,17 @@ function IconArchive({ active }: { active: boolean }) {
   );
 }
 
+function IconSystemDesigner({ active }: { active: boolean }) {
+  return (
+    <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden>
+      <path d="M5 5h10M5 15h10M10 5v10" fill="none" stroke="currentColor" strokeWidth="1.2" strokeDasharray="1.8 1.8" />
+      <rect x="2.2" y="2.2" width="5.6" height="5.6" rx="1.3" fill={active ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.4" />
+      <rect x="12.2" y="2.2" width="5.6" height="5.6" rx="1.3" fill="none" stroke="currentColor" strokeWidth="1.4" />
+      <rect x="7.2" y="12.2" width="5.6" height="5.6" rx="1.3" fill="none" stroke="currentColor" strokeWidth="1.4" />
+    </svg>
+  );
+}
+
 function IconBook({ active }: { active: boolean }) {
   return (
     <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden>
@@ -250,12 +261,13 @@ export function LeftNav({ userId, assistantAvailable = false, assistantOpen = fa
     levelDesign: onLevelDesign,
     createMap: onCreateMap,
     gameDesignSystem: onGameDesignSystem,
+    systemDesigner: onSystemDesigner,
     keco101: onKeco101,
   } = navigationState;
-  const designActive = onSimulation || onScript || onLevelDesign || onCreateMap || onGameDesignSystem;
+  const designActive = onSimulation || onScript || onLevelDesign || onCreateMap || onGameDesignSystem || onSystemDesigner;
 
   const navigate = (
-    item: 'studio' | 'simulation' | 'script' | 'levelDesign' | 'createMap' | 'gameDesignSystem' | 'keco101',
+    item: 'studio' | 'simulation' | 'script' | 'levelDesign' | 'createMap' | 'gameDesignSystem' | 'systemDesigner' | 'keco101',
   ) => {
     const studioPreference = readStudioNavigationPreference(userId);
     const scriptPreference = readScriptProjectPreference();
@@ -434,6 +446,18 @@ export function LeftNav({ userId, assistantAvailable = false, assistantOpen = fa
               <IconArchive active={onGameDesignSystem} />
             </span>
             <span className={styles.label}>System</span>
+          </button>
+          <button
+            type="button"
+            className={`${styles.item} ${styles.designItem} ${onSystemDesigner ? styles.itemActive : ''}`}
+            aria-label="System Designer"
+            aria-current={onSystemDesigner ? 'page' : undefined}
+            onClick={() => navigate('systemDesigner')}
+          >
+            <span className={styles.iconWrap}>
+              <IconSystemDesigner active={onSystemDesigner} />
+            </span>
+            <span className={styles.label}>Designer</span>
           </button>
         </DesignSection>
       </div>
