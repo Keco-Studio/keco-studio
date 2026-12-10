@@ -1,10 +1,8 @@
-name: Deploy to Vercel
+name: Deploy Preview to Vercel
 
 on:
   push:
     branches:
-      - main
-      - master
       - 'release/**'
   pull_request:
     branches:
@@ -14,435 +12,100 @@ on:
     types: [opened, synchronize, reopened]
 
 jobs:
-
   check-migrations:
-    runs-on: ubuntu-latest
-    name: Check for Migration Changes
+    runs-on: ubuntu-24.04
+    name: Check Preview Migration Changes
     if: github.repository == 'Keco-Studio/keco-studio' || github.repository == 'xzy1124/keco-studio'
     outputs:
       has-migrations: ${{ steps.check.outputs.has-migrations }}
-
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
-          fetch-depth: 0  # Fetch full history to allow branch comparison
-
-      - name: Check for migration changes
-        id: check
+          fetch-depth: 0
+      - id: check
+        name: Check for migration changes
         run: |
-          echo "🔍 Checking migration files..."
-          echo "Current branch: ${{ github.ref }}"
-          echo "Current commit: ${{ github.sha }}"
-
-          # List all migration files (for debugging)
-          echo "📋 Migration files on current branch:"
-          if [ -d "supabase/migrations" ]; then
-            ls -la supabase/migrations/*.sql 2>/dev/null || echo "  No .sql files found"
-          else
-            echo "  supabase/migrations directory does not exist"
-          fi
-
-          # Pull requests must be compared with their actual target commit.
           if [[ "${{ github.event_name }}" == "pull_request" ]]; then
             BASE_COMMIT="${{ github.event.pull_request.base.sha }}"
-            IS_PULL_REQUEST=true
           else
-            # On a push checkout, origin/main already points at the pushed
-            # commit. Compare against the event's previous commit instead.
             BASE_COMMIT="${{ github.event.before }}"
-            IS_PULL_REQUEST=false
-            if [[ -z "$BASE_COMMIT" || "$BASE_COMMIT" =~ ^0+$ ]] || ! git rev-parse --verify "$BASE_COMMIT^{commit}" >/dev/null 2>&1; then
-              BASE_COMMIT="origin/main"
-              if ! git rev-parse --verify "$BASE_COMMIT^{commit}" >/dev/null 2>&1; then
-                BASE_COMMIT="origin/master"
-              fi
-            fi
           fi
-
-          echo "Base commit: $BASE_COMMIT"
-
-          # A PR base SHA should always be available after a full-history checkout.
           if ! git rev-parse --verify "$BASE_COMMIT^{commit}" >/dev/null 2>&1; then
-            if [ "$IS_PULL_REQUEST" = true ]; then
-              echo "::error::Pull request base commit is unavailable: $BASE_COMMIT"
-              exit 1
-            fi
-
-            # Preserve first-push behavior when neither main nor master exists.
-            echo "⚠️ Base commit does not exist, checking for migration files..."
-            if [ -d "supabase/migrations" ] && [ "$(ls -A supabase/migrations/*.sql 2>/dev/null)" ]; then
-              echo "has-migrations=true" >> $GITHUB_OUTPUT
-              echo "✅ Migration files detected (first push)"
-            else
-              echo "has-migrations=false" >> $GITHUB_OUTPUT
-              echo "ℹ️ No migration files"
-            fi
-          else
-            MIGRATION_FILES=$(bash scripts/detect-migration-changes.sh "$BASE_COMMIT")
-
-            if [ -n "$MIGRATION_FILES" ]; then
-              echo "has-migrations=true" >> $GITHUB_OUTPUT
-              echo "✅ Migration file changes detected (relative to $BASE_COMMIT)"
-              echo "Changed migration files:"
-              echo "$MIGRATION_FILES" | while read -r file; do
-                echo "  - $file"
-              done
-            else
-              echo "has-migrations=false" >> $GITHUB_OUTPUT
-              echo "No migration file changes (relative to $BASE_COMMIT)"
-            fi
-          fi
-
-
-  migrate-database:
-    runs-on: ubuntu-latest
-    name: Run Supabase Migrations
-    needs: check-migrations
-    # Only branch pushes may mutate a shared remote database. Pull requests validate
-    # migrations through isolated Supabase instances. Deployment branches always retry
-    # unapplied migrations so a later push can recover from a failed migration run.
-    if: |
-      (github.repository == 'Keco-Studio/keco-studio' || github.repository == 'xzy1124/keco-studio') &&
-      github.event_name == 'push' && (
-          needs.check-migrations.outputs.has-migrations == 'true' ||
-          github.ref == 'refs/heads/main' ||
-          github.ref == 'refs/heads/master' ||
-          startsWith(github.ref, 'refs/heads/release/')
-        )
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: 'npm'
-
-      - name: Install dependencies
-        run: npm ci --ignore-scripts
-
-      - name: Install Supabase CLI
-        uses: supabase/setup-cli@v1
-        with:
-          version: 2.105.0
-
-      - name: Check migration files exist
-        run: |
-          if [ ! -d "supabase/migrations" ] || [ -z "$(ls -A supabase/migrations/*.sql 2>/dev/null)" ]; then
-            echo "⚠️ No migration files found, skipping migration job"
-            exit 0
-          else
-            echo "✅ Migration files found, proceeding with migrations"
-            ls -la supabase/migrations/*.sql
-          fi
-
-      # Select the Supabase project and corresponding Access Token based on the branch
-      # main branch → Production, release branches → Preview
-      - name: Select Supabase Project and Token
-        id: select-project
-        env:
-          PROD_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN_PROD }}
-          PREVIEW_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN_PREVIEW }}
-          GENERAL_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-        run: |
-          if [[ "${{ github.ref }}" == "refs/heads/main" ]] || [[ "${{ github.ref }}" == "refs/heads/master" ]]; then
-            # main branch uses the Production environment
-            echo "project-ref=${{ secrets.SUPABASE_PROJECT_REF_PROD }}" >> $GITHUB_OUTPUT
-            echo "environment=production" >> $GITHUB_OUTPUT
-            # Use the dedicated Production token if configured; otherwise fall back to the general token
-            if [ -n "$PROD_TOKEN" ] && [ "$PROD_TOKEN" != "" ]; then
-              echo "access-token=$PROD_TOKEN" >> $GITHUB_OUTPUT
-              echo "✅ Using Production Supabase project (dedicated token)"
-            else
-              echo "access-token=$GENERAL_TOKEN" >> $GITHUB_OUTPUT
-              echo "✅ Using Production Supabase project (general token)"
-            fi
-          else
-            # The job condition limits this path to release branch pushes.
-            echo "project-ref=${{ secrets.SUPABASE_PROJECT_REF_PREVIEW }}" >> $GITHUB_OUTPUT
-            echo "environment=preview" >> $GITHUB_OUTPUT
-            if [ -n "$PREVIEW_TOKEN" ] && [ "$PREVIEW_TOKEN" != "" ]; then
-              echo "access-token=$PREVIEW_TOKEN" >> $GITHUB_OUTPUT
-              echo "✅ Using Preview Supabase project (release branch, dedicated token)"
-            else
-              echo "access-token=$GENERAL_TOKEN" >> $GITHUB_OUTPUT
-              echo "✅ Using Preview Supabase project (release branch, general token)"
-            fi
-          fi
-
-      - name: Link to Supabase project
-        run: |
-          echo "🔗 Linking to Supabase project: ${{ steps.select-project.outputs.environment }}"
-          echo "📋 Project Ref: ${{ steps.select-project.outputs.project-ref }}"
-          supabase link --project-ref ${{ steps.select-project.outputs.project-ref }}
-        env:
-          SUPABASE_ACCESS_TOKEN: ${{ steps.select-project.outputs.access-token }}
-
-      - name: Push database migrations
-        run: |
-          echo "🚀 Pushing database migrations to the ${{ steps.select-project.outputs.environment }} environment..."
-          supabase db push --include-all --yes
-          echo "✅ Migrations complete"
-        env:
-          SUPABASE_ACCESS_TOKEN: ${{ steps.select-project.outputs.access-token }}
-        continue-on-error: false
-
-  deploy-mcp-function:
-    runs-on: ubuntu-latest
-    name: Deploy Production MCP Function
-    needs: [check-migrations, migrate-database, deploy]
-    if: |
-      (github.repository == 'Keco-Studio/keco-studio' || github.repository == 'xzy1124/keco-studio') &&
-      github.event_name == 'push' &&
-      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') &&
-      needs.check-migrations.result == 'success' &&
-      (needs.migrate-database.result == 'success' || needs.migrate-database.result == 'skipped') &&
-      needs.deploy.result == 'success'
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Install Supabase CLI
-        uses: supabase/setup-cli@v1
-        with:
-          version: 2.105.0
-
-      - name: Deploy MCP and PixelLab Edge Functions
-        env:
-          PROD_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN_PROD }}
-          GENERAL_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-          PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF_PROD }}
-          MCP_CODEC_SECRET: ${{ secrets.MCP_CODEC_SECRET }}
-          SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-          PIXELLAB_TOKEN: ${{ secrets.PIXELLAB_API_TOKEN }}
-        run: |
-          if [ -z "$PROJECT_REF" ]; then
-            echo "::error::SUPABASE_PROJECT_REF_PROD is required"
+            echo "::error::Migration comparison commit is unavailable: $BASE_COMMIT"
             exit 1
           fi
-          if [ -n "$PROD_TOKEN" ]; then
-            export SUPABASE_ACCESS_TOKEN="$PROD_TOKEN"
+          MIGRATION_FILES=$(bash scripts/detect-migration-changes.sh "$BASE_COMMIT")
+          if [ -n "$MIGRATION_FILES" ]; then
+            echo "has-migrations=true" >> "$GITHUB_OUTPUT"
+            printf '%s\n' "$MIGRATION_FILES"
+          else
+            echo "has-migrations=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  migrate-preview:
+    runs-on: ubuntu-24.04
+    name: Run Preview Supabase Migrations
+    needs: check-migrations
+    if: |
+      (github.repository == 'Keco-Studio/keco-studio' || github.repository == 'xzy1124/keco-studio') &&
+      github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.105.0
+      - name: Link and migrate preview database
+        continue-on-error: false
+        env:
+          PREVIEW_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN_PREVIEW }}
+          GENERAL_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF_PREVIEW }}
+        run: |
+          if [ -n "$PREVIEW_TOKEN" ]; then
+            export SUPABASE_ACCESS_TOKEN="$PREVIEW_TOKEN"
           else
             export SUPABASE_ACCESS_TOKEN="$GENERAL_TOKEN"
           fi
-          if [ -z "$SUPABASE_ACCESS_TOKEN" ]; then
-            echo "::error::A production Supabase access token is required"
-            exit 1
-          fi
-          if [ -z "$MCP_CODEC_SECRET" ]; then
-            echo "::error::MCP_CODEC_SECRET is required"
-            exit 1
-          fi
-          if [ -z "$SERVICE_ROLE_KEY" ]; then
-            echo "::error::SUPABASE_SERVICE_ROLE_KEY is required"
-            exit 1
-          fi
-          codec_ready=false
-          for attempt in $(seq 1 18); do
-            if curl --silent --show-error --fail --output /dev/null \
-              --request POST https://keco-studio-main.vercel.app/api/mcp/codec \
-              --header "Authorization: Bearer $MCP_CODEC_SECRET" \
-              --header 'Content-Type: application/json' \
-              --data '{"mode":"encode","markdown":"# MCP codec health"}'; then
-              codec_ready=true
-              break
-            fi
-            sleep 10
-          done
-          if [ "$codec_ready" != true ]; then
-            echo "::error::Production MCP codec health check failed"
-            exit 1
-          fi
-          supabase secrets set MCP_CODEC_SECRET="$MCP_CODEC_SECRET" \
-            KECO_SERVICE_ROLE_KEY="$SERVICE_ROLE_KEY" \
-            --project-ref "$PROJECT_REF"
-          if [ -n "$PIXELLAB_TOKEN" ]; then
-            supabase secrets set PIXELLAB_API_TOKEN="$PIXELLAB_TOKEN" \
-              --project-ref "$PROJECT_REF"
-          else
-            echo "::warning::PIXELLAB_API_TOKEN GitHub secret is not configured; retaining the existing Supabase secret"
-          fi
-          supabase functions deploy pixellab-map --no-verify-jwt --project-ref "$PROJECT_REF"
-          supabase functions deploy pixellab-character --no-verify-jwt --project-ref "$PROJECT_REF"
-          supabase functions deploy mcp --no-verify-jwt --project-ref "$PROJECT_REF"
+          test -n "$SUPABASE_ACCESS_TOKEN"
+          test -n "$PROJECT_REF"
+          supabase link --project-ref "$PROJECT_REF"
+          supabase db push --include-all --yes
 
-
-  deploy:
-    runs-on: ubuntu-latest
-    needs: [check-migrations, migrate-database]
+  deploy-preview:
+    runs-on: ubuntu-24.04
+    name: Deploy Vercel Preview
+    needs: [check-migrations, migrate-preview]
     if: |
-      (github.repository == 'Keco-Studio/keco-studio' || github.repository == 'xzy1124/keco-studio') &&
       always() &&
       needs.check-migrations.result == 'success' &&
-      (needs.migrate-database.result == 'success' || needs.migrate-database.result == 'skipped')
-    name: Deploy to Vercel
-
+      (needs.migrate-preview.result == 'success' || needs.migrate-preview.result == 'skipped')
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: '20'
-          cache: 'npm'
-
-      - name: Install dependencies
-        run: npm ci --ignore-scripts
-
-      - name: Run linter
-        run: npm run lint
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run lint
         continue-on-error: true
-
       - name: Install Vercel CLI
-        # Pinned: vercel@59.11.0 depends on an unpublished @vercel/go@9.0.0.
         run: npm install --global vercel@59.10.0
 
-      # Determine deployment environment based on branch
-      # main branch → Production, release branches → Preview
-      - name: Determine deployment environment
-        id: env
-        run: |
-          if [[ "${{ github.ref }}" == "refs/heads/main" ]] || [[ "${{ github.ref }}" == "refs/heads/master" ]]; then
-            echo "environment=production" >> $GITHUB_OUTPUT
-            echo "is_prod=true" >> $GITHUB_OUTPUT
-            echo "deployment_target=production" >> $GITHUB_OUTPUT
-            echo "✅ Deploying to Production environment (main branch)"
-          elif [[ "${{ github.ref }}" =~ ^refs/heads/release ]]; then
-            # release branches (including release/**) deploy to the Preview environment
-            echo "environment=preview" >> $GITHUB_OUTPUT
-            echo "is_prod=false" >> $GITHUB_OUTPUT
-            echo "deployment_target=preview" >> $GITHUB_OUTPUT
-            echo "✅ Deploying to Preview environment (release branch)"
-          else
-            # PRs and other cases deploy to Preview
-            echo "environment=preview" >> $GITHUB_OUTPUT
-            echo "is_prod=false" >> $GITHUB_OUTPUT
-            echo "deployment_target=preview" >> $GITHUB_OUTPUT
-            echo "✅ Deploying to Preview environment"
-          fi
-
-      - name: Sync production DeepSeek model IDs and endpoint
-        if: steps.env.outputs.is_prod == 'true'
-        env:
-          DEEPSEEK_API_URL: ${{ secrets.DEEPSEEK_API_URL }}
-          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
-          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-        run: |
-          if [ -z "$DEEPSEEK_API_URL" ] || [ -z "$DEEPSEEK_API_KEY" ]; then
-            echo "::error::DEEPSEEK_API_URL and DEEPSEEK_API_KEY are required"
-            exit 1
-          fi
-
-          MODEL_ID="deepseek-flash"
-          sync_production_config() {
-            local name="$1"
-            local value="$2"
-            printf '%s' "$value" | \
-              vercel env add "$name" production --force --yes --no-sensitive --token="$VERCEL_TOKEN"
-          }
-          sync_production_secret() {
-            local name="$1"
-            local value="$2"
-            printf '%s' "$value" | \
-              vercel env add "$name" production --force --yes --sensitive --token="$VERCEL_TOKEN"
-          }
-
-          for name in \
-            LLM_MODEL \
-            DEEPSEEK_MODEL \
-            GAME_DESIGN_SYSTEM_LLM_MODEL \
-            GDD_GENERATION_LLM_MODEL \
-            CREATE_MAP_LLM_MODEL \
-            CREATE_MAP_VISION_MODEL
-          do
-            sync_production_config "$name" "$MODEL_ID"
-          done
-
-          for name in \
-            LLM_API_URL \
-            GAME_DESIGN_SYSTEM_LLM_API_URL \
-            GDD_GENERATION_LLM_API_URL \
-            CREATE_MAP_LLM_API_URL \
-            CREATE_MAP_VISION_API_URL
-          do
-            sync_production_config "$name" "$DEEPSEEK_API_URL"
-          done
-
-          for name in \
-            LLM_API_KEY \
-            GAME_DESIGN_SYSTEM_LLM_API_KEY \
-            GDD_GENERATION_LLM_API_KEY \
-            CREATE_MAP_LLM_API_KEY \
-            CREATE_MAP_VISION_API_KEY
-          do
-            sync_production_secret "$name" "$DEEPSEEK_API_KEY"
-          done
-
-      - name: Sync MCP connection signing secret
+      - name: Sync preview MCP connection signing secret
         env:
           MCP_CONNECTION_ID_SIGNING_SECRET: ${{ secrets.MCP_CONNECTION_ID_SIGNING_SECRET }}
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
         run: |
-          if [ -z "$MCP_CONNECTION_ID_SIGNING_SECRET" ]; then
-            echo "::error::MCP_CONNECTION_ID_SIGNING_SECRET is required"
-            exit 1
-          fi
+          test -n "$MCP_CONNECTION_ID_SIGNING_SECRET"
           printf '%s' "$MCP_CONNECTION_ID_SIGNING_SECRET" | \
-            vercel env add MCP_CONNECTION_ID_SIGNING_SECRET \
-              "${{ steps.env.outputs.environment }}" --force \
-              --token=${{ secrets.VERCEL_TOKEN }}
-
-      - name: Sync production MCP codec secret
-        if: steps.env.outputs.is_prod == 'true'
-        env:
-          MCP_CODEC_SECRET: ${{ secrets.MCP_CODEC_SECRET }}
-          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
-        run: |
-          if [ -z "$MCP_CODEC_SECRET" ]; then
-            echo "::error::MCP_CODEC_SECRET is required"
-            exit 1
-          fi
-          printf '%s' "$MCP_CODEC_SECRET" | \
-            vercel env add MCP_CODEC_SECRET production --force \
-              --token=${{ secrets.VERCEL_TOKEN }}
-
-      - name: Sync production PixelLab service role
-        if: steps.env.outputs.is_prod == 'true'
-        env:
-          SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
-        run: |
-          if [ -z "$SERVICE_ROLE_KEY" ]; then
-            echo "::error::SUPABASE_SERVICE_ROLE_KEY is required"
-            exit 1
-          fi
-          printf '%s' "$SERVICE_ROLE_KEY" | \
-            vercel env add SUPABASE_SERVICE_ROLE_KEY production --force \
-              --token=${{ secrets.VERCEL_TOKEN }}
-
-      - name: Sync production Game Design System worker secret
-        if: steps.env.outputs.is_prod == 'true'
-        env:
-          GAME_DESIGN_SYSTEM_WORKER_SECRET: ${{ secrets.GAME_DESIGN_SYSTEM_WORKER_SECRET }}
-          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
-        run: |
-          if [ -z "$GAME_DESIGN_SYSTEM_WORKER_SECRET" ]; then
-            echo "::error::GAME_DESIGN_SYSTEM_WORKER_SECRET is required"
-            exit 1
-          fi
-          printf '%s' "$GAME_DESIGN_SYSTEM_WORKER_SECRET" | \
-            vercel env add CRON_SECRET production --force \
-              --token=${{ secrets.VERCEL_TOKEN }}
+            vercel env add MCP_CONNECTION_ID_SIGNING_SECRET preview "" --force --yes --token="$VERCEL_TOKEN"
 
       - name: Sync Stripe Checkout secrets
         env:
@@ -453,33 +116,14 @@ jobs:
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
         run: |
-          TARGET_ENV="${{ steps.env.outputs.environment }}"
-          # vercel@59.10 preview env add prompts for Git branch in CI unless we pass
-          # an empty third arg (all Preview branches) and --yes.
-          sync_vercel_env() {
+          sync_preview_env() {
             local name="$1"
             local value="$2"
-            if [ "$TARGET_ENV" = "preview" ]; then
-              printf '%s' "$value" | vercel env add "$name" preview "" --force --yes --token="$VERCEL_TOKEN"
-            else
-              printf '%s' "$value" | vercel env add "$name" "$TARGET_ENV" --force --yes --token="$VERCEL_TOKEN"
-            fi
+            printf '%s' "$value" | vercel env add "$name" preview "" --force --yes --token="$VERCEL_TOKEN"
           }
-          if [ -n "$STRIPE_SECRET_KEY" ]; then
-            sync_vercel_env STRIPE_SECRET_KEY "$STRIPE_SECRET_KEY"
-          else
-            echo "::warning::STRIPE_SECRET_KEY GitHub secret is unset; using the existing Vercel environment value"
-          fi
-          if [ -n "$STRIPE_WEBHOOK_SECRET" ]; then
-            sync_vercel_env STRIPE_WEBHOOK_SECRET "$STRIPE_WEBHOOK_SECRET"
-          else
-            echo "::warning::STRIPE_WEBHOOK_SECRET GitHub secret is unset; using the existing Vercel environment value"
-          fi
-          if [ -n "$NEXT_PUBLIC_SITE_URL" ]; then
-            sync_vercel_env NEXT_PUBLIC_SITE_URL "$NEXT_PUBLIC_SITE_URL"
-          elif [[ "${{ steps.env.outputs.is_prod }}" == "true" ]]; then
-            echo "::warning::NEXT_PUBLIC_SITE_URL is unset; Stripe success/cancel redirects may use the request origin"
-          fi
+          if [ -n "$STRIPE_SECRET_KEY" ]; then sync_preview_env STRIPE_SECRET_KEY "$STRIPE_SECRET_KEY"; fi
+          if [ -n "$STRIPE_WEBHOOK_SECRET" ]; then sync_preview_env STRIPE_WEBHOOK_SECRET "$STRIPE_WEBHOOK_SECRET"; fi
+          if [ -n "$NEXT_PUBLIC_SITE_URL" ]; then sync_preview_env NEXT_PUBLIC_SITE_URL "$NEXT_PUBLIC_SITE_URL"; fi
 
       - name: Sync Keco Admin user id
         env:
@@ -488,86 +132,39 @@ jobs:
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
         run: |
-          TARGET_ENV="${{ steps.env.outputs.environment }}"
           if [ -z "$KECO_ADMIN_USER_ID" ]; then
-            echo "::warning::KECO_ADMIN_USER_ID GitHub secret is unset; Keco Admin stays hidden"
+            echo "::warning::KECO_ADMIN_USER_ID is unset; Keco Admin stays hidden"
             exit 0
           fi
-          if [ "$TARGET_ENV" = "preview" ]; then
-            printf '%s' "$KECO_ADMIN_USER_ID" | \
-              vercel env add KECO_ADMIN_USER_ID preview "" --force --yes --token="$VERCEL_TOKEN"
-          else
-            printf '%s' "$KECO_ADMIN_USER_ID" | \
-              vercel env add KECO_ADMIN_USER_ID "$TARGET_ENV" --force --yes --token="$VERCEL_TOKEN"
-          fi
+          printf '%s' "$KECO_ADMIN_USER_ID" | \
+            vercel env add KECO_ADMIN_USER_ID preview "" --force --yes --token="$VERCEL_TOKEN"
 
-      # Pull Vercel environment variables based on deployment environment
-      # This will automatically use the correct Supabase config (Production or Preview)
-      # from Vercel Dashboard based on the environment determined above
-      - name: Pull Vercel Environment Information
-        run: vercel pull --yes --environment=${{ steps.env.outputs.environment }} --token=${{ secrets.VERCEL_TOKEN }}
+      - name: Pull Vercel Preview Environment Information
         env:
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        run: vercel pull --yes --environment=preview --token=${{ secrets.VERCEL_TOKEN }}
 
       - name: Verify Stripe Checkout environment
         run: |
-          # `vercel pull` writes under `.vercel/`, not the project root.
-          ENV_FILE=".vercel/.env.${{ steps.env.outputs.environment }}.local"
-          if [ ! -s "$ENV_FILE" ]; then
-            echo "::error::Vercel environment file was not pulled: $ENV_FILE"
-            ls -la .vercel 2>/dev/null || true
-            exit 1
-          fi
+          ENV_FILE=.vercel/.env.preview.local
+          test -s "$ENV_FILE"
           if ! grep -Eq '^STRIPE_SECRET_KEY=("[^"]+"|[^"[:space:]]+)$' "$ENV_FILE"; then
-            echo "::error::STRIPE_SECRET_KEY is missing from $ENV_FILE. Set it in Vercel or the STRIPE_SECRET_KEY GitHub secret."
+            echo "::error::STRIPE_SECRET_KEY is missing from $ENV_FILE"
             exit 1
           fi
           if ! grep -Eq '^STRIPE_WEBHOOK_SECRET=("[^"]+"|[^"[:space:]]+)$' "$ENV_FILE"; then
-            echo "::error::STRIPE_WEBHOOK_SECRET is missing from $ENV_FILE. Set it in Vercel or the STRIPE_WEBHOOK_SECRET GitHub secret."
+            echo "::error::STRIPE_WEBHOOK_SECRET is missing from $ENV_FILE"
             exit 1
           fi
 
-      - name: Build Project Artifacts
-        run: |
-          if [[ "${{ steps.env.outputs.is_prod }}" == "true" ]]; then
-            vercel build --prod --token=${{ secrets.VERCEL_TOKEN }}
-          else
-            vercel build --token=${{ secrets.VERCEL_TOKEN }}
-          fi
+      - name: Build Preview
+        run: vercel build --token=${{ secrets.VERCEL_TOKEN }}
         env:
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
-
-      - name: Deploy Project Artifacts to Vercel
-        run: |
-          # --archive=tgz uploads one tarball instead of per-file API calls
-          # (avoids free-tier api-upload-free 5000/day limit).
-          if [[ "${{ steps.env.outputs.is_prod }}" == "true" ]]; then
-            # Production deployment (main branch)
-            echo "🚀 Deploying to Production environment..."
-            vercel deploy --prebuilt --archive=tgz --prod --token=${{ secrets.VERCEL_TOKEN }}
-          elif [[ "${{ github.ref }}" =~ ^refs/heads/release/ ]]; then
-            # Release branches deploy to the Preview environment; a fixed domain can be set via a Secret
-            BRANCH_NAME=${GITHUB_REF#refs/heads/}
-            echo "🚀 Deploying to Preview environment (Branch: $BRANCH_NAME)..."
-            DEPLOYMENT_URL=$(vercel deploy --prebuilt --archive=tgz --token=${{ secrets.VERCEL_TOKEN }})
-            echo "📦 Deployment URL: $DEPLOYMENT_URL"
-            if [ -n "${{ secrets.VERCEL_PREVIEW_ALIAS_DOMAIN }}" ]; then
-              echo "🔗 Setting alias ${{ secrets.VERCEL_PREVIEW_ALIAS_DOMAIN }}..."
-              vercel alias set "$DEPLOYMENT_URL" "${{ secrets.VERCEL_PREVIEW_ALIAS_DOMAIN }}" --token=${{ secrets.VERCEL_TOKEN }}
-            else
-              echo "ℹ️ VERCEL_PREVIEW_ALIAS_DOMAIN not configured, skipping fixed domain alias"
-            fi
-            echo "✅ Release deployment complete, Branch: $BRANCH_NAME"
-            if [ -n "${{ secrets.VERCEL_PREVIEW_ALIAS_DOMAIN }}" ]; then
-              echo "🌐 Release URL: https://${{ secrets.VERCEL_PREVIEW_ALIAS_DOMAIN }}"
-            fi
-          else
-            # Other Preview deployments (PRs, etc.)
-            echo "🚀 Deploying to Preview environment..."
-            vercel deploy --prebuilt --archive=tgz --token=${{ secrets.VERCEL_TOKEN }}
-          fi
+      - name: Deploy Preview
         env:
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        run: vercel deploy --prebuilt --archive=tgz --token=${{ secrets.VERCEL_TOKEN }}

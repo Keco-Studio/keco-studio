@@ -8,7 +8,9 @@ sync with the actual `.yml` files in this directory.
 | Workflow | File | Triggers | Purpose |
 | --- | --- | --- | --- |
 | CI | `ci.yml` | Pull requests to `main`; pushes to `main` | Installs dependencies, resets local Supabase, runs lint/typechecks/tests/build, validates MCP probes and RLS, builds the representative MCP load fixture, and scans production evidence. |
-| Deploy to Vercel | `deploy-vercel.yml` | Pull requests and pushes to `main`, `master`, and `release/**` | Checks migration changes, runs Supabase migrations, deploys Vercel, verifies the production codec, then deploys the production MCP Edge Function on main/master pushes. |
+| Deploy Preview to Vercel | `deploy-vercel.yml` | Pull requests to `main`, `master`, and `release/**`; pushes to `release/**` | Checks migration changes and builds an isolated Vercel preview. It never deploys `main` to production. |
+| Deploy Identity-Pinned Production | `deploy-production.yml` | Authenticated dispatch from the product release controller | Checks out one exact web commit, applies production migrations, injects and verifies release identity, deploys Vercel, then deploys the production MCP and PixelLab Edge Functions. Dry runs use only a preview deployment. |
+| Unified Product Release | `product-release.yml` | Pushes to `main`; manual dispatch | Waits for CI, allocates patch versions, builds matching desktop installers, deploys the exact web commit, and publishes both repositories. Manual dry runs do not reserve or publish a release. |
 | Playwright Tests | `playwright.yml` | Pull requests and pushes to `main`, `master`, and `release/**` | Starts local Supabase and runs Playwright E2E tests in a 4-way shard matrix. |
 | MCP Account Connections Production Acceptance | `mcp-account-connections-production.yml` | Manual dispatch from `main` | Creates isolated temporary production fixtures; verifies OAuth account isolation/revocation, responsive UI, local-image writeback, and table/document reference insertion with authoritative read-back; then removes the fixtures. |
 | Game Design System Worker | `game-design-system-worker.yml` | Every five minutes; manual dispatch | Recovers queued, leased, and retryable Game Design System generation jobs through the protected production worker endpoint. |
@@ -54,6 +56,16 @@ The MCP checks use the Deno npm runner pinned in `package.json`.
 The CI load fixture is isolated under project
 `22222222-2222-4222-8222-222222222222` and is recreated transactionally.
 Production evidence is scanned only after an observed evidence file exists.
+
+## Unified Release Tag Protection
+
+Configure matching GitHub rulesets in both `Keco-Studio/keco-studio` and
+`Keco-Studio/keco-desktop` for `refs/tags/v*`. Restrict tag creation to the
+release GitHub App and block tag updates and deletions. The release controller
+creates and verifies each immutable version tag before making either draft
+Release public, then verifies the tag again after publication. Repository
+rulesets are the enforcement boundary that prevents a published version tag
+from being moved or deleted later.
 
 ## Account MCP Rollout
 

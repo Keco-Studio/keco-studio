@@ -1,0 +1,45 @@
+name: Unified Product Release
+run-name: Product release · ${{ github.sha }}${{ inputs.dry_run && ' · dry run' || '' }}
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Verify desktop and web artifacts without publishing
+        required: true
+        default: true
+        type: boolean
+
+concurrency:
+  group: product-release-main
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      KECO_RELEASE_APP_ID: ${{ vars.KECO_RELEASE_APP_ID }}
+      KECO_RELEASE_APP_PRIVATE_KEY: ${{ secrets.KECO_RELEASE_APP_PRIVATE_KEY }}
+      KECO_RELEASE_APP_OWNER: Keco-Studio
+      KECO_RELEASE_APP_REPOSITORIES: keco-studio,keco-desktop
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Run non-publishing release verification
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: npm run release:product-controller -- --dry-run
+      - name: Run release catch-up controller
+        if: ${{ github.event_name == 'push' || !inputs.dry_run }}
+        run: npm run release:product-controller

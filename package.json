@@ -1,6 +1,6 @@
 {
   "name": "keco-studio",
-  "version": "0.3.1",
+  "version": "0.0.0-development",
   "private": true,
   "dependencies": {
     "@ant-design/icons": "^5.6.1",
@@ -156,6 +156,7 @@
     "probe:mcp-load": "tsx scripts/load-mcp-phase-2.ts",
     "probe:pixellab-map": "tsx scripts/probe-pixellab-map.ts",
     "scan:mcp-evidence": "tsx scripts/scan-mcp-evidence.ts",
+    "release:product-controller": "tsx scripts/product-release/cli.ts",
     "art-style:probe": "tsx scripts/game-art-style/author.ts probe",
     "art-style:generate": "tsx scripts/game-art-style/author.ts generate",
     "art-style:contact-sheet": "tsx scripts/game-art-style/author.ts contact-sheet",
