@@ -34,7 +34,7 @@
 - Consumes: browser `Storage` only through the storage adapter.
 
 - [ ] **Step 1: Write failing model tests** for filtering by name/type, inbound-reference derivation, finalized-base inheritance, delete cleanup, template snapshot/import, and duplicate-name validation.
-- [ ] **Step 2: Run model tests and verify they fail** with missing module errors using `npm test -- --runInBand tests/unit/system-designer/model.test.ts`.
+- [ ] **Step 2: Run model tests and verify they fail** with missing module errors using `npx jest --runInBand tests/unit/system-designer/model.test.ts`.
 - [ ] **Step 3: Implement domain types, deterministic seeded data, selectors, and immutable state transitions** with no React or browser imports in `model.ts`.
 - [ ] **Step 4: Run model tests and verify they pass**.
 - [ ] **Step 5: Write failing storage tests** for empty storage, valid round trip, malformed JSON, wrong schema version, and write failures.
@@ -130,7 +130,7 @@
 
 - [ ] **Step 1: Verify keyboard labels, tab roles, modal focus targets, disabled-action descriptions, and visible focus styles** in the component tests.
 - [ ] **Step 2: Finish responsive CSS** for the library drawer, stacked detail cards, wizard columns, dependency graph, and 1280px/768px layouts.
-- [ ] **Step 3: Run focused tests** with `npm test -- --runInBand tests/unit/system-designer tests/unit/layout/leftnav-wiring.test.ts tests/unit/layout/leftnav-design-group.test.tsx tests/unit/keco-101/keco-101-wiring.test.ts tests/unit/script-system/leftnav-script-wiring.test.ts tests/unit/level-design/navigation.test.tsx tests/unit/keco-admin/keco-admin-navigation.test.ts tests/unit/game-design-system-navigation.test.ts`.
+- [ ] **Step 3: Run focused tests** with `npx jest --runInBand tests/unit/system-designer tests/unit/layout/leftnav-wiring.test.ts tests/unit/layout/leftnav-design-group.test.tsx tests/unit/keco-101/keco-101-wiring.test.ts tests/unit/script-system/leftnav-script-wiring.test.ts tests/unit/level-design/navigation.test.tsx tests/unit/keco-admin/keco-admin-navigation.test.ts tests/unit/game-design-system-navigation.test.ts`.
 - [ ] **Step 4: Run type checking** with `npm run typecheck` and fix only failures caused by this branch.
 - [ ] **Step 5: Run lint on touched source and test files** with `npx eslint src/features/system-designer src/lib/system-designer src/lib/create-map/productNavigation.ts src/lib/utils/routeParams.ts src/components/layout/LeftNav.tsx src/components/layout/DashboardLayout.tsx 'src/app/(dashboard)/system-designer/page.tsx' tests/unit/system-designer`.
 - [ ] **Step 6: Run `npm run build`** and record any unrelated baseline failure separately.
