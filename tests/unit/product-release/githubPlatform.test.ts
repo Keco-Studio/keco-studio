@@ -551,25 +551,33 @@ test('does not dispatch a new workflow when less than the minimum controller lea
   now += 1;
 });
 
-test('validates the correlated desktop draft and publishes by changing only draft state', async () => {
+test('validates an untagged desktop draft by release identity and publishes it on the product tag', async () => {
   const installerAssets = [
     { id: 401, name: 'Keco-Studio-0.5.1-macos-arm64.dmg', size: 11, digest: `sha256:${'a'.repeat(64)}` },
     { id: 402, name: 'Keco-Studio-0.5.1-macos-x64.dmg', size: 12, digest: `sha256:${'b'.repeat(64)}` },
     { id: 403, name: 'Keco-Studio-Setup-0.5.1-windows-x64.exe', size: 13, digest: `sha256:${'c'.repeat(64)}` },
   ];
   const metadataAsset = { id: 404, name: 'desktop-release.json', size: 500, url: 'https://api.github.test/assets/404' };
-  const release = { id: 40, tag_name: 'v0.5.1', target_commitish: desktopCommit, draft: true, prerelease: false, assets: [...installerAssets, metadataAsset] };
   const metadata = {
     schemaVersion: 1,
     productVersion: '0.5.1', releaseId, webCommit, desktopCommit, desktopProtocolVersion: 2,
     releaseUrl: 'https://github.com/Keco-Studio/keco-desktop/releases/tag/v0.5.1',
     assets: installerAssets.map(({ name, size, digest }) => ({ name, size, sha256: digest.slice(7) })),
   };
+  const release = {
+    id: 40,
+    tag_name: 'untagged-1234abcd',
+    target_commitish: desktopCommit,
+    draft: true,
+    prerelease: false,
+    body: JSON.stringify(metadata),
+    assets: [...installerAssets, metadataAsset],
+  };
   const runner = new RecordingRunner([
-    { stdout: JSON.stringify(release) },
+    { stdout: releaseList(release) },
     { stdout: JSON.stringify([]) },
     { stdout: JSON.stringify(metadata) },
-    { stdout: JSON.stringify(release) },
+    { stdout: releaseList(release) },
     { stdout: JSON.stringify([]) },
     { stdout: JSON.stringify(metadata) },
     { stdout: JSON.stringify([]) },
@@ -593,8 +601,12 @@ test('validates the correlated desktop draft and publishes by changing only draf
   });
   expect(runner.calls[9]).toEqual({
     command: 'gh',
-    args: ['api', '--method', 'PATCH', `repos/${desktopRepository}/releases/40`, '-F', 'draft=false'],
+    args: [
+      'api', '--method', 'PATCH', `repos/${desktopRepository}/releases/40`,
+      '-F', 'draft=false', '-f', 'tag_name=v0.5.1',
+    ],
   });
+  expect(runner.calls.some(call => call.args.includes(`repos/${desktopRepository}/releases/tags/v0.5.1`))).toBe(false);
   expect(runner.calls.findIndex(call => call.args.includes(`repos/${desktopRepository}/git/refs`)))
     .toBeLessThan(runner.calls.findIndex(call => call.args.includes('draft=false')));
 });
@@ -603,9 +615,19 @@ test('rejects an already-published desktop release whose immutable assets are in
   const release = {
     id: 40, tag_name: 'v0.5.1', target_commitish: desktopCommit,
     draft: false, prerelease: false, assets: [],
+    body: JSON.stringify({
+      schemaVersion: 1,
+      productVersion: '0.5.1',
+      releaseId,
+      webCommit,
+      desktopCommit,
+      desktopProtocolVersion: 2,
+      releaseUrl: 'https://github.com/Keco-Studio/keco-desktop/releases/tag/v0.5.1',
+      assets: [],
+    }),
   };
   const runner = new RecordingRunner([
-    { stdout: JSON.stringify(release) },
+    { stdout: releaseList(release) },
     { stdout: JSON.stringify([exactTagRef(desktopRepository, desktopCommit)]) },
     { stdout: `${desktopCommit}\n` },
   ]);
