@@ -3,6 +3,7 @@ import { isScriptSystemPath } from '@/lib/script-system/isScriptSystemPath';
 import { isKeco101Path } from '@/lib/keco-101/isKeco101Path';
 import { isLevelDesignPath } from '@/lib/level-design/isLevelDesignPath';
 import { isSystemDesignerPath } from '@/lib/system-designer/isSystemDesignerPath';
+import { isStoryboardPath } from '@/lib/storyboard-system/isStoryboardPath';
 import { parseRouteParams } from '@/lib/utils/routeParams';
 
 export type ProductNavigationItem =
@@ -10,6 +11,7 @@ export type ProductNavigationItem =
   | 'simulation'
   | 'script'
   | 'levelDesign'
+  | 'storyboard'
   | 'createMap'
   | 'gameDesignSystem'
   | 'systemDesigner'
@@ -22,6 +24,7 @@ export type ProductNavigationPreferences = {
   /** Project currently open in the active product; kept when switching products. */
   activeProjectId?: string;
   scriptProjectId?: string;
+  storyboardProjectId?: string;
   simulationProjectId?: string;
   levelDesignProjectId?: string;
   studioProjectId?: string;
@@ -45,6 +48,7 @@ export function getProductNavigationState(pathname: string | null): ProductNavig
   const simulation = isSimulationPath(pathname);
   const script = isScriptSystemPath(pathname);
   const levelDesign = isLevelDesignPath(pathname);
+  const storyboard = isStoryboardPath(pathname);
   const createMap = isCreateMapPath(pathname);
   const gameDesignSystem = isGameDesignSystemPath(pathname);
   const systemDesigner = isSystemDesignerPath(pathname);
@@ -56,6 +60,7 @@ export function getProductNavigationState(pathname: string | null): ProductNavig
       !simulation &&
       !script &&
       !levelDesign &&
+      !storyboard &&
       !createMap &&
       !gameDesignSystem &&
       !systemDesigner &&
@@ -64,6 +69,7 @@ export function getProductNavigationState(pathname: string | null): ProductNavig
     simulation,
     script,
     levelDesign,
+    storyboard,
     createMap,
     gameDesignSystem,
     systemDesigner,
@@ -86,6 +92,9 @@ export function resolveActiveProductProjectId(
   if (state.script) {
     return routeProjectId ?? preferences.scriptProjectId;
   }
+  if (state.storyboard) {
+    return routeProjectId ?? preferences.storyboardProjectId;
+  }
   if (state.simulation) {
     return preferences.simulationProjectId;
   }
@@ -103,6 +112,7 @@ export function resolveActiveProductProjectId(
     routeProjectId ??
     preferences.studioProjectId ??
     preferences.scriptProjectId ??
+    preferences.storyboardProjectId ??
     preferences.simulationProjectId ??
     preferences.levelDesignProjectId ??
     preferences.createMapProjectId
@@ -139,6 +149,10 @@ export function getProductNavigationDestination(
   if (item === 'script') {
     const projectId = activeProjectId ?? preferences.scriptProjectId;
     return projectId ? `/script-system/${projectId}` : '/script-system';
+  }
+  if (item === 'storyboard') {
+    const projectId = activeProjectId ?? preferences.storyboardProjectId;
+    return projectId ? `/storyboard-system/${projectId}` : '/storyboard-system';
   }
   if (item === 'gameDesignSystem') return '/game-design-systems';
   if (item === 'systemDesigner') return '/system-designer';

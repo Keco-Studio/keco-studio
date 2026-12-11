@@ -9,9 +9,11 @@ import AuthForm from '@/components/authform/AuthForm';
 import { AssistantHost } from '@/components/agent/AssistantHost';
 import { AgentImportBridge } from '@/components/agent/AgentImportBridge';
 import { ScriptSidebar } from '@/components/script-system/ScriptSidebar';
+import { StoryboardSidebar } from '@/components/storyboard-system/StoryboardSidebar';
 import { RecentVisitTracker } from '@/components/layout/RecentVisitTracker';
 import { getCreateMapDashboardChrome } from '@/lib/create-map/dashboardChrome';
 import { isScriptSystemPath } from '@/lib/script-system/isScriptSystemPath';
+import { isStoryboardPath } from '@/lib/storyboard-system/isStoryboardPath';
 import { isKeco101Path } from '@/lib/keco-101/isKeco101Path';
 import { isLevelDesignPath } from '@/lib/level-design/isLevelDesignPath';
 import { isSystemDesignerPath } from '@/lib/system-designer/isSystemDesignerPath';
@@ -48,6 +50,7 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
   const hideSidebarForGameDesignSystems = pathname?.startsWith('/game-design-systems') ?? false;
   const onSystemDesigner = isSystemDesignerPath(pathname);
   const onScriptSystem = isScriptSystemPath(pathname);
+  const onStoryboardSystem = isStoryboardPath(pathname);
   const createMapChrome = getCreateMapDashboardChrome(pathname);
   const hideSidebarForCreateMap = !createMapChrome.showStudioSidebar;
   const onKeco101 = isKeco101Path(pathname);
@@ -61,11 +64,13 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
     !hideSidebarForGameDesignSystems &&
     !onSystemDesigner &&
     !onScriptSystem &&
+    !onStoryboardSystem &&
     !hideSidebarForCreateMap &&
     !onLevelDesign &&
     !onKeco101 &&
     !isKecoAdminPage;
   const showScriptSidebar = onScriptSystem && Boolean(currentProjectId);
+  const showStoryboardSidebar = onStoryboardSystem && Boolean(currentProjectId);
   const isMcpAccountPage = pathname === '/mcp' || pathname === '/account' || pathname === '/billing';
 
   useEffect(() => {
@@ -150,6 +155,11 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
       {showScriptSidebar && currentProjectId ? (
         <div className={styles.sidebarSlot}>
           <ScriptSidebar projectId={currentProjectId} />
+        </div>
+      ) : null}
+      {showStoryboardSidebar && currentProjectId ? (
+        <div className={styles.sidebarSlot}>
+          <StoryboardSidebar projectId={currentProjectId} />
         </div>
       ) : null}
       {hideSidebarForSimulation ? (

@@ -9,6 +9,10 @@ import {
   resolveActiveProductProjectId,
 } from '@/lib/create-map/productNavigation';
 import { readScriptProjectPreference, writeScriptProjectPreference } from '@/lib/script-system/projectPreference';
+import {
+  readStoryboardProjectPreference,
+  writeStoryboardProjectPreference,
+} from '@/lib/storyboard-system/projectPreference';
 import { readStudioNavigationPreference, writeStudioProjectPreference } from '@/lib/studio/navigationPreference';
 import {
   readLeftNavCollapsed,
@@ -151,6 +155,16 @@ function IconDesign() {
   );
 }
 
+function IconStoryboard({ active }: { active: boolean }) {
+  return (
+    <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden>
+      <rect x="2" y="3.5" width="16" height="13" rx="2" fill="none" stroke="currentColor" strokeWidth="1.5" />
+      <path d="M6.2 3.5v13M13.8 3.5v13M2 7.2h4.2M13.8 7.2H18M2 12.8h4.2M13.8 12.8H18" fill="none" stroke="currentColor" strokeWidth="1.2" />
+      <path d="m8.4 8 4 2-4 2V8Z" fill={active ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 function IconDisclosure({ expanded }: { expanded: boolean }) {
   return (
     <svg
@@ -259,23 +273,26 @@ export function LeftNav({ userId, assistantAvailable = false, assistantOpen = fa
     simulation: onSimulation,
     script: onScript,
     levelDesign: onLevelDesign,
+    storyboard: onStoryboard,
     createMap: onCreateMap,
     gameDesignSystem: onGameDesignSystem,
     systemDesigner: onSystemDesigner,
     keco101: onKeco101,
   } = navigationState;
-  const designActive = onSimulation || onScript || onLevelDesign || onCreateMap || onGameDesignSystem || onSystemDesigner;
+  const designActive = onSimulation || onScript || onLevelDesign || onStoryboard || onCreateMap || onGameDesignSystem || onSystemDesigner;
 
   const navigate = (
-    item: 'studio' | 'simulation' | 'script' | 'levelDesign' | 'createMap' | 'gameDesignSystem' | 'systemDesigner' | 'keco101',
+    item: 'studio' | 'simulation' | 'script' | 'levelDesign' | 'storyboard' | 'createMap' | 'gameDesignSystem' | 'systemDesigner' | 'keco101',
   ) => {
     const studioPreference = readStudioNavigationPreference(userId);
     const scriptPreference = readScriptProjectPreference();
+    const storyboardPreference = readStoryboardProjectPreference();
     const simulationPreference = readSimulationProjectPreference();
     const createMapPreference = readCreateMapProjectPreference();
     const levelDesignPreference = readLevelDesignProjectPreference();
     const preferenceBundle = {
       scriptProjectId: scriptPreference?.projectId,
+      storyboardProjectId: storyboardPreference?.projectId,
       simulationProjectId: simulationPreference?.projectId,
       studioProjectId: studioPreference?.projectId,
       studioFileHref: studioPreference?.fileHref,
@@ -286,13 +303,15 @@ export function LeftNav({ userId, assistantAvailable = false, assistantOpen = fa
     const activeProjectName =
       (onScript
         ? scriptPreference?.projectName
-        : onLevelDesign
-          ? levelDesignPreference?.projectName
-        : onSimulation
-          ? simulationPreference?.projectName
-          : onCreateMap
-            ? createMapPreference?.projectName
-            : undefined) || 'Project';
+        : onStoryboard
+          ? storyboardPreference?.projectName
+          : onLevelDesign
+            ? levelDesignPreference?.projectName
+            : onSimulation
+              ? simulationPreference?.projectName
+              : onCreateMap
+                ? createMapPreference?.projectName
+                : undefined) || 'Project';
 
     // Keep the open project when switching LeftNav products.
     if (activeProjectId) {
@@ -304,6 +323,12 @@ export function LeftNav({ userId, assistantAvailable = false, assistantOpen = fa
       }
       if (item === 'simulation') {
         writeSimulationProjectPreference({
+          projectId: activeProjectId,
+          projectName: activeProjectName,
+        });
+      }
+      if (item === 'storyboard') {
+        writeStoryboardProjectPreference({
           projectId: activeProjectId,
           projectName: activeProjectName,
         });
@@ -422,6 +447,18 @@ export function LeftNav({ userId, assistantAvailable = false, assistantOpen = fa
               <IconLevelDesign active={onLevelDesign} />
             </span>
             <span className={styles.label}>Level</span>
+          </button>
+          <button
+            type="button"
+            className={`${styles.item} ${styles.designItem} ${onStoryboard ? styles.itemActive : ''}`}
+            aria-label="Storyboard"
+            aria-current={onStoryboard ? 'page' : undefined}
+            onClick={() => navigate('storyboard')}
+          >
+            <span className={styles.iconWrap}>
+              <IconStoryboard active={onStoryboard} />
+            </span>
+            <span className={styles.label}>Storyboard</span>
           </button>
           <button
             type="button"
