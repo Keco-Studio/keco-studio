@@ -42,6 +42,7 @@ const localMcpUrl = configuredSupabaseUrl
   ? `${new URL(configuredSupabaseUrl).origin}/functions/v1/mcp`
   : null;
 const playwrightMcpReadyPort = process.env.PLAYWRIGHT_MCP_READY_PORT ?? '54319';
+const useSystemChrome = process.env.PLAYWRIGHT_USE_SYSTEM_CHROME === '1';
 
 export default defineConfig({
   testDir: './tests',
@@ -70,6 +71,7 @@ export default defineConfig({
   use: {
     /* Base URL to use in actions like `await page.goto('')`. */
     baseURL: playwrightBaseUrl,
+    channel: useSystemChrome ? 'chrome' : undefined,
 
     /* Collect trace when retrying the failed test. See https://playwright.dev/docs/trace-viewer */
     trace: 'retain-on-failure', // Only keep traces for failed tests to save resources

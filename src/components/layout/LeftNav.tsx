@@ -23,6 +23,10 @@ import {
   readCreateMapProjectPreference,
   writeCreateMapProjectPreference,
 } from '@/lib/create-map/projectPreference';
+import {
+  readLevelDesignProjectPreference,
+  writeLevelDesignProjectPreference,
+} from '@/lib/level-design/projectPreference';
 import archiveIcon from '@/assets/images/simulator/archive.svg';
 import archiveActiveIcon from '@/assets/images/simulator/archive-active.svg';
 import lightningIcon from '@/assets/images/simulator/ilightning.svg';
@@ -68,6 +72,16 @@ function IconMap({ active }: { active: boolean }) {
   );
 }
 
+function IconLevelDesign({ active }: { active: boolean }) {
+  return (
+    <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden>
+      <path d="M2.5 3.5h15v13h-15z" fill="none" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M6.5 3.5v13M2.5 8h4M11 3.5v4.5h6.5M11 12h6.5" fill="none" stroke="currentColor" strokeWidth="1.2" />
+      <rect x="8.6" y="9.5" width="4.8" height="4" rx=".7" fill={active ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.2" />
+    </svg>
+  );
+}
+
 function IconArchive({ active }: { active: boolean }) {
   return (
     <Image
@@ -77,6 +91,17 @@ function IconArchive({ active }: { active: boolean }) {
       height={20}
       aria-hidden="true"
     />
+  );
+}
+
+function IconSystemDesigner({ active }: { active: boolean }) {
+  return (
+    <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden>
+      <path d="M5 5h10M5 15h10M10 5v10" fill="none" stroke="currentColor" strokeWidth="1.2" strokeDasharray="1.8 1.8" />
+      <rect x="2.2" y="2.2" width="5.6" height="5.6" rx="1.3" fill={active ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.4" />
+      <rect x="12.2" y="2.2" width="5.6" height="5.6" rx="1.3" fill="none" stroke="currentColor" strokeWidth="1.4" />
+      <rect x="7.2" y="12.2" width="5.6" height="5.6" rx="1.3" fill="none" stroke="currentColor" strokeWidth="1.4" />
+    </svg>
   );
 }
 
@@ -233,30 +258,36 @@ export function LeftNav({ userId, assistantAvailable = false, assistantOpen = fa
     studio: onStudio,
     simulation: onSimulation,
     script: onScript,
+    levelDesign: onLevelDesign,
     createMap: onCreateMap,
     gameDesignSystem: onGameDesignSystem,
+    systemDesigner: onSystemDesigner,
     keco101: onKeco101,
   } = navigationState;
-  const designActive = onSimulation || onScript || onCreateMap || onGameDesignSystem;
+  const designActive = onSimulation || onScript || onLevelDesign || onCreateMap || onGameDesignSystem || onSystemDesigner;
 
   const navigate = (
-    item: 'studio' | 'simulation' | 'script' | 'createMap' | 'gameDesignSystem' | 'keco101',
+    item: 'studio' | 'simulation' | 'script' | 'levelDesign' | 'createMap' | 'gameDesignSystem' | 'systemDesigner' | 'keco101',
   ) => {
     const studioPreference = readStudioNavigationPreference(userId);
     const scriptPreference = readScriptProjectPreference();
     const simulationPreference = readSimulationProjectPreference();
     const createMapPreference = readCreateMapProjectPreference();
+    const levelDesignPreference = readLevelDesignProjectPreference();
     const preferenceBundle = {
       scriptProjectId: scriptPreference?.projectId,
       simulationProjectId: simulationPreference?.projectId,
       studioProjectId: studioPreference?.projectId,
       studioFileHref: studioPreference?.fileHref,
       createMapProjectId: createMapPreference?.projectId,
+      levelDesignProjectId: levelDesignPreference?.projectId,
     };
     const activeProjectId = resolveActiveProductProjectId(pathname, preferenceBundle);
     const activeProjectName =
       (onScript
         ? scriptPreference?.projectName
+        : onLevelDesign
+          ? levelDesignPreference?.projectName
         : onSimulation
           ? simulationPreference?.projectName
           : onCreateMap
@@ -282,6 +313,12 @@ export function LeftNav({ userId, assistantAvailable = false, assistantOpen = fa
       }
       if (item === 'createMap') {
         writeCreateMapProjectPreference({
+          projectId: activeProjectId,
+          projectName: activeProjectName,
+        });
+      }
+      if (item === 'levelDesign') {
+        writeLevelDesignProjectPreference({
           projectId: activeProjectId,
           projectName: activeProjectName,
         });
@@ -376,6 +413,18 @@ export function LeftNav({ userId, assistantAvailable = false, assistantOpen = fa
           </button>
           <button
             type="button"
+            className={`${styles.item} ${styles.designItem} ${onLevelDesign ? styles.itemActive : ''}`}
+            aria-label="Level Design"
+            aria-current={onLevelDesign ? 'page' : undefined}
+            onClick={() => navigate('levelDesign')}
+          >
+            <span className={styles.iconWrap}>
+              <IconLevelDesign active={onLevelDesign} />
+            </span>
+            <span className={styles.label}>Level</span>
+          </button>
+          <button
+            type="button"
             className={`${styles.item} ${styles.designItem} ${onCreateMap ? styles.itemActive : ''}`}
             aria-label="Map"
             aria-current={onCreateMap ? 'page' : undefined}
@@ -397,6 +446,18 @@ export function LeftNav({ userId, assistantAvailable = false, assistantOpen = fa
               <IconArchive active={onGameDesignSystem} />
             </span>
             <span className={styles.label}>System</span>
+          </button>
+          <button
+            type="button"
+            className={`${styles.item} ${styles.designItem} ${onSystemDesigner ? styles.itemActive : ''}`}
+            aria-label="System Designer"
+            aria-current={onSystemDesigner ? 'page' : undefined}
+            onClick={() => navigate('systemDesigner')}
+          >
+            <span className={styles.iconWrap}>
+              <IconSystemDesigner active={onSystemDesigner} />
+            </span>
+            <span className={styles.label}>System Designer</span>
           </button>
         </DesignSection>
       </div>

@@ -1,14 +1,18 @@
 import { isCreateMapPath } from './isCreateMapPath';
 import { isScriptSystemPath } from '@/lib/script-system/isScriptSystemPath';
 import { isKeco101Path } from '@/lib/keco-101/isKeco101Path';
+import { isLevelDesignPath } from '@/lib/level-design/isLevelDesignPath';
+import { isSystemDesignerPath } from '@/lib/system-designer/isSystemDesignerPath';
 import { parseRouteParams } from '@/lib/utils/routeParams';
 
 export type ProductNavigationItem =
   | 'studio'
   | 'simulation'
   | 'script'
+  | 'levelDesign'
   | 'createMap'
   | 'gameDesignSystem'
+  | 'systemDesigner'
   | 'keco101'
   | 'kecoAdmin';
 
@@ -19,6 +23,7 @@ export type ProductNavigationPreferences = {
   activeProjectId?: string;
   scriptProjectId?: string;
   simulationProjectId?: string;
+  levelDesignProjectId?: string;
   studioProjectId?: string;
   studioFileHref?: string | null;
   createMapProjectId?: string;
@@ -39,8 +44,10 @@ function isKecoAdminPath(pathname: string | null): boolean {
 export function getProductNavigationState(pathname: string | null): ProductNavigationState {
   const simulation = isSimulationPath(pathname);
   const script = isScriptSystemPath(pathname);
+  const levelDesign = isLevelDesignPath(pathname);
   const createMap = isCreateMapPath(pathname);
   const gameDesignSystem = isGameDesignSystemPath(pathname);
+  const systemDesigner = isSystemDesignerPath(pathname);
   const keco101 = isKeco101Path(pathname);
   const kecoAdmin = isKecoAdminPath(pathname);
 
@@ -48,14 +55,18 @@ export function getProductNavigationState(pathname: string | null): ProductNavig
     studio:
       !simulation &&
       !script &&
+      !levelDesign &&
       !createMap &&
       !gameDesignSystem &&
+      !systemDesigner &&
       !keco101 &&
       !kecoAdmin,
     simulation,
     script,
+    levelDesign,
     createMap,
     gameDesignSystem,
+    systemDesigner,
     keco101,
     kecoAdmin,
   };
@@ -78,6 +89,9 @@ export function resolveActiveProductProjectId(
   if (state.simulation) {
     return preferences.simulationProjectId;
   }
+  if (state.levelDesign) {
+    return preferences.levelDesignProjectId;
+  }
   if (state.createMap) {
     return preferences.createMapProjectId;
   }
@@ -90,6 +104,7 @@ export function resolveActiveProductProjectId(
     preferences.studioProjectId ??
     preferences.scriptProjectId ??
     preferences.simulationProjectId ??
+    preferences.levelDesignProjectId ??
     preferences.createMapProjectId
   );
 }
@@ -120,11 +135,13 @@ export function getProductNavigationDestination(
   }
 
   if (item === 'simulation') return '/simulation-system';
+  if (item === 'levelDesign') return '/level-design';
   if (item === 'script') {
     const projectId = activeProjectId ?? preferences.scriptProjectId;
     return projectId ? `/script-system/${projectId}` : '/script-system';
   }
   if (item === 'gameDesignSystem') return '/game-design-systems';
+  if (item === 'systemDesigner') return '/system-designer';
   if (item === 'keco101') return '/keco-101';
   if (item === 'kecoAdmin') return '/keco-admin';
   return '/create-map';

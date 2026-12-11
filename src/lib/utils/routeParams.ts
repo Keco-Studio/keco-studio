@@ -21,6 +21,8 @@ export const SPECIAL_ROUTE_SEGMENTS = [
   'script-system',
   'create-map',
   'game-design-systems',
+  'system-designer',
+  'level-design',
   'keco-101',
   'design-upload',
   'mcp',
@@ -58,7 +60,7 @@ export function parseRouteParams(
   }
 
   // Product workspaces are never Studio project routes.
-  if (parts[0] === 'create-map' || parts[0] === 'game-design-systems' || parts[0] === 'keco-101') {
+  if (parts[0] === 'create-map' || parts[0] === 'game-design-systems' || parts[0] === 'system-designer' || parts[0] === 'level-design' || parts[0] === 'keco-101') {
     return {
       projectId: null,
       libraryId: null,

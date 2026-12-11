@@ -9,6 +9,9 @@ import {
 import {
   readScriptProjectPreference,
 } from '@/lib/script-system/projectPreference';
+import {
+  readLevelDesignProjectPreference,
+} from '@/lib/level-design/projectPreference';
 
 describe('active project preference', () => {
   const store = new Map<string, string>();
@@ -50,5 +53,34 @@ describe('active project preference', () => {
       projectId: 'project-1',
       projectName: 'Shared project',
     });
+  });
+
+  it('ignores a virtual active project and falls back to the Level Design project', () => {
+    store.set('keco.active-project-preference', JSON.stringify({
+      projectId: 'storyboard-system',
+      projectName: 'Storyboard',
+    }));
+    store.set('keco.level-design.projectPreference', JSON.stringify({
+      projectId: '11111111-1111-4111-8111-111111111111',
+      projectName: 'Playable project',
+    }));
+
+    expect(readLevelDesignProjectPreference()).toEqual({
+      projectId: '11111111-1111-4111-8111-111111111111',
+      projectName: 'Playable project',
+    });
+  });
+
+  it('returns no Level Design project when all stored ids are non-UUID values', () => {
+    store.set('keco.active-project-preference', JSON.stringify({
+      projectId: 'storyboard-system',
+      projectName: 'Storyboard',
+    }));
+    store.set('keco.level-design.projectPreference', JSON.stringify({
+      projectId: 'project-1',
+      projectName: 'Legacy project',
+    }));
+
+    expect(readLevelDesignProjectPreference()).toBeNull();
   });
 });
