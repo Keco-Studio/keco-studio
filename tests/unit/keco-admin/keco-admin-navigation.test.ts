@@ -30,8 +30,11 @@ describe('Keco Admin navigation', () => {
       studio: false,
       simulation: false,
       script: false,
+      storyboard: false,
       createMap: false,
+      levelDesign: false,
       gameDesignSystem: false,
+      systemDesigner: false,
       keco101: false,
       kecoAdmin: true,
     });

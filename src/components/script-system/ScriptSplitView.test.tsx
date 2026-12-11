@@ -3,6 +3,7 @@
 import { afterEach, beforeAll, describe, expect, it, jest } from '@jest/globals';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AssetRow } from '@/lib/types/libraryAssets';
 
 jest.mock('./ScriptSplitView.module.css', () => ({}));
@@ -158,7 +159,7 @@ describe('ScriptSplitView plot selection', () => {
     expect(markup).toContain('VISIBLE_SCENE_CONTENT');
   });
 
-  it('prefers a persisted AI plot graph over row-derived headings', () => {
+  it('preserves plot headings but discards edges absent from the current Script', () => {
     const markup = renderToStaticMarkup(
       <ScriptSplitView
         libraryId="lib"
@@ -179,7 +180,7 @@ describe('ScriptSplitView plot selection', () => {
     expect(markup).not.toContain('FIRST_PLOT_CONTENT');
     expect(markup).toContain('Suspense intro');
     expect(markup).toContain('Careful route');
-    expect(markup).toContain('East guest room');
+    expect(markup).not.toContain('East guest room');
   });
 
   it('shows filled choices at the bottom of a plot node without a Restart toolbar', () => {
@@ -297,6 +298,25 @@ describe('ScriptSplitView plot selection', () => {
     expect(markup).not.toContain('aria-label="Save Script"');
     expect(markup).toContain('Branch Structure');
     expect(markup).not.toContain('Generate Animation');
+  });
+
+  it('renders inline flow editing controls when a project context is available', () => {
+    const markup = renderToStaticMarkup(
+      <ScriptSplitView
+        projectId="project-1"
+        libraryId="lib"
+        rows={rows}
+        scriptColumns={{ typeKey: 'type', nameKey: 'name', contentKey: 'content' }}
+        flowRows={[]}
+        persistedGraph={{
+          nodes: [{ id: 'Start', label: 'Opening', rowIndex: 0, rowIndexes: [0, 1] }],
+          edges: [],
+        }}
+        supabase={{} as SupabaseClient}
+      />,
+    );
+
+    expect(markup).toContain('role="status"');
   });
 
 });

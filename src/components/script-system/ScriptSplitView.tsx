@@ -37,8 +37,11 @@ import {
 import { reconcileScriptFlowGraph } from '@/lib/script-system/reconcileScriptFlowGraph';
 import { useScriptDialogueEditor } from './useScriptDialogueEditor';
 import { FlowChartPanel } from './FlowChartPanel';
+import { InlineFlowChart } from './InlineFlowChart';
+import { projectFlowGraph } from '@/lib/script-system/flow-editing/projection';
 import { ScriptWorkspaceToolbar } from './ScriptWorkspaceToolbar';
 import styles from './ScriptSplitView.module.css';
+
 
 export type ScriptSplitViewProps = {
   projectId?: string;
@@ -129,18 +132,20 @@ export function ScriptSplitView({
     graph: initialGraph,
     rowIds,
   }));
-  let graph = graphState.graph;
+  let sceneGraph = graphState.graph;
   if (graphState.libraryId !== libraryId) {
-    graph = initialGraph;
-    setGraphState({ libraryId, graph, rowIds });
+    sceneGraph = initialGraph;
+    setGraphState({ libraryId, graph: sceneGraph, rowIds });
   } else if (!sameRowIds(graphState.rowIds, rowIds)) {
-    graph = retitleFlowGraph(coalesceThinLinearPlotNodes(reconcileScriptFlowGraph({
+    sceneGraph = retitleFlowGraph(coalesceThinLinearPlotNodes(reconcileScriptFlowGraph({
       graph: graphState.graph,
       previousRows: graphState.rowIds.map((id) => ({ id })),
       rows,
     }), flowRows), flowRows);
-    setGraphState({ libraryId, graph, rowIds });
+    setGraphState({ libraryId, graph: sceneGraph, rowIds });
   }
+  // Scene groups describe presentation; current row values determine every edge.
+  const graph = useMemo(() => projectFlowGraph(sceneGraph, rows.map((row, index) => ({ id: row.id, values: flowRows[index] ?? {} }))), [sceneGraph, rows, flowRows]);
   const [graphPreview, setGraphPreview] = useState<StoryGraphPreviewShowDetail | null>(null);
   const [plotSelection, setPlotSelection] = useState(() => ({
     libraryId,
@@ -199,6 +204,17 @@ export function ScriptSplitView({
     sourceToken,
   });
 
+  const [flowSaveRequest, setFlowSaveRequest] = useState(0);
+  const pendingFlowFlush = useRef<((saved: boolean) => void) | null>(null);
+  useEffect(() => () => { pendingFlowFlush.current?.(false); pendingFlowFlush.current = null; }, [libraryId]);
+  const beforeFlowOpen = async () => {
+    await dialogueEditor.waitForIdle();
+    if (!dialogueEditor.editingBlockId) return true;
+    return new Promise<boolean>(resolve => {
+      pendingFlowFlush.current = resolve;
+      setFlowSaveRequest(v => v + 1);
+    });
+  };
   const editingProps = dialogueEditor.enabled
     ? {
         characters: dialogueEditor.characters,
@@ -207,6 +223,8 @@ export function ScriptSplitView({
         setEditingBlockId: dialogueEditor.setEditingBlockId,
         finishEditingBlock: dialogueEditor.finishEditingBlock,
         isBusy: dialogueEditor.isBusy,
+        saveRequestVersion: flowSaveRequest,
+        onSaveRequestComplete: (saved: boolean) => { pendingFlowFlush.current?.(saved); pendingFlowFlush.current = null; },
         canUndo: dialogueEditor.canUndo,
         canRedo: dialogueEditor.canRedo,
         onUndo: () => dialogueEditor.undo(),
@@ -330,7 +348,7 @@ export function ScriptSplitView({
     <div className={styles.root}>
       <ScriptWorkspaceToolbar libraryName={libraryName} />
       <div
-        ref={bodyRef}
+        ref={bodyRef} data-script-copy-scope
         className={`${styles.body} ${dragging ? styles.dragging : ''}`}
       >
           <div
@@ -341,7 +359,11 @@ export function ScriptSplitView({
                 : { flex: `${ratio} 1 0%` }
             }
           >
-            <div className={styles.leftBody}>
+            <div className={styles.leftBody} tabIndex={0} onKeyDown={e=>{
+              if ((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==='z' && !e.altKey && !(e.target as Element).closest('textarea,input,[contenteditable=true]')) {
+                e.preventDefault(); if(e.shiftKey)void dialogueEditor.redo();else void dialogueEditor.undo();
+              }
+            }}>
                 <VisualNovelScriptView
                   rows={selectedRows}
                   scriptColumns={scriptColumns}
@@ -367,14 +389,22 @@ export function ScriptSplitView({
                 className={styles.rightPane}
                 style={{ flex: `${1 - ratio} 1 0%` }}
               >
-                <FlowChartPanel
+                {projectId && supabase && !graphPreview ? <InlineFlowChart
+                  key={`${projectId}:${libraryId}`}
+                  projectId={projectId} libraryId={libraryId} rowIds={rowIds} sourceVersion={JSON.stringify(flowRows)}
+                  characters={dialogueEditor.characters.map(c=>c.name)}
+                  onInsertDialogue={dialogueEditor.enabled ? speaker=>dialogueEditor.insertAfterBlock(null,speaker) : undefined}
+                  beforeOpen={beforeFlowOpen} onSaved={dialogueEditor.refreshAfterFlow}
+                  graph={displayedGraph} title="Branch Structure" selectedPlotNodeId={selectedPlotNodeId}
+                  onSelectPlotNode={selectPlotNode} onClose={() => setCollapsed(true)}
+                /> : <FlowChartPanel
                   graph={displayedGraph}
                   title="Branch Structure"
                   selectedPlotNodeId={selectedPlotNodeId}
                   previewNodeIds={graphPreview?.graph.createdNodeIds}
                   onSelectPlotNode={selectPlotNode}
                   onClose={() => setCollapsed(true)}
-                />
+                />}
               </div>
             </>
           ) : null}

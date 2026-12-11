@@ -35,8 +35,11 @@ describe('Keco Script LeftNav wiring', () => {
       studio: false,
       simulation: false,
       script: true,
+      storyboard: false,
       createMap: false,
+      levelDesign: false,
       gameDesignSystem: false,
+      systemDesigner: false,
       keco101: false,
       kecoAdmin: false,
     });
