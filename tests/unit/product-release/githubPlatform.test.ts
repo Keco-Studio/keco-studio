@@ -191,6 +191,22 @@ describe('GitHub release discovery', () => {
     await expect(new GitHubReleasePlatform(runner).findReservation(webRepository, webCommit)).resolves.toEqual(reservation);
   });
 
+  test('recovers a published reservation when its manifest asset upload was interrupted', async () => {
+    const reservation = manifest();
+    const published = githubRelease({
+      draft: false,
+      body: JSON.stringify(reservation),
+      assets: [],
+    });
+    const runner = new RecordingRunner([
+      { stdout: releaseList(published) },
+      { stdout: JSON.stringify([exactTagRef(webRepository, webCommit)]) },
+      { stdout: `${webCommit}\n` },
+    ]);
+
+    await expect(new GitHubReleasePlatform(runner).findReservation(webRepository, webCommit)).resolves.toEqual(reservation);
+  });
+
   test('uses the manifest asset as canonical when only the draft body status update was interrupted', async () => {
     const body = parseProductReleaseManifest({ ...manifest(), status: 'desktop_ready' });
     const draft = githubRelease({
@@ -336,12 +352,12 @@ test('creates an exact draft reservation and replaces only its manifest asset', 
   expect(runner.calls[4]).toEqual({ command: 'gh', args: ['api', '--method', 'DELETE', `repos/${webRepository}/releases/assets/201`] });
   expect(runner.calls[5]).toEqual({
     command: 'gh',
-    args: [
+    args: expect.arrayContaining([
       'api', '--method', 'POST', 'https://uploads.github.test/repos/Keco-Studio/keco-studio/releases/20/assets?name=product-release.json',
-      '-H', 'Content-Type: application/octet-stream', '--input', '-',
-    ],
-    options: { stdin: `${JSON.stringify(reservation, null, 2)}\n` },
+      '-H', 'Content-Type: application/octet-stream', '--input', expect.stringMatching(/keco-product-release-[^/]+\/product-release\.json$/),
+    ]),
   });
+  expect(runner.calls[5].options).toBeUndefined();
   expect(runner.calls[6]).toEqual({ command: 'gh', args: ['api', `repos/${webRepository}/releases/tags/v0.5.1`] });
   expect(runner.calls[7]).toEqual({
     command: 'gh',

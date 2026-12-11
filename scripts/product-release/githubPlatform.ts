@@ -1,3 +1,7 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { z } from 'zod';
 
 import type { CommandRunner } from './commandRunner';
@@ -289,7 +293,9 @@ export class GitHubReleasePlatform implements ReleasePlatform, StableReleasePlat
     const manifest = assetManifest ?? bodyManifest;
     if (!manifest) return null;
     if (release.prerelease) throw new Error(`Unified release ${release.tag_name} cannot be a prerelease`);
-    if (!release.draft && !asset) throw new Error(`Public release ${release.tag_name} is missing product-release.json asset`);
+    if (!release.draft && !asset && (!bodyManifest || bodyManifest.status === 'published')) {
+      throw new Error(`Public release ${release.tag_name} is missing product-release.json asset`);
+    }
     if (release.tag_name !== `v${manifest.productVersion}`) {
       throw new Error(`Release tag ${release.tag_name} does not match product version ${manifest.productVersion}`);
     }
@@ -432,10 +438,17 @@ export class GitHubReleasePlatform implements ReleasePlatform, StableReleasePlat
       await this.runner.run('gh', ['api', '--method', 'DELETE', `repos/${repository}/releases/assets/${existing[0].id}`]);
     }
     const uploadUrl = release.upload_url.replace('{?name,label}', '?name=product-release.json');
-    await this.runner.run('gh', [
-      'api', '--method', 'POST', uploadUrl,
-      '-H', 'Content-Type: application/octet-stream', '--input', '-',
-    ], { stdin: `${JSON.stringify(manifest, null, 2)}\n` });
+    const temporaryDirectory = await mkdtemp(join(tmpdir(), 'keco-product-release-'));
+    const temporaryManifest = join(temporaryDirectory, 'product-release.json');
+    try {
+      await writeFile(temporaryManifest, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+      await this.runner.run('gh', [
+        'api', '--method', 'POST', uploadUrl,
+        '-H', 'Content-Type: application/octet-stream', '--input', temporaryManifest,
+      ]);
+    } finally {
+      await rm(temporaryDirectory, { recursive: true, force: true });
+    }
     const verifiedRelease = await this.readReleaseByTag(repository, manifest.productVersion);
     const verifiedAssets = verifiedRelease.assets.filter(asset => asset.name === 'product-release.json');
     if (verifiedAssets.length !== 1) throw new Error(`Release v${manifest.productVersion} must have exactly one product-release.json asset`);
