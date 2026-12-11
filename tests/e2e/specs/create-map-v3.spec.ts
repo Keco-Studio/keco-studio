@@ -63,6 +63,14 @@ type MockMap = {
   delayMs?: number;
 };
 
+type PlanSnapshot = {
+  id: string;
+  mapId: string;
+  draftRevisionId: string;
+  draftSaveVersion: number;
+  planFingerprint: string;
+};
+
 type MockConversationPlanNode = {
   id: string;
   type: 'plan';
@@ -199,6 +207,7 @@ class CreateMapV3MockBackend {
   readonly conversations = new Map<string, MockConversation>();
   readonly references: ReferenceRecord[] = [];
   readonly edgeBodies: Array<Record<string, unknown>> = [];
+  readonly planSnapshots = new Map<string, PlanSnapshot>();
   lastPlanRequest: Record<string, unknown> | null = null;
   createAssetRpc: { name: string; args: Record<string, unknown> } | null = null;
   failNextValidation = false;
@@ -319,6 +328,26 @@ class CreateMapV3MockBackend {
     };
   }
 
+  private planSnapshotKey(mapId: string, revisionId: string, saveVersion: number): string {
+    return `${mapId}:${revisionId}:${saveVersion}`;
+  }
+
+  private savePlanSnapshot(map: MockMap, revision: RevisionV3, expectedSaveVersion: number): PlanSnapshot | null {
+    if (map.currentRevisionId !== revision.id || revision.save_version !== expectedSaveVersion) return null;
+    const key = this.planSnapshotKey(map.id, revision.id, expectedSaveVersion);
+    const existing = this.planSnapshots.get(key);
+    if (existing) return existing;
+    const snapshot = {
+      id: uuid(++this.sequence),
+      mapId: map.id,
+      draftRevisionId: revision.id,
+      draftSaveVersion: expectedSaveVersion,
+      planFingerprint: fingerprint(revision.plan),
+    };
+    this.planSnapshots.set(key, snapshot);
+    return snapshot;
+  }
+
   private async handleReferences(route: Route): Promise<void> {
     if (route.request().method() === 'GET') return json(route, { references: this.references });
     this.uploadSequence += 1;
@@ -410,13 +439,33 @@ class CreateMapV3MockBackend {
     }
 
     if (body.action === 'prepare_map_generation') {
+      if (Number(body.saveVersion) !== revision.save_version) {
+        return json(route, {
+          error: 'The map revision or save version is stale.',
+          code: 'MAP_REVISION_STALE',
+        }, 409);
+      }
       let asset = [...this.assets.values()].find((candidate) =>
         candidate.map_revision_id === revision.id
       );
       let nextDraftRevisionId: string | null = null;
       if (!asset) {
+        const expectedSaveVersion = Number(body.saveVersion);
+        const snapshot = this.savePlanSnapshot(map, revision, expectedSaveVersion);
+        if (!snapshot) {
+          return json(route, {
+            error: 'The map revision or save version is stale.',
+            code: 'MAP_REVISION_STALE',
+          }, 409);
+        }
         const generationId = uuid(++this.sequence);
         const planFingerprint = fingerprint(revision.plan);
+        if (snapshot.planFingerprint !== planFingerprint) {
+          return json(route, {
+            error: 'The map revision or save version is stale.',
+            code: 'MAP_REVISION_STALE',
+          }, 409);
+        }
         nextDraftRevisionId = uuid(++this.sequence);
         map.revisions.set(nextDraftRevisionId, {
           ...structuredClone(revision),
@@ -435,6 +484,7 @@ class CreateMapV3MockBackend {
             p_expected_save_version: body.saveVersion,
             p_generation_id: generationId,
             p_plan_fingerprint: planFingerprint,
+            p_plan_version_id: snapshot.id,
           },
         };
       }
@@ -769,6 +819,9 @@ class CreateMapV3MockBackend {
       const map = this.maps.get(body.p_map_id);
       const revision = map?.revisions.get(body.p_revision_id);
       if (!map || revision?.schema_version !== 3) return json(route, [], 409);
+      if (map.currentRevisionId !== revision.id || revision.save_version !== body.p_expected_save_version) {
+        return json(route, [{ status: 'conflict', save_version: null }]);
+      }
       revision.plan = body.p_plan;
       revision.scene = body.p_scene;
       revision.save_version += 1;
@@ -1130,9 +1183,19 @@ test.describe('Create Map V3 mocked workflow', () => {
       name: 'prepare_map_generation_v3',
       args: expect.objectContaining({
         p_revision_id: expect.any(String),
+        p_expected_save_version: 1,
         p_generation_id: expect.any(String),
+        p_plan_version_id: expect.any(String),
       }),
     });
+    expect([...backend.planSnapshots.values()]).toEqual([
+      expect.objectContaining({
+        id: createAssetRpc?.args.p_plan_version_id,
+        draftRevisionId: createAssetRpc?.args.p_revision_id,
+        draftSaveVersion: 1,
+        planFingerprint: fingerprint(planFixture({ description: exactDescription })),
+      }),
+    ]);
     expect(backend.edgeBodies.map((body) => body.operation)).toEqual(['submit', 'poll', 'validate']);
     expect(backend.assets.size).toBe(1);
     expect([...backend.assets.values()][0]).toMatchObject({

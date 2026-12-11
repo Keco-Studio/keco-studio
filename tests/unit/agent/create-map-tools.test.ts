@@ -59,6 +59,7 @@ beforeEach(() => {
     claimDraft: jest.fn().mockResolvedValue({ status: 'claimed', claimToken: id(7), source: undefined, sourceToken: null, references: { references: [], styleReference: null } }),
     createDraft: jest.fn().mockResolvedValue(workspace), releaseDraft: jest.fn(), updateDraft: jest.fn(),
     readRevision: jest.fn().mockResolvedValue({ saveVersion: 0, plan }),
+    savePlanSnapshot: jest.fn().mockResolvedValue({ planVersionId: id(10), saveVersion: 0 }),
     prepareAssetPlan: jest.fn().mockResolvedValue({ publishedRevisionId: id(5), nextDraftRevisionId: id(9), assetId: id(6), status: 'planned' }),
     findGeneration: jest.fn().mockImplementation(async () => state),
     readGeneration: jest.fn().mockImplementation(async (input) => {

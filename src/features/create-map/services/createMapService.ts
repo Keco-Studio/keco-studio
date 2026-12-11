@@ -890,6 +890,41 @@ export function createMapService(supabase: SupabaseClient) {
       return row.save_version;
     },
 
+    async savePlanV3(identity: MapDraftIdentity): Promise<{
+      planVersionId: string;
+      saveVersion: number;
+    }> {
+      const { data, error } = await supabase.rpc('save_map_plan_v3', {
+        p_map_id: identity.mapId,
+        p_draft_revision_id: identity.revisionId,
+        p_expected_save_version: identity.saveVersion,
+      });
+      if (error) throw new CreateMapServiceError(error.code ?? 'save_plan_failed', error.message);
+      const row = firstRow<{
+        status: string;
+        plan_version_id: string | null;
+        draft_save_version: number | null;
+      }>(data);
+      if (row.status === 'conflict') throw new CreateMapServiceError('save_conflict');
+      if (
+        row.status !== 'saved'
+        || typeof row.plan_version_id !== 'string'
+        || !UUID_PATTERN.test(row.plan_version_id)
+        || typeof row.draft_save_version !== 'number'
+        || !Number.isSafeInteger(row.draft_save_version)
+        || row.draft_save_version < 0
+      ) {
+        throw new CreateMapServiceError('invalid_response');
+      }
+      if (row.draft_save_version !== identity.saveVersion) {
+        throw new CreateMapServiceError('save_conflict');
+      }
+      return {
+        planVersionId: row.plan_version_id,
+        saveVersion: row.draft_save_version,
+      };
+    },
+
     async forkDraft(identity: MapDraftIdentity, plan: MapPlan, scene: MapScene): Promise<MapDraftIdentity> {
       const { data: map, error: mapError } = await supabase
         .from('map_projects')
@@ -1047,6 +1082,7 @@ export function createMapService(supabase: SupabaseClient) {
       saveVersion: number;
       generationId: string;
       planFingerprint: string;
+      planVersionId: string;
     }) {
       const { data, error } = await supabase.rpc('prepare_map_generation_v3', {
         p_map_id: input.mapId,
@@ -1054,6 +1090,7 @@ export function createMapService(supabase: SupabaseClient) {
         p_expected_save_version: input.saveVersion,
         p_generation_id: input.generationId,
         p_plan_fingerprint: input.planFingerprint,
+        p_plan_version_id: input.planVersionId,
       });
       if (error) throw new CreateMapServiceError(error.code ?? 'prepare_generation_failed', error.message);
       return firstRow<{
