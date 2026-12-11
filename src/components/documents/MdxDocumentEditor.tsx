@@ -19,6 +19,7 @@ import {
   type MouseEvent,
   type Ref,
 } from 'react';
+import { isInAppUrl, openExternalUrl } from '@/lib/desktopRuntime';
 import {
   MDXEditor,
   headingsPlugin,
@@ -301,7 +302,10 @@ function normalizeLinkValue(rawHref: string): string | null {
   }
 }
 
-function handleLinkDoubleClick(event: MouseEvent<HTMLDivElement>) {
+function handleLinkDoubleClick(
+  event: MouseEvent<HTMLDivElement>,
+  onError: (message: string | null) => void,
+) {
   const target = event.target instanceof Element ? event.target : null;
   const link = target?.closest<HTMLAnchorElement>('a[href]');
   if (!link) return;
@@ -309,12 +313,17 @@ function handleLinkDoubleClick(event: MouseEvent<HTMLDivElement>) {
   event.preventDefault();
   const linkValue = normalizeLinkValue(link.getAttribute('href') ?? '');
   if (!linkValue) return;
-  const href = linkValue.startsWith('/')
-    ? new URL(linkValue, window.location.origin).href
-    : linkValue;
+  if (isInAppUrl(linkValue)) {
+    event.stopPropagation();
+    window.location.assign(linkValue);
+    return;
+  }
 
   event.stopPropagation();
-  window.open(href, '_blank', 'noopener,noreferrer');
+  onError(null);
+  void openExternalUrl(linkValue, 'content', 'new-tab').catch((openError: unknown) => {
+    onError(openError instanceof Error ? openError.message : 'Unable to open this link.');
+  });
 }
 
 export default function MdxDocumentEditor({
@@ -332,6 +341,7 @@ export default function MdxDocumentEditor({
   const editorMethodsRef = useRef<MDXEditorMethods | null>(null);
   const editorFrameRef = useRef<HTMLDivElement>(null);
   const [selectedMapArtifact, setSelectedMapArtifact] = useState<GddMapArtifactView | null>(null);
+  const [linkError, setLinkError] = useState<string | null>(null);
   const collaborationSession = collaboration?.session;
   const collaborationUsername = collaboration?.username;
   const collaborationCursorColor = collaboration?.cursorColor;
@@ -500,8 +510,9 @@ export default function MdxDocumentEditor({
       ref={editorFrameRef}
       className={styles.editorFrame}
       translate="no"
-      onDoubleClick={handleLinkDoubleClick}
+      onDoubleClick={(event) => handleLinkDoubleClick(event, setLinkError)}
     >
+      {linkError && <div role="alert">{linkError}</div>}
       <ResourceReferenceProvider key={documentId} projectId={projectId}>
         <GddMapReferenceProvider projectId={projectId}>
           <MDXEditor

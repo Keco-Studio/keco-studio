@@ -10,8 +10,7 @@ jobs:
   test:
     # Leave enough time for the isolated Supabase stack and the test shard.
     timeout-minutes: 120
-    # Playwright 1.57 supports Ubuntu 24.04, while ubuntu-latest may advance
-    # to a newer image before Playwright publishes matching browser deps.
+    # Pin the runner image so browser behavior does not change unexpectedly.
     runs-on: ubuntu-24.04
     if: github.repository == 'Keco-Studio/keco-studio'
     strategy:
@@ -63,7 +62,7 @@ jobs:
     
     - uses: actions/setup-node@v4
       with:
-        node-version: lts/*
+        node-version: '24'
         # Enable npm caching for faster dependency installation
         cache: 'npm'
     

@@ -5,6 +5,7 @@ import { AuthProvider } from '@/lib/contexts/AuthContext';
 import { NavigationProvider } from '@/lib/contexts/NavigationContext';
 import { QueryProvider } from '@/lib/providers/QueryProvider';
 import { DesktopModeMarker } from '@/components/desktop/DesktopModeMarker';
+import { DesktopUpdateGate } from '@/components/desktop/DesktopUpdateGate';
 import './globals.css';
 
 export const metadata: Metadata = {
@@ -22,6 +23,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body suppressHydrationWarning>
         <Suspense fallback={null}>
           <DesktopModeMarker />
+          <DesktopUpdateGate />
         </Suspense>
         <QueryProvider>
           <SupabaseProvider>

@@ -28,7 +28,7 @@ describe('Game Design System durable worker scheduling contract', () => {
   });
 
   it('syncs the worker secret to production Vercel as CRON_SECRET', () => {
-    const deployWorkflow = readFileSync(join(repositoryRoot, '.github/workflows/deploy-vercel.yml'), 'utf8');
+    const deployWorkflow = readFileSync(join(repositoryRoot, '.github/workflows/deploy-production.yml'), 'utf8');
 
     expect(deployWorkflow).toContain('GAME_DESIGN_SYSTEM_WORKER_SECRET');
     expect(deployWorkflow).toMatch(/vercel env add CRON_SECRET production --force/);

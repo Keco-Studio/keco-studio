@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 const workflow = fs.readFileSync(
-  path.join(process.cwd(), ".github/workflows/deploy-vercel.yml"),
+  path.join(process.cwd(), ".github/workflows/deploy-production.yml"),
   "utf8",
 );
 
@@ -28,10 +28,10 @@ describe("production paid-generation Edge Function deployment", () => {
       'supabase functions deploy mcp --no-verify-jwt --project-ref "$PROJECT_REF"',
     ];
 
-    expect(productionJob).toContain("github.event_name == 'push'");
-    expect(productionJob).toMatch(
-      /github\.ref == 'refs\/heads\/(?:main|master)'/,
-    );
+    expect(productionJob).toContain("needs: [validate, migrate-production, deploy]");
+    expect(productionJob).toContain("needs.validate.result == 'success'");
+    expect(productionJob).toContain("needs.migrate-production.result == 'skipped'");
+    expect(productionJob).toContain("needs.deploy.result == 'success'");
 
     const executableLines = productionJob
       .split("\n")
@@ -89,8 +89,8 @@ describe("production paid-generation Edge Function deployment", () => {
     expect(productionJob).toContain(
       'supabase secrets set PIXELLAB_API_TOKEN="$PIXELLAB_TOKEN"',
     );
-    expect(productionJob).toContain(
-      "PIXELLAB_API_TOKEN GitHub secret is not configured; retaining the existing Supabase secret",
+    expect(productionJob).toMatch(
+      /if \[ -n "\$PIXELLAB_TOKEN" \]; then supabase secrets set PIXELLAB_API_TOKEN="\$PIXELLAB_TOKEN"[^\n]+; fi/,
     );
     expect(
       productionJob.indexOf('supabase secrets set PIXELLAB_API_TOKEN="$PIXELLAB_TOKEN"'),

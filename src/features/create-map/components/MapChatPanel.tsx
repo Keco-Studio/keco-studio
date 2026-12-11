@@ -19,6 +19,7 @@ import {
 } from "../model/directMapSchema";
 import type { MapConversationSnapshot } from "../model/mapConversation";
 import styles from "../CreateMapWorkbench.module.css";
+import { saveUrl } from "@/lib/desktopRuntime";
 
 export type MapChatMessage = {
   id: string;
@@ -130,6 +131,7 @@ export function MapChatPanel({
   activePlan = null,
   fileAccept = ".txt,.md,.docx,text/plain,text/markdown,application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 }: MapChatPanelProps) {
+  const [downloadError, setDownloadError] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [query, setQuery] = useState("");
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
@@ -308,21 +310,29 @@ export function MapChatPanel({
             />
           </button>
         ) : (
-          <a
+          <button
+            type="button"
             className={styles.mapResourceAction}
             aria-label={actionLabel}
             title={actionLabel}
-            href={card.downloadUrl}
-            download
+            onClick={() => {
+              setDownloadError(null);
+              void saveUrl(card.downloadUrl, `${card.title}.png`, "image/png").catch((downloadFailure: unknown) => {
+                setDownloadError(
+                  downloadFailure instanceof Error ? downloadFailure.message : "Unable to download the map.",
+                );
+              });
+            }}
           >
             <DownloadOutlined aria-hidden="true" />
-          </a>
+          </button>
         )}
       </div>
     ) : null;
 
   return (
     <section className={styles.chatPanel} aria-label="Map conversation">
+      {downloadError && <div role="alert">{downloadError}</div>}
       <header className={styles.chatHeader}>
         <button
           type="button"

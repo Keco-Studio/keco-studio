@@ -1,19 +1,11 @@
 'use client';
 
 import { useCallback, useState } from 'react';
+import { saveBlob } from '@/lib/desktopRuntime';
 import type { LevelDesignSceneV1 } from '../model/scene';
 import { exportAllPages, sanitizeExportFilename, sceneToPng } from '../model/exportScene';
 
 type ExportPage = { name: string; scene: LevelDesignSceneV1 };
-
-function downloadBlob(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename;
-  anchor.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 0);
-}
 
 export function useLevelDesignExport(input: {
   draftName: string;
@@ -30,10 +22,10 @@ export function useLevelDesignExport(input: {
       if (!(await input.flush())) throw new Error('Save before export failed.');
       if (all) {
         const zip = await exportAllPages(input.draftName, input.pages);
-        downloadBlob(zip, `${sanitizeExportFilename(input.draftName)}.zip`);
+        await saveBlob(zip, `${sanitizeExportFilename(input.draftName)}.zip`, zip.type);
       } else {
         const png = await sceneToPng(input.currentPage.scene);
-        downloadBlob(png, `${sanitizeExportFilename(input.currentPage.name)}.png`);
+        await saveBlob(png, `${sanitizeExportFilename(input.currentPage.name)}.png`, png.type);
       }
       setStatus('complete');
     } catch {

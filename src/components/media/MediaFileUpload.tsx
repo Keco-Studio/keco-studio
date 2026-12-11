@@ -10,6 +10,7 @@ import { useAuth } from '@/lib/contexts/AuthContext';
 import { getCurrentUserId } from '@/lib/services/authorizationService';
 import { useProjectRoleQuery } from '@/lib/hooks/useProjectRoleQuery';
 import { storageQuotaMessage } from '@/lib/storageQuotaMessage';
+import { openExternalUrl } from '@/lib/desktopRuntime';
 import {
   uploadMediaFile,
   validateMediaFile,
@@ -215,7 +216,16 @@ export function MediaFileUpload({
     if (isImageFile(value.fileType)) {
       setShowImagePreview(true);
     } else {
-      window.open(value.url, '_blank', 'noopener,noreferrer');
+      void handleOpenExternal();
+    }
+  };
+
+  const handleOpenExternal = async () => {
+    if (!value?.url) return;
+    try {
+      await openExternalUrl(value.url, 'content', 'new-tab');
+    } catch (openError) {
+      message.error(openError instanceof Error ? openError.message : 'Unable to open file');
     }
   };
 
@@ -454,7 +464,7 @@ export function MediaFileUpload({
               <button
                 type="button"
                 className={styles.modalButton}
-                onClick={() => window.open(value.url, '_blank', 'noopener,noreferrer')}
+                onClick={() => void handleOpenExternal()}
               >
                 Open in new tab
               </button>

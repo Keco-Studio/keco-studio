@@ -22,6 +22,7 @@ import type { CollaboratorRole } from '@/lib/types/collaboration';
 import { useLibraryDataOptional } from '@/lib/contexts/LibraryDataContext';
 import { useSupabase } from '@/lib/SupabaseContext';
 import { ShareButton } from '@/components/shared/ShareButton';
+import { saveBlob } from '@/lib/desktopRuntime';
 import { DocumentHistoryIcon } from './components/DocumentHistoryIcon';
 import {
   LIBRARY_TABLE_HISTORY_COMMAND_EVENT,
@@ -117,13 +118,7 @@ export function LibraryHeader({
         const fileName = match
           ? match[1].trim()
           : `export_${key === 'xlsx' ? 'table' : 'data'}.${key}`;
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = fileName;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(a.href);
+        await saveBlob(blob, fileName, blob.type);
       } catch (e) {
         showErrorToast(e instanceof Error ? e.message : 'Export failed');
       } finally {

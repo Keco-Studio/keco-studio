@@ -1,0 +1,325 @@
+name: Deploy Production from Main
+run-name: Production web ${{ github.sha }}
+
+on:
+  push:
+    branches:
+      - main
+
+concurrency:
+  group: production-deploy-main
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    outputs:
+      has-migrations: ${{ steps.migrations.outputs.has-migrations }}
+      product-version: ${{ steps.identity.outputs.product-version }}
+      desktop-protocol-version: ${{ steps.identity.outputs.desktop-protocol-version }}
+      release-id: ${{ steps.identity.outputs.release-id }}
+    env:
+      WEB_COMMIT: ${{ github.sha }}
+      PREVIOUS_WEB_COMMIT: ${{ github.event.before }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: "${{ github.sha }}"
+          fetch-depth: 0
+      - id: identity
+        name: Resolve latest stable Studio product version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases?per_page=100" > releases.json
+          PRODUCT_VERSION=$(node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs';
+          const pages = JSON.parse(readFileSync('releases.json', 'utf8'));
+          const stable = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+          const versions = pages.flat().filter(release => !release.draft && !release.prerelease)
+              .map(release => release.tag_name.match(/^v(.+)$/)?.[1])
+              .filter(value => value && stable.test(value))
+              .sort((left, right) => {
+                const a = left.split('.').map(BigInt);
+                const b = right.split('.').map(BigInt);
+                return a[0] < b[0] ? -1 : a[0] > b[0] ? 1
+                  : a[1] < b[1] ? -1 : a[1] > b[1] ? 1
+                    : a[2] < b[2] ? -1 : a[2] > b[2] ? 1 : 0;
+              });
+          if (!versions.length) throw new Error('No stable Studio product release exists');
+          process.stdout.write(versions.at(-1));
+          NODE
+          )
+          echo "product-version=$PRODUCT_VERSION" >> "$GITHUB_OUTPUT"
+          PROTOCOL_VERSION=0
+          RELEASE_ID=
+          HAS_MANIFEST=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/v${PRODUCT_VERSION}" --jq '[.assets[].name] | index("product-release.json") != null')
+          if [ "$HAS_MANIFEST" = true ]; then
+            mkdir -p release-meta
+            gh release download "v${PRODUCT_VERSION}" --repo "$GITHUB_REPOSITORY" --pattern product-release.json --dir release-meta
+            IDENTITY=$(PRODUCT_VERSION="$PRODUCT_VERSION" node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs';
+          const manifest = JSON.parse(readFileSync('release-meta/product-release.json', 'utf8'));
+          if (manifest.productVersion !== process.env.PRODUCT_VERSION) {
+            throw new Error('product-release.json version does not match the latest stable Studio Release');
+          }
+          if (!Number.isSafeInteger(manifest.desktopProtocolVersion) || manifest.desktopProtocolVersion < 1) {
+            throw new Error('product-release.json has an invalid desktopProtocolVersion');
+          }
+          if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(manifest.releaseId)) {
+            throw new Error('product-release.json has an invalid releaseId');
+          }
+          process.stdout.write(`${manifest.desktopProtocolVersion}\n${manifest.releaseId}`);
+          NODE
+            )
+            PROTOCOL_VERSION=$(printf '%s\n' "$IDENTITY" | sed -n '1p')
+            RELEASE_ID=$(printf '%s\n' "$IDENTITY" | sed -n '2p')
+          fi
+          echo "desktop-protocol-version=$PROTOCOL_VERSION" >> "$GITHUB_OUTPUT"
+          echo "release-id=$RELEASE_ID" >> "$GITHUB_OUTPUT"
+      - id: migrations
+        name: Detect migrations in the pushed main range
+        run: |
+          BASE_COMMIT="$PREVIOUS_WEB_COMMIT"
+          if [[ ! "$BASE_COMMIT" =~ ^[0-9a-f]{40}$ ]] || [[ "$BASE_COMMIT" =~ ^0{40}$ ]]; then
+            BASE_COMMIT=$(git rev-parse "${WEB_COMMIT}^")
+          fi
+          MIGRATION_FILES=$(bash scripts/detect-migration-changes.sh "$BASE_COMMIT")
+          if [ -n "$MIGRATION_FILES" ]; then
+            echo "has-migrations=true" >> "$GITHUB_OUTPUT"
+            printf '%s\n' "$MIGRATION_FILES"
+          else
+            echo "has-migrations=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  migrate-production:
+    runs-on: ubuntu-24.04
+    needs: validate
+    if: ${{ needs.validate.outputs.has-migrations == 'true' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: "${{ github.sha }}"
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.105.0
+      - name: Push production database migrations
+        env:
+          PROD_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN_PROD }}
+          GENERAL_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF_PROD }}
+        run: |
+          if [ -n "$PROD_TOKEN" ]; then export SUPABASE_ACCESS_TOKEN="$PROD_TOKEN"; else export SUPABASE_ACCESS_TOKEN="$GENERAL_TOKEN"; fi
+          test -n "$SUPABASE_ACCESS_TOKEN"
+          test -n "$PROJECT_REF"
+          supabase link --project-ref "$PROJECT_REF"
+          supabase db push --include-all --yes
+
+  deploy:
+    runs-on: ubuntu-24.04
+    needs: [validate, migrate-production]
+    if: |
+      always() &&
+      needs.validate.result == 'success' &&
+      (needs.migrate-production.result == 'success' || needs.migrate-production.result == 'skipped')
+    outputs:
+      deployment-url: ${{ steps.deploy.outputs.deployment-url }}
+    env:
+      PRODUCT_VERSION: ${{ needs.validate.outputs.product-version }}
+      WEB_COMMIT: ${{ github.sha }}
+      DESKTOP_PROTOCOL_VERSION: ${{ needs.validate.outputs.desktop-protocol-version }}
+      RELEASE_ID: ${{ needs.validate.outputs.release-id }}
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: "${{ github.sha }}"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run lint
+        continue-on-error: true
+      - name: Install Vercel CLI
+        run: npm install --global vercel@59.10.0
+
+      - name: Sync production DeepSeek model IDs and endpoint
+        env:
+          DEEPSEEK_API_URL: ${{ secrets.DEEPSEEK_API_URL }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: |
+          test -n "$DEEPSEEK_API_URL"
+          test -n "$DEEPSEEK_API_KEY"
+          MODEL_ID="deepseek-flash"
+          sync_production_config() { printf '%s' "$2" | vercel env add "$1" production --force --yes --no-sensitive --token="$VERCEL_TOKEN"; }
+          sync_production_secret() { printf '%s' "$2" | vercel env add "$1" production --force --yes --sensitive --token="$VERCEL_TOKEN"; }
+          for name in LLM_MODEL DEEPSEEK_MODEL GAME_DESIGN_SYSTEM_LLM_MODEL GDD_GENERATION_LLM_MODEL CREATE_MAP_LLM_MODEL CREATE_MAP_VISION_MODEL; do
+            sync_production_config "$name" "$MODEL_ID"
+          done
+          for name in LLM_API_URL GAME_DESIGN_SYSTEM_LLM_API_URL GDD_GENERATION_LLM_API_URL CREATE_MAP_LLM_API_URL CREATE_MAP_VISION_API_URL; do
+            sync_production_config "$name" "$DEEPSEEK_API_URL"
+          done
+          for name in LLM_API_KEY GAME_DESIGN_SYSTEM_LLM_API_KEY GDD_GENERATION_LLM_API_KEY CREATE_MAP_LLM_API_KEY CREATE_MAP_VISION_API_KEY; do
+            sync_production_secret "$name" "$DEEPSEEK_API_KEY"
+          done
+
+      - name: Sync production MCP connection signing secret
+        env:
+          MCP_CONNECTION_ID_SIGNING_SECRET: ${{ secrets.MCP_CONNECTION_ID_SIGNING_SECRET }}
+        run: |
+          test -n "$MCP_CONNECTION_ID_SIGNING_SECRET"
+          printf '%s' "$MCP_CONNECTION_ID_SIGNING_SECRET" | vercel env add MCP_CONNECTION_ID_SIGNING_SECRET production --force --yes --token="$VERCEL_TOKEN"
+
+      - name: Sync production MCP codec secret
+        env:
+          MCP_CODEC_SECRET: ${{ secrets.MCP_CODEC_SECRET }}
+        run: |
+          test -n "$MCP_CODEC_SECRET"
+          printf '%s' "$MCP_CODEC_SECRET" | vercel env add MCP_CODEC_SECRET production --force --yes --token="$VERCEL_TOKEN"
+
+      - name: Sync production PixelLab service role
+        env:
+          SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          test -n "$SERVICE_ROLE_KEY"
+          printf '%s' "$SERVICE_ROLE_KEY" | vercel env add SUPABASE_SERVICE_ROLE_KEY production --force --yes --token="$VERCEL_TOKEN"
+
+      - name: Sync production Game Design System worker secret
+        env:
+          GAME_DESIGN_SYSTEM_WORKER_SECRET: ${{ secrets.GAME_DESIGN_SYSTEM_WORKER_SECRET }}
+        run: |
+          test -n "$GAME_DESIGN_SYSTEM_WORKER_SECRET"
+          printf '%s' "$GAME_DESIGN_SYSTEM_WORKER_SECRET" | vercel env add CRON_SECRET production --force --yes --token="$VERCEL_TOKEN"
+
+      - name: Sync production Stripe Checkout secrets
+        env:
+          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
+          STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
+          NEXT_PUBLIC_SITE_URL: ${{ secrets.NEXT_PUBLIC_SITE_URL }}
+        run: |
+          sync_vercel_env() { printf '%s' "$2" | vercel env add "$1" production --force --yes --token="$VERCEL_TOKEN"; }
+          if [ -n "$STRIPE_SECRET_KEY" ]; then sync_vercel_env STRIPE_SECRET_KEY "$STRIPE_SECRET_KEY"; fi
+          if [ -n "$STRIPE_WEBHOOK_SECRET" ]; then sync_vercel_env STRIPE_WEBHOOK_SECRET "$STRIPE_WEBHOOK_SECRET"; fi
+          if [ -n "$NEXT_PUBLIC_SITE_URL" ]; then sync_vercel_env NEXT_PUBLIC_SITE_URL "$NEXT_PUBLIC_SITE_URL"; fi
+
+      - name: Sync production Keco Admin user id
+        env:
+          KECO_ADMIN_USER_ID: ${{ secrets.KECO_ADMIN_USER_ID }}
+        run: |
+          if [ -z "$KECO_ADMIN_USER_ID" ]; then
+            echo "::warning::KECO_ADMIN_USER_ID is unset; Keco Admin stays hidden"
+            exit 0
+          fi
+          printf '%s' "$KECO_ADMIN_USER_ID" | vercel env add KECO_ADMIN_USER_ID production --force --yes --token="$VERCEL_TOKEN"
+
+      - name: Pull Vercel Environment Information
+        run: |
+          TARGET_ENV=production
+          echo "TARGET_ENV=$TARGET_ENV" >> "$GITHUB_ENV"
+          vercel pull --yes --environment="$TARGET_ENV" --token="$VERCEL_TOKEN"
+
+      - name: Verify Stripe Checkout environment
+        run: |
+          ENV_FILE=".vercel/.env.${TARGET_ENV}.local"
+          test -s "$ENV_FILE"
+          if ! grep -Eq '^STRIPE_SECRET_KEY=("[^"]+"|[^"[:space:]]+)$' "$ENV_FILE"; then echo "::error::STRIPE_SECRET_KEY is missing from $ENV_FILE"; exit 1; fi
+          if ! grep -Eq '^STRIPE_WEBHOOK_SECRET=("[^"]+"|[^"[:space:]]+)$' "$ENV_FILE"; then echo "::error::STRIPE_WEBHOOK_SECRET is missing from $ENV_FILE"; exit 1; fi
+
+      - name: Build release artifacts
+        run: vercel build --prod --token="$VERCEL_TOKEN"
+        env:
+          KECO_PRODUCT_VERSION: ${{ needs.validate.outputs.product-version }}
+          KECO_WEB_COMMIT: ${{ github.sha }}
+          KECO_DESKTOP_PROTOCOL_VERSION: ${{ needs.validate.outputs.desktop-protocol-version }}
+          KECO_RELEASE_ID: ${{ needs.validate.outputs.release-id }}
+
+      - id: deploy
+        name: Deploy release artifacts
+        run: |
+          IDENTITY_ARGS=(
+            --env KECO_PRODUCT_VERSION="$PRODUCT_VERSION"
+            --env KECO_WEB_COMMIT="$WEB_COMMIT"
+            --env KECO_DESKTOP_PROTOCOL_VERSION="$DESKTOP_PROTOCOL_VERSION"
+            --env KECO_RELEASE_ID="$RELEASE_ID"
+          )
+          DEPLOYMENT_URL=$(vercel deploy --prebuilt --archive=tgz --prod --token="$VERCEL_TOKEN" "${IDENTITY_ARGS[@]}")
+          echo "deployment-url=$DEPLOYMENT_URL" >> "$GITHUB_OUTPUT"
+
+      - name: Verify immutable build identity
+        env:
+          DEPLOYMENT_URL: ${{ steps.deploy.outputs.deployment-url }}
+        run: |
+          verify_identity() {
+            local url="$1"
+            for attempt in $(seq 1 18); do
+              if BODY=$(curl --silent --show-error --fail "${url%/}/api/build-info"); then
+                if BUILD_INFO="$BODY" node --input-type=module <<'NODE'
+          const actual = JSON.parse(process.env.BUILD_INFO);
+          const expected = {
+            schemaVersion: 2,
+            productVersion: process.env.PRODUCT_VERSION,
+            webCommit: process.env.WEB_COMMIT,
+            desktopProtocolVersion: Number(process.env.DESKTOP_PROTOCOL_VERSION) || null,
+            releaseId: process.env.RELEASE_ID || null,
+          };
+          if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error('build identity does not match production inputs');
+          NODE
+          then return 0; fi
+              fi
+              sleep 10
+            done
+            return 1
+          }
+          verify_identity "$DEPLOYMENT_URL"
+          verify_identity https://keco-studio-main.vercel.app
+
+  deploy-mcp-function:
+    runs-on: ubuntu-24.04
+    needs: [validate, migrate-production, deploy]
+    if: |
+      always() &&
+      needs.validate.result == 'success' &&
+      (needs.migrate-production.result == 'success' || needs.migrate-production.result == 'skipped') &&
+      needs.deploy.result == 'success'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: "${{ github.sha }}"
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.105.0
+      - name: Deploy MCP and PixelLab Edge Functions
+        env:
+          PROD_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN_PROD }}
+          GENERAL_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF_PROD }}
+          MCP_CODEC_SECRET: ${{ secrets.MCP_CODEC_SECRET }}
+          SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          PIXELLAB_TOKEN: ${{ secrets.PIXELLAB_API_TOKEN }}
+        run: |
+          if [ -n "$PROD_TOKEN" ]; then export SUPABASE_ACCESS_TOKEN="$PROD_TOKEN"; else export SUPABASE_ACCESS_TOKEN="$GENERAL_TOKEN"; fi
+          test -n "$SUPABASE_ACCESS_TOKEN"
+          test -n "$PROJECT_REF"
+          test -n "$MCP_CODEC_SECRET"
+          test -n "$SERVICE_ROLE_KEY"
+          codec_ready=false
+          for attempt in $(seq 1 18); do
+            if curl --silent --show-error --fail --output /dev/null \
+              --request POST https://keco-studio-main.vercel.app/api/mcp/codec \
+              --header "Authorization: Bearer $MCP_CODEC_SECRET" \
+              --header 'Content-Type: application/json' \
+              --data '{"mode":"encode","markdown":"# MCP codec health"}'; then codec_ready=true; break; fi
+            sleep 10
+          done
+          if [ "$codec_ready" != true ]; then echo "::error::Production MCP codec health check failed"; exit 1; fi
+          supabase secrets set MCP_CODEC_SECRET="$MCP_CODEC_SECRET" KECO_SERVICE_ROLE_KEY="$SERVICE_ROLE_KEY" --project-ref "$PROJECT_REF"
+          if [ -n "$PIXELLAB_TOKEN" ]; then supabase secrets set PIXELLAB_API_TOKEN="$PIXELLAB_TOKEN" --project-ref "$PROJECT_REF"; fi
+          supabase functions deploy pixellab-map --no-verify-jwt --project-ref "$PROJECT_REF"
+          supabase functions deploy pixellab-character --no-verify-jwt --project-ref "$PROJECT_REF"
+          supabase functions deploy mcp --no-verify-jwt --project-ref "$PROJECT_REF"

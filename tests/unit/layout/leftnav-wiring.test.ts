@@ -77,6 +77,7 @@ describe('LeftNav wiring', () => {
       simulation: false,
       script: false,
       levelDesign: false,
+      storyboard: false,
       createMap: true,
       gameDesignSystem: false,
       systemDesigner: false,
@@ -132,13 +133,14 @@ describe('LeftNav wiring', () => {
     const markup = renderToStaticMarkup(React.createElement(LeftNav));
     const controls = [...markup.matchAll(/<button[^>]*aria-label="([^"]+)"/g)].map((match) => match[1]);
 
-    expect(controls.slice(0, 9)).toEqual([
+    expect(controls.slice(0, 10)).toEqual([
       'Keco 101',
       'Library',
       'Design',
       'Simulator',
       'Script',
       'Level Design',
+      'Storyboard',
       'Map',
       'System',
       'System Designer',

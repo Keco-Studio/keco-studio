@@ -1,0 +1,72 @@
+name: Unified Product Release
+run-name: Product release ${{ github.event.release.tag_name || inputs.tag }}${{ inputs.dry_run && ' · dry run' || '' }}
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Studio stable release tag to verify
+        required: true
+        type: string
+      dry_run:
+        description: Validate the release without writing manifests or publishing installers
+        required: true
+        default: true
+        type: boolean
+      bootstrap_v0_5_0:
+        description: Run the one-time desktop-only bootstrap for the existing Studio v0.5.0 release
+        required: true
+        default: false
+        type: boolean
+
+concurrency:
+  group: product-release-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: ${{ github.event_name == 'release' || inputs.dry_run || inputs.bootstrap_v0_5_0 }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      KECO_RELEASE_APP_ID: ${{ vars.KECO_RELEASE_APP_ID }}
+      KECO_RELEASE_APP_PRIVATE_KEY: ${{ secrets.KECO_RELEASE_APP_PRIVATE_KEY }}
+      KECO_RELEASE_APP_OWNER: Keco-Studio
+      KECO_RELEASE_APP_REPOSITORIES: keco-studio,keco-desktop
+      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Enforce manual dispatch safety
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          if [[ "$BOOTSTRAP" == "true" && "$RELEASE_TAG" != "v0.5.0" ]]; then
+            echo "::error::The one-time bootstrap only accepts v0.5.0"
+            exit 1
+          fi
+          if [[ "$DRY_RUN" != "true" && "$BOOTSTRAP" != "true" ]]; then
+            echo "::error::Manual publishing is disabled except for the v0.5.0 bootstrap"
+            exit 1
+          fi
+        env:
+          BOOTSTRAP: ${{ inputs.bootstrap_v0_5_0 }}
+          DRY_RUN: ${{ inputs.dry_run }}
+      - name: Verify Studio release without publishing
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: npm run release:product-controller -- --tag "$RELEASE_TAG" --dry-run
+      - name: Bootstrap Desktop v0.5.0
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.bootstrap_v0_5_0 && !inputs.dry_run }}
+        run: npm run release:product-controller -- --tag "$RELEASE_TAG" --bootstrap
+      - name: Package published Studio release
+        if: ${{ github.event_name == 'release' }}
+        run: npm run release:product-controller -- --tag "$RELEASE_TAG"

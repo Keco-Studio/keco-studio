@@ -9,10 +9,12 @@ import { mapHistoryMessagesToChatItems } from '@/components/agent/historyMessage
 import { invalidateAgentCaches } from '@/components/agent/useAgentChat';
 import { createMapAgentRefreshKey } from '@/lib/create-map/agentRefresh';
 import { makeValidMapPlanV3 } from '../create-map/fixtures';
+import { saveUrl } from '@/lib/desktopRuntime';
 
 jest.mock('@/lib/SupabaseContext', () => ({ useSupabase: jest.fn() }));
 jest.mock('next/navigation', () => ({ useRouter: jest.fn() }));
 jest.mock('@/components/agent/AssistantMarkdown', () => ({ AssistantMarkdown: () => null }));
+jest.mock('@/lib/desktopRuntime', () => ({ saveUrl: jest.fn().mockResolvedValue({ status: 'saved' }) }));
 
 const id = (n: number) => `10000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const data = {
@@ -27,16 +29,25 @@ describe('shared agent Map cards', () => {
   const withQueryClient = (node: React.ReactNode, queryClient = new QueryClient()) => (
     <QueryClientProvider client={queryClient}>{node}</QueryClientProvider>
   );
-  it('renders title, version, status, history summary and a downloadable ready image', () => {
+  it('renders title, version, status, history summary and a ready-image download action', () => {
     const markup = renderToStaticMarkup(<MapToolResultCard data={data} />);
     expect(markup).toContain('Mountain village');
     expect(markup).toContain('Version 4');
     expect(markup).toContain('Status: ready');
     expect(markup).toContain('2 attempt(s)');
-    expect(markup).toContain('download=""');
-    expect(markup).toContain('https://example.test/map.png?token=signed');
+    expect(markup).toContain('Download map');
     expect(markup).not.toContain('<canvas');
     expect(markup).not.toContain('<textarea');
+  });
+
+  it('downloads the ready image through the shared runtime adapter', () => {
+    render(<MapToolResultCard data={data} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Download map' }));
+    expect(saveUrl).toHaveBeenCalledWith(
+      'https://example.test/map.png?token=signed',
+      'Mountain village.png',
+      'image/png',
+    );
   });
 
   it('opens a map plan in the current chat instead of navigating to Create Map', () => {
