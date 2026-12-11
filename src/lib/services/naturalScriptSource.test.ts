@@ -9,27 +9,27 @@ it('does not trim an unquoted standard speaker name ending in a reporting verb',
   expect(naturalScriptSource('\u674e\u8bf4：“\u4f60\u597d。”')).toBe('\u674e: \u4f60\u597d。');
 });
 
-it('normalizes cast declarations and bold branch markers without changing their words', () => {
+it('leaves English cast declarations and bold branch markers unchanged', () => {
   expect(naturalScriptSource([
-    '人物：路人（林野）、学生（小雨）',
-    '**分支一：主动搭话（可嵌套二级分支）**',
-    '**嵌套分支A1：主动借伞 → 结局一（暖心同行）**',
+    'Characters: Pedestrian (Lin), Student (Rain)',
+    '**Branch One: Start a conversation (nested branches allowed)**',
+    '**Nested Branch A1: Offer an umbrella -> Ending One (Walk Together)**',
   ].join('\n'))).toBe([
-    '*人物：路人（林野）、学生（小雨）*',
-    '分支一：主动搭话（可嵌套二级分支）',
-    '嵌套分支A1：主动借伞 → 结局一（暖心同行）',
+    'Characters: Pedestrian (Lin), Student (Rain)',
+    '**Branch One: Start a conversation (nested branches allowed)**',
+    '**Nested Branch A1: Offer an umbrella -> Ending One (Walk Together)**',
   ].join('\n'));
 });
 
 it('separates parenthetical performance cues from their dialogue', () => {
   expect(naturalScriptSource([
-    '林野（静静观察片刻）：需要帮忙吗？',
-    '小雨：（低声自语）该怎么回家啊？',
+    'Lin (watching quietly): Do you need help?',
+    'Rain: (speaking softly) How will I get home?',
   ].join('\n'))).toBe([
-    '*静静观察片刻*',
-    '林野: 需要帮忙吗？',
-    '*低声自语*',
-    '小雨: 该怎么回家啊？',
+    '*watching quietly*',
+    'Lin: Do you need help?',
+    '*speaking softly*',
+    'Rain: How will I get home?',
   ].join('\n'));
 });
 

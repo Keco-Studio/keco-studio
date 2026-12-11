@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Add a new, isolated **System Designer** product workspace that demonstrates the system-architecture workflow described in `System系统架构GDS模块PRD(1).docx`. The existing **System** / Game Design System product remains unchanged. The new workspace may reuse its visual language, but it must not reuse its storage, routes, domain types, or backend APIs.
+Add a new, isolated **System Designer** product workspace that demonstrates the system-architecture workflow described in the System Architecture GDS Module product requirements document. The existing **System** / Game Design System product remains unchanged. The new workspace may reuse its visual language, but it must not reuse its storage, routes, domain types, or backend APIs.
 
 ## Scope
 

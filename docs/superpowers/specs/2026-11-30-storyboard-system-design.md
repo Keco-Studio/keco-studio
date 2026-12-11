@@ -2,7 +2,7 @@
 
 **Date:** 2026-11-30
 **Status:** Approved for implementation
-**Source:** `C:\Users\Administrator\Desktop\Storyboard功能PRD.docx`
+**Source:** Storyboard feature product requirements document
 
 ## Objective
 

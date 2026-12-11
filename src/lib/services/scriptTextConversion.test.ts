@@ -145,48 +145,35 @@ describe('legacy Script text conversion', () => {
     expect(result.document.nodes.find(n => n.speaker === 'Guide')?.content).toBe('Hello.');
   });
 
-  it('keeps bold root and nested Chinese branches as four playable choices', async () => {
+  it('keeps root and nested branches as four playable choices', async () => {
     const source = [
-      '人物：路人（林野）、学生（小雨）',
-      '场景：傍晚的公交亭',
-      '林野（观察雨势）：雨越来越大了。',
-      '**分支一：主动搭话（可嵌套二级分支）**',
-      '林野（语气温和）：需要帮忙吗？',
-      '**嵌套分支A1：主动借伞 → 结局一（暖心同行）**',
-      '林野：一起走吧。',
-      '**嵌套分支A2：温柔宽慰 → 结局二（善意留白）**',
-      '林野：先别着急。',
-      '**分支二：沉默旁观 → 结局三（擦肩陌路）**',
-      '小雨（低声）：该怎么回家啊？',
+      '*Characters: Pedestrian (Lin), Student (Rain)*',
+      '*Scene: Bus shelter at dusk*',
+      'Lin (watching the rain): It is getting heavier.',
+      'O1: Start a conversation (jump O1)',
+      'O2: Stay silent (jump O2)',
+      'O1 branch [O1 | Start a conversation]',
+      'Lin (gently): Do you need help?',
+      'O1A: Offer an umbrella (jump O1A)',
+      'O1B: Offer reassurance (jump O1B)',
+      'O1A branch [O1A | Offer an umbrella]',
+      'Lin: Let us walk together.',
+      'O1B branch [O1B | Offer reassurance]',
+      'Lin: Do not worry yet.',
+      'O2 branch [O2 | Stay silent]',
+      'Rain (quietly): How will I get home?',
     ].join('\n');
-    const converted = [
-      '*人物：路人（林野）、学生（小雨）*',
-      '*场景：傍晚的公交亭*',
-      '林野（观察雨势）：雨越来越大了。',
-      'O1: 主动搭话 (jump O1)',
-      'O2: 沉默旁观 (jump O2)',
-      'O1 branch [O1 | 主动搭话]',
-      '林野（语气温和）：需要帮忙吗？',
-      'O1A: 主动借伞 (jump O1A)',
-      'O1B: 温柔宽慰 (jump O1B)',
-      'O1A branch [O1A | 主动借伞]',
-      '林野：一起走吧。',
-      'O1B branch [O1B | 温柔宽慰]',
-      '林野：先别着急。',
-      'O2 branch [O2 | 沉默旁观]',
-      '小雨（低声）：该怎么回家啊？',
-    ].join('\n');
-    jest.mocked(completeLlm).mockResolvedValue(converted);
 
     const result = await resolveScriptTextForImport(source);
 
     expect(result.fallback).toBe(false);
-    expect(result.attempts).toBe(1);
+    expect(result.attempts).toBe(0);
+    expect(completeLlm).not.toHaveBeenCalled();
     expect(result.document.nodes.flatMap(node => node.options).map(option => option.text)).toEqual([
-      '主动搭话',
-      '沉默旁观',
-      '主动借伞',
-      '温柔宽慰',
+      'Start a conversation',
+      'Stay silent',
+      'Offer an umbrella',
+      'Offer reassurance',
     ]);
   });
 

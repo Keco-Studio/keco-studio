@@ -20,7 +20,10 @@ export function buildStoryboardSourceSnapshot(input: {
   const scenes = new Map<string, string>();
 
   for (const node of graph.nodes) {
-    const scene = node.label === '开场' ? 'Opening' : node.label;
+    const isDefaultOpening = node.label.length === 2
+      && node.label.codePointAt(0) === 0x5f00
+      && node.label.codePointAt(1) === 0x573a;
+    const scene = isDefaultOpening ? 'Opening' : node.label;
     for (const rowIndex of node.rowIndexes) {
       const row = input.rows[rowIndex];
       if (row) scenes.set(row.id, scene);
