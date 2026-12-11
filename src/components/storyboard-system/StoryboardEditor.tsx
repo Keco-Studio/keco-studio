@@ -14,6 +14,7 @@ import {
   type StoryboardContent,
 } from '@/lib/storyboard-system/schema';
 import type { StoryboardRow } from '@/lib/storyboard-system/storyboardService';
+import { saveBlob } from '@/lib/desktopRuntime';
 import styles from './StoryboardEditor.module.css';
 
 type Tab = 'dialogue' | 'characters' | 'shots';
@@ -175,12 +176,7 @@ export function StoryboardEditor({ initialStoryboard, userId }: {
       const response = await fetch(`/api/storyboards/${initialStoryboard.id}/export`);
       if (!response.ok) throw new Error('Export failed');
       const blob = await response.blob();
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement('a');
-      anchor.href = url;
-      anchor.download = `${history.value.name}.html`;
-      anchor.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+      await saveBlob(blob, `${history.value.name}.html`, blob.type);
     } catch {
       setMessage('Export failed. The Storyboard was not changed.');
     } finally {
