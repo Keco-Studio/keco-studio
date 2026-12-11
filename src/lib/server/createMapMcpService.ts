@@ -115,6 +115,15 @@ export type CreateMapMcpBackend = {
     mapId: string;
     revisionId: string;
   }): Promise<{ saveVersion: number; plan: MapPlanV3 }>;
+  savePlanSnapshot(input: {
+    projectId: string;
+    mapId: string;
+    revisionId: string;
+    saveVersion: number;
+  }): Promise<{
+    planVersionId: string;
+    saveVersion: number;
+  }>;
   prepareAssetPlan(input: {
     projectId: string;
     mapId: string;
@@ -122,6 +131,7 @@ export type CreateMapMcpBackend = {
     saveVersion: number;
     generationId: string;
     planFingerprint: string;
+    planVersionId: string;
   }): Promise<{
     publishedRevisionId: string;
     nextDraftRevisionId: string;
@@ -655,6 +665,14 @@ function defaultBackend(
       }, input.plan, input.scene);
     },
     readRevision,
+    async savePlanSnapshot(input) {
+      return maps.savePlanV3({
+        mapId: input.mapId,
+        revisionId: input.revisionId,
+        revisionNumber: 0,
+        saveVersion: input.saveVersion,
+      });
+    },
     async prepareAssetPlan(input) {
       const row = await maps.prepareGenerationV3({
         mapId: input.mapId,
@@ -662,6 +680,7 @@ function defaultBackend(
         saveVersion: input.saveVersion,
         generationId: input.generationId,
         planFingerprint: input.planFingerprint,
+        planVersionId: input.planVersionId,
       });
       return {
         publishedRevisionId: row.published_revision_id,
@@ -855,6 +874,10 @@ export function createMapMcpService(
         if (revision.saveVersion !== input.saveVersion) {
           throw new CreateMapMcpError('MAP_REVISION_STALE');
         }
+        const snapshot = await backend.savePlanSnapshot(input);
+        if (snapshot.saveVersion !== input.saveVersion) {
+          throw new CreateMapMcpError('MAP_REVISION_STALE');
+        }
         const planFingerprint = fingerprintPlan(revision.plan);
         const generationId = makeUuid();
         let created: Awaited<ReturnType<CreateMapMcpBackend['prepareAssetPlan']>>;
@@ -864,6 +887,7 @@ export function createMapMcpService(
             revisionId: input.revisionId,
             generationId,
             planFingerprint,
+            planVersionId: snapshot.planVersionId,
           });
         } catch (error) {
           const code = error && typeof error === 'object' && 'code' in error
