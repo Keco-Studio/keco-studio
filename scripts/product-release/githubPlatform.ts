@@ -541,14 +541,22 @@ export class GitHubReleasePlatform implements ReleasePlatform, StableReleasePlat
     expectedDraft: boolean,
     existingRelease?: z.infer<typeof githubReleaseSchema>,
   ): Promise<DesktopReleaseMetadata> {
-    const release = existingRelease ?? await this.readReleaseByTag(repository, manifest.productVersion);
+    const release = existingRelease ?? await this.findDesktopRelease(repository, manifest, expectedDraft);
     if (release.draft !== expectedDraft || release.prerelease) {
       throw new Error(`Desktop v${manifest.productVersion} is not the expected stable ${expectedDraft ? 'draft' : 'published release'}`);
     }
     if (release.target_commitish !== manifest.desktopCommit) throw new Error('Desktop release target does not match the reserved desktop commit');
+    const expectedTag = `v${manifest.productVersion}`;
+    if (release.draft) {
+      if (release.tag_name !== expectedTag && !/^untagged-[a-f0-9]+$/.test(release.tag_name)) {
+        throw new Error('Desktop draft tag is neither the product tag nor a GitHub draft placeholder');
+      }
+    } else if (release.tag_name !== expectedTag) {
+      throw new Error('Published desktop release tag does not match the product version');
+    }
     await this.assertReleaseTag(
       repository,
-      release.tag_name,
+      expectedTag,
       manifest.desktopCommit,
       !release.draft,
       'desktopCommit',
@@ -575,12 +583,43 @@ export class GitHubReleasePlatform implements ReleasePlatform, StableReleasePlat
     return metadata;
   }
 
+  private async findDesktopRelease(
+    repository: string,
+    manifest: ProductReleaseManifest,
+    expectedDraft?: boolean,
+  ): Promise<z.infer<typeof githubReleaseSchema>> {
+    const matches: Array<z.infer<typeof githubReleaseSchema>> = [];
+    for (const release of await this.listReleases(repository)) {
+      if (release.prerelease || release.target_commitish !== manifest.desktopCommit) continue;
+      if (expectedDraft !== undefined && release.draft !== expectedDraft) continue;
+      if (!release.draft && release.tag_name !== `v${manifest.productVersion}`) continue;
+      if (!release.body) continue;
+      try {
+        const metadata = desktopMetadataSchema.parse(JSON.parse(release.body));
+        const identityMatches = metadata.productVersion === manifest.productVersion
+          && metadata.releaseId === manifest.releaseId
+          && metadata.webCommit === manifest.webCommit
+          && metadata.desktopCommit === manifest.desktopCommit
+          && metadata.desktopProtocolVersion === manifest.desktopProtocolVersion;
+        if (identityMatches) matches.push(release);
+      } catch {
+        // Human-authored and unrelated releases do not participate in desktop release recovery.
+      }
+    }
+    if (matches.length !== 1) {
+      throw new Error(`Expected exactly one correlated desktop release; found ${matches.length}`);
+    }
+    return matches[0];
+  }
+
   async readDesktopDraft(repository: string, manifest: ProductReleaseManifest): Promise<DesktopReleaseMetadata> {
     return this.readDesktopRelease(repository, manifest, true);
   }
 
   async publishRelease(repository: string, manifest: ProductReleaseManifest, kind: 'desktop' | 'studio'): Promise<void> {
-    const release = await this.readReleaseByTag(repository, manifest.productVersion);
+    const release = kind === 'desktop'
+      ? await this.findDesktopRelease(repository, manifest)
+      : await this.readReleaseByTag(repository, manifest.productVersion);
     if (!release.draft) {
       if (kind === 'desktop') {
         await this.readDesktopRelease(repository, manifest, false, release);
@@ -605,14 +644,16 @@ export class GitHubReleasePlatform implements ReleasePlatform, StableReleasePlat
     }
     await this.lockReleaseTag(
       repository,
-      release.tag_name,
+      kind === 'desktop' ? `v${manifest.productVersion}` : release.tag_name,
       kind === 'desktop' ? manifest.desktopCommit : manifest.webCommit,
       kind === 'desktop' ? 'desktopCommit' : 'webCommit',
     );
-    await this.runner.run('gh', ['api', '--method', 'PATCH', `repos/${repository}/releases/${release.id}`, '-F', 'draft=false']);
+    const publishArgs = ['api', '--method', 'PATCH', `repos/${repository}/releases/${release.id}`, '-F', 'draft=false'];
+    if (kind === 'desktop') publishArgs.push('-f', `tag_name=v${manifest.productVersion}`);
+    await this.runner.run('gh', publishArgs);
     await this.assertReleaseTag(
       repository,
-      release.tag_name,
+      kind === 'desktop' ? `v${manifest.productVersion}` : release.tag_name,
       kind === 'desktop' ? manifest.desktopCommit : manifest.webCommit,
       true,
       kind === 'desktop' ? 'desktopCommit' : 'webCommit',
