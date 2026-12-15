@@ -1,10 +1,30 @@
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import JSZip from 'jszip';
 
 const repositoryRoot = process.cwd();
+const fixtureRoot = path.join(repositoryRoot, 'tests', 'fixtures', 'skill-packaging');
+const fixtureMetadata = {
+  id: 'good-skill',
+  version: '1.0.0',
+  description: 'Build a deterministic test Skill package.',
+  requiredMcp: ['keco'],
+  permissions: ['prompt:inject', 'mcp:keco:read'],
+  sharedReferences: [{
+    source: 'references/interaction-contract.md',
+    destination: 'references/shared/interaction-contract.md',
+    replace: {
+      from: '../../references/interaction-contract.md',
+      to: 'references/shared/interaction-contract.md',
+    },
+  }],
+};
 
 const contractModule = path.join(repositoryRoot, 'scripts', 'skill-packaging', 'contracts.mjs');
+const portablePathModule = path.join(repositoryRoot, 'scripts', 'skill-packaging', 'portable-path.mjs');
+const packageBuilderModule = path.join(repositoryRoot, 'scripts', 'skill-packaging', 'package-builder.mjs');
 
 function invokeContract(functionName: string, value: unknown): void {
   const result = spawnSync(process.execPath, [
@@ -20,7 +40,89 @@ function invokeContract(functionName: string, value: unknown): void {
   if (result.status !== 0) throw new Error(result.stderr.trim());
 }
 
+function invokeModule<T>(modulePath: string, functionName: string, value: unknown): T {
+  const result = spawnSync(process.execPath, [
+    '--input-type=module',
+    '--eval',
+    `import { readFileSync } from 'node:fs';
+     const module = await import(process.argv[1]);
+     try {
+       const value = JSON.parse(readFileSync(0, 'utf8'));
+       const output = await module[process.argv[2]](value);
+       console.log(JSON.stringify(output?.archive
+         ? { archive: output.archive.toString('base64'), manifest: output.manifest }
+         : output));
+     } catch (error) { console.error(error.message); process.exitCode = 1; }`,
+    modulePath,
+    functionName,
+  ], { input: JSON.stringify(value), encoding: 'utf8' });
+  if (result.status !== 0) throw new Error(result.stderr.trim());
+  return JSON.parse(result.stdout) as T;
+}
+
+function normalizePortablePath(pathname: string): string {
+  return invokeModule<string>(portablePathModule, 'normalizePortablePath', pathname);
+}
+
+function assertNoPortableCollisions(paths: string[]): void {
+  invokeModule<void>(portablePathModule, 'assertNoPortableCollisions', paths);
+}
+
+async function buildSkillPackage(args: { repositoryRoot: string; metadata: typeof fixtureMetadata }) {
+  const output = invokeModule<{ archive: string; manifest: { files: Record<string, string> } }>(
+    packageBuilderModule,
+    'buildSkillPackage',
+    args,
+  );
+  return { archive: Buffer.from(output.archive, 'base64'), manifest: output.manifest };
+}
+
 describe('official Skill packaging contracts', () => {
+  it.each(['../escape', '/absolute', 'a\\b', 'CON', 'name.', 'a/'.repeat(300)])(
+    'rejects non-portable path: %s',
+    (name) => {
+      expect(() => normalizePortablePath(name)).toThrow('invalid_package_path');
+    },
+  );
+
+  it('returns a valid path exactly as supplied', () => {
+    expect(normalizePortablePath('references/e\u0301.md')).toBe('references/e\u0301.md');
+  });
+
+  it.each([['Readme', 'README'], ['name', 'name.'], ['é.md', 'é.md']])(
+    'rejects portable collision %s / %s', (left, right) => {
+      expect(() => assertNoPortableCollisions([left, right])).toThrow('portable_path_collision');
+    },
+  );
+
+  it('builds a byte-identical self-contained package', async () => {
+    const first = await buildSkillPackage({ repositoryRoot: fixtureRoot, metadata: fixtureMetadata });
+    const second = await buildSkillPackage({ repositoryRoot: fixtureRoot, metadata: fixtureMetadata });
+
+    expect(first.archive.equals(second.archive)).toBe(true);
+    expect(createHash('sha256').update(first.archive).digest('hex'))
+      .toBe(createHash('sha256').update(second.archive).digest('hex'));
+
+    const zip = await JSZip.loadAsync(first.archive);
+    const skill = await zip.file('SKILL.md')!.async('text');
+    expect(skill).toContain('references/shared/interaction-contract.md');
+    expect(skill).not.toContain('../../references/interaction-contract.md');
+    expect(zip.file('references/shared/interaction-contract.md')).not.toBeNull();
+
+    const packagedFiles = Object.keys(zip.files)
+      .filter((name) => !zip.files[name].dir && name !== 'keco-skill.json')
+      .sort();
+    expect(Object.keys(first.manifest.files).sort()).toEqual(packagedFiles);
+    expect(JSON.parse(await zip.file('keco-skill.json')!.async('text'))).toEqual(first.manifest);
+    expect(Object.values(zip.files).every((file) => !file.dir)).toBe(true);
+    expect(Object.values(zip.files).every((file) => file.date.toISOString() === '2000-01-01T00:00:00.000Z')).toBe(true);
+    expect(Object.values(zip.files).every((file) => file.unixPermissions === 0o100600)).toBe(true);
+    for (const file of packagedFiles) {
+      const bytes = await zip.file(file)!.async('nodebuffer');
+      expect(first.manifest.files[file]).toBe(`sha256:${createHash('sha256').update(bytes).digest('hex')}`);
+    }
+  });
+
   it('accounts for every official skill and uses closed capability names', () => {
     const skills = readdirSync('plugins/keco-codex/skills', { withFileTypes: true })
       .filter((entry) => entry.isDirectory())
