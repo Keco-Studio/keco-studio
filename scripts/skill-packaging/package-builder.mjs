@@ -183,9 +183,8 @@ function resolveRelativeMarkdownTarget(from, target) {
   if (target.includes('\\') || target.startsWith('/') || /^[A-Za-z]:[\\/]/u.test(target)) {
     fail('invalid_markdown_link');
   }
-  const decoded = decodeLinkTarget(target);
   const components = from.split('/').slice(0, -1);
-  for (const segment of decoded.split('/')) {
+  for (const segment of target.split('/')) {
     if (segment === '' || segment === '.') continue;
     if (segment === '..') {
       if (components.length === 0) fail('invalid_markdown_link');
@@ -195,13 +194,13 @@ function resolveRelativeMarkdownTarget(from, target) {
     }
   }
   if (components.length === 0) fail('invalid_markdown_link');
-  return normalizePortablePath(components.join('/'));
+  return components.join('/');
 }
 
 function validateMarkdownLinks(files) {
   const available = new Set(files.map((file) => file.name));
   const markdownLink = /!?\[[^\]]*\]\(\s*(<[^>\r\n]+>|[^\s)]+)(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)/gu;
-  const referenceDefinition = /^[ \t]{0,3}\[[^\]]+\]:[ \t]*(<[^>\r\n]+>|[^\s]+)(?:[ \t]+.*)?$/gmu;
+  const referenceDefinition = /^[ \t]{0,3}\[[^\]]+\]:[ \t]*(?:\r?\n[ \t]+)?(<[^>\r\n]+>|[^\s]+)(?:[ \t]+.*)?$/gmu;
 
   for (const file of files) {
     if (!file.name.toLowerCase().endsWith('.md')) continue;
@@ -209,8 +208,8 @@ function validateMarkdownLinks(files) {
     const validateTarget = (rawTarget) => {
       let target = rawTarget;
       if (target.startsWith('<') && target.endsWith('>')) target = target.slice(1, -1);
+      if (/^[A-Za-z][A-Za-z0-9+.-]*:/u.test(target)) return;
       const decoded = decodeLinkTarget(target);
-      if (/^[A-Za-z][A-Za-z0-9+.-]*:/u.test(decoded)) return;
       const pathTarget = decoded.split(/[?#]/u, 1)[0];
       if (pathTarget === '') return;
       const resolved = resolveRelativeMarkdownTarget(file.name, pathTarget);
@@ -223,6 +222,11 @@ function validateMarkdownLinks(files) {
       validateTarget(match[1]);
     }
   }
+}
+
+function assertFinalPackageLimits(files) {
+  const limits = createLimitTracker();
+  for (const file of files) accountFileLimits(limits, file.bytes.length);
 }
 
 function sortZipEntries(archive) {
@@ -284,7 +288,12 @@ export async function buildSkillPackage({ repositoryRoot, metadata }) {
 
   skill.bytes = replaceSharedReferences(skill.bytes, metadata.sharedReferences);
   files.push(...await collectDeclaredSharedFiles(layout, metadata.sharedReferences, limits));
-  assertNoPortableCollisions(files.map((file) => file.name));
+  try {
+    assertNoPortableCollisions([...files.map((file) => file.name), 'keco-skill.json']);
+  } catch (error) {
+    if (error instanceof Error && error.message === 'portable_path_collision') fail('reserved_package_path');
+    throw error;
+  }
   files.sort((left, right) => UTF8_LEXICAL_ORDER(left.name, right.name));
   validateMarkdownLinks(files);
 
@@ -302,9 +311,9 @@ export async function buildSkillPackage({ repositoryRoot, metadata }) {
   };
   const manifestBytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
   if (manifestBytes.length > MAX_MANIFEST_BYTES) fail('package_manifest_size_limit');
-  accountFileLimits(limits, manifestBytes.length);
   const archiveFiles = [...files, { name: 'keco-skill.json', bytes: manifestBytes }]
     .sort((left, right) => UTF8_LEXICAL_ORDER(left.name, right.name));
+  assertFinalPackageLimits(archiveFiles);
 
   const zip = new JSZip();
   for (const file of archiveFiles) {

@@ -158,10 +158,10 @@ describe('official Skill packaging contracts', () => {
     }
   });
 
-  it('rejects a source-owned manifest path', async () => {
+  it.each(['keco-skill.json', 'KECO-SKILL.JSON'])('rejects a portable collision with the generated manifest: %s', async (name) => {
     const fixture = createFixturePackage();
     try {
-      writeFileSync(path.join(fixture.skillRoot, 'keco-skill.json'), '{}');
+      writeFileSync(path.join(fixture.skillRoot, name), '{}');
       await expect(buildSkillPackage({ repositoryRoot: fixture.root, metadata: fixtureMetadata }))
         .rejects.toThrow('reserved_package_path');
     } finally {
@@ -173,6 +173,9 @@ describe('official Skill packaging contracts', () => {
     ['inline encoded absolute path', '[bad](%2FSKILL.md)', 'invalid_markdown_link'],
     ['reference-style encoded escape', '[bad]: %2e%2e/%2e%2e/SKILL.md', 'invalid_markdown_link'],
     ['reference-style unresolved path', '[bad]: missing.md', 'unresolved_markdown_link'],
+    ['once-decoded encoded absolute path', '[bad](%252FSKILL.md)', 'unresolved_markdown_link'],
+    ['encoded external scheme', '[bad](https%3A%2F%2Fexample.test)', 'unresolved_markdown_link'],
+    ['indented multiline reference destination', '[bad]:\n  missing.md', 'unresolved_markdown_link'],
   ])('rejects %s after Markdown target decoding', async (_name, markdown, expectedError) => {
     const fixture = createFixturePackage(`${readFileSync(path.join(fixtureRoot, 'good-skill', 'SKILL.md'), 'utf8')}\n${markdown}\n`);
     try {
@@ -226,6 +229,22 @@ describe('official Skill packaging contracts', () => {
       repositoryRoot: fixtureRoot,
       metadata: { ...fixtureMetadata, description: 'x'.repeat((256 * 1024) + 1) },
     })).rejects.toThrow('package_manifest_size_limit');
+  });
+
+  it('rejects a substitution that makes the emitted Skill exceed the per-file limit', async () => {
+    const fixture = createFixturePackage();
+    const replacement = fixtureMetadata.sharedReferences[0].replace;
+    const frontmatter = '---\nname: good-skill\ndescription: A fixture used to test deterministic Skill packaging.\n---\n\n';
+    try {
+      writeFileSync(
+        path.join(fixture.skillRoot, 'SKILL.md'),
+        `${frontmatter}${'a'.repeat((32 * 1024 * 1024) - Buffer.byteLength(frontmatter) - replacement.from.length)}${replacement.from}`,
+      );
+      await expect(buildSkillPackage({ repositoryRoot: fixture.root, metadata: fixtureMetadata }))
+        .rejects.toThrow('package_file_size_limit');
+    } finally {
+      fixture.cleanup();
+    }
   });
 
   it('emits numeric root file names in UTF-8 lexical ZIP order', async () => {
