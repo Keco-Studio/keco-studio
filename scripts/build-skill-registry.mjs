@@ -195,10 +195,11 @@ async function removeEmptyPathIfSame(candidate, expectedStat) {
   }
 }
 
-async function cleanupBoundStaging(boundDirectory, stagingDirectory, stagingStat) {
+async function cleanupBoundStaging(boundDirectory, stagingDirectory, output, stagingStat) {
   const entries = await readdir(boundDirectory);
   for (const name of entries) await unlink(path.join(boundDirectory, name));
   await removeEmptyPathIfSame(stagingDirectory, stagingStat);
+  await removeEmptyPathIfSame(output, stagingStat);
 }
 
 async function writeArtifact(directory, name, bytes) {
@@ -319,7 +320,7 @@ async function main() {
     try {
       if (!succeeded && stagingDirectory) {
         if (stagingVerified) {
-          await cleanupBoundStaging(boundStaging, stagingDirectory, stagingStat);
+          await cleanupBoundStaging(boundStaging, stagingDirectory, output, stagingStat);
         } else if (stagingCreatedStat) {
           await removeEmptyPathIfSame(stagingDirectory, stagingCreatedStat);
         }

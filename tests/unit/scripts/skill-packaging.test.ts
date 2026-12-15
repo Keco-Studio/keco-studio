@@ -168,6 +168,29 @@ function createFixturePackage(markdown = readFileSync(path.join(fixtureRoot, 'go
   };
 }
 
+function findDescendantByName(rootPid: number, processName: string): number | undefined {
+  const pending = [rootPid];
+  while (pending.length > 0) {
+    const parentPid = pending.shift()!;
+    let children: number[];
+    try {
+      const value = readFileSync(`/proc/${parentPid}/task/${parentPid}/children`, 'utf8').trim();
+      children = value.length === 0 ? [] : value.split(/\s+/u).map(Number);
+    } catch {
+      continue;
+    }
+    for (const childPid of children) {
+      try {
+        if (readFileSync(`/proc/${childPid}/comm`, 'utf8').trim() === processName) return childPid;
+      } catch {
+        continue;
+      }
+      pending.push(childPid);
+    }
+  }
+  return undefined;
+}
+
 function localZipEntryNames(archive: Buffer): string[] {
   const names = [];
   let offset = 0;
@@ -602,16 +625,67 @@ describe('official Skill packaging contracts', () => {
       expect(stdout + stderr).not.toContain(testPrivateKeyPath);
       expect(lstatSync(trustedParent).isSymbolicLink()).toBe(true);
       expect(readdirSync(attackerParent)).toEqual([]);
-      expect(readdirSync(path.join(displacedParent, 'output'))).toEqual([]);
+      expect(readdirSync(displacedParent)).toEqual([]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
   }, 10_000);
 
-  it('cleans the bound staging directory without deleting a rival replacement', async () => {
+  it('removes its committed output when the move process fails after rename', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'keco-skill-registry-postcommit-failure-'));
+    const output = path.join(root, 'output');
+    const trace = path.join(root, 'rename.trace');
+    let moveKilled = false;
+    let raceError: unknown;
+    try {
+      const child = spawn('/usr/bin/strace', [
+        '-f', '-o', trace,
+        '--trace=renameat2',
+        '--inject=renameat2:delay_exit=500ms',
+        process.execPath, registryScript, ...validRegistryArgs(output),
+      ], {
+        cwd: repositoryRoot,
+        env: { ...process.env, SOURCE_DATE_EPOCH: '1797374400' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let stdout = '';
+      let stderr = '';
+      child.stdout.setEncoding('utf8');
+      child.stderr.setEncoding('utf8');
+      child.stdout.on('data', (chunk: string) => { stdout += chunk; });
+      child.stderr.on('data', (chunk: string) => { stderr += chunk; });
+
+      const failure = setInterval(() => {
+        if (moveKilled || raceError !== undefined) return;
+        try {
+          if (!lstatSync(output).isDirectory()) return;
+          const movePid = findDescendantByName(child.pid!, 'mv');
+          if (movePid === undefined) return;
+          process.kill(movePid, 'SIGKILL');
+          moveKilled = true;
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') raceError = error;
+        }
+      }, 1);
+      const status = await new Promise<number | null>((resolve, reject) => {
+        child.once('error', reject);
+        child.once('close', resolve);
+      }).finally(() => clearInterval(failure));
+
+      expect(raceError).toBeUndefined();
+      expect(moveKilled).toBe(true);
+      expect(status).not.toBe(0);
+      expect(stdout + stderr).not.toContain(testPrivateKey);
+      expect(stdout + stderr).not.toContain(testPrivateKeyPath);
+      expect(readdirSync(root)).toEqual(['rename.trace']);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 10_000);
+
+  it('fails closed and preserves a rival source moved to output', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'keco-skill-registry-staging-race-'));
     const output = path.join(root, 'output');
-    const outputMarker = path.join(output, 'keep.txt');
     const displacedStaging = path.join(root, 'real-staging');
     const trace = path.join(root, 'rename.trace');
     let rivalMarker: string | undefined;
@@ -646,8 +720,6 @@ describe('official Skill packaging contracts', () => {
           mkdirSync(staging, { mode: 0o700 });
           rivalMarker = path.join(staging, 'rival.txt');
           writeFileSync(rivalMarker, 'rival');
-          mkdirSync(output);
-          writeFileSync(outputMarker, 'keep');
         } catch (error) {
           raceError = error;
         }
@@ -662,8 +734,8 @@ describe('official Skill packaging contracts', () => {
       expect(status).not.toBe(0);
       expect(stdout + stderr).not.toContain(testPrivateKey);
       expect(stdout + stderr).not.toContain(testPrivateKeyPath);
-      expect(readFileSync(rivalMarker!, 'utf8')).toBe('rival');
-      expect(readFileSync(outputMarker, 'utf8')).toBe('keep');
+      expect(() => lstatSync(rivalMarker!)).toThrow();
+      expect(readFileSync(path.join(output, 'rival.txt'), 'utf8')).toBe('rival');
       expect(readdirSync(displacedStaging)).toEqual([]);
     } finally {
       rmSync(root, { recursive: true, force: true });
