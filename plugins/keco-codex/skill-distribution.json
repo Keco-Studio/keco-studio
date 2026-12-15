@@ -1,0 +1,123 @@
+{
+  "schemaVersion": 1,
+  "skills": [
+    {
+      "id": "keco-build-tables-from-document",
+      "version": "1.0.0",
+      "description": "Build Keco tables from a project document.",
+      "requiredMcp": ["keco"],
+      "permissions": ["prompt:inject", "mcp:keco:read", "mcp:keco:write"],
+      "sharedReferences": [{ "source": "references/interaction-contract.md", "destination": "references/shared/interaction-contract.md", "replace": { "from": "../../references/interaction-contract.md", "to": "references/shared/interaction-contract.md" } }]
+    },
+    {
+      "id": "keco-create-character-animation",
+      "version": "1.0.0",
+      "description": "Create Keco PixelLab character and animation assets.",
+      "requiredMcp": ["keco"],
+      "permissions": ["prompt:inject", "mcp:keco:read", "mcp:keco:write"],
+      "sharedReferences": [{ "source": "references/interaction-contract.md", "destination": "references/shared/interaction-contract.md", "replace": { "from": "../../references/interaction-contract.md", "to": "references/shared/interaction-contract.md" } }]
+    },
+    {
+      "id": "keco-create-map",
+      "version": "1.0.0",
+      "description": "Create and revise complete saved Keco maps.",
+      "requiredMcp": ["keco"],
+      "permissions": ["prompt:inject", "mcp:keco:read", "mcp:keco:write"],
+      "sharedReferences": [
+        { "source": "references/gds-map-mcp-contract.md", "destination": "references/shared/gds-map-mcp-contract.md", "replace": { "from": "../../references/gds-map-mcp-contract.md", "to": "references/shared/gds-map-mcp-contract.md" } },
+        { "source": "references/interaction-contract.md", "destination": "references/shared/interaction-contract.md", "replace": { "from": "../../references/interaction-contract.md", "to": "references/shared/interaction-contract.md" } }
+      ]
+    },
+    {
+      "id": "keco-develop-godot-slice-v2",
+      "version": "1.0.0",
+      "description": "Develop Keco-driven Godot slices.",
+      "requiredMcp": ["keco"],
+      "permissions": ["prompt:inject", "mcp:keco:read", "mcp:keco:write"],
+      "sharedReferences": [{ "source": "references/interaction-contract.md", "destination": "references/shared/interaction-contract.md", "replace": { "from": "../../references/interaction-contract.md", "to": "references/shared/interaction-contract.md" } }]
+    },
+    {
+      "id": "keco-evaluate-game",
+      "version": "1.0.0",
+      "description": "Evaluate Keco-driven Godot games with EDD evidence.",
+      "requiredMcp": ["keco"],
+      "permissions": ["prompt:inject", "mcp:keco:read", "mcp:keco:write"],
+      "sharedReferences": [{ "source": "references/interaction-contract.md", "destination": "references/shared/interaction-contract.md", "replace": { "from": "../../references/interaction-contract.md", "to": "references/shared/interaction-contract.md" } }]
+    },
+    {
+      "id": "keco-evaluate-gdd",
+      "version": "1.0.0",
+      "description": "Score Keco GDD documents with EDD.",
+      "requiredMcp": ["keco"],
+      "permissions": ["prompt:inject", "mcp:keco:read", "mcp:keco:write"],
+      "sharedReferences": [{ "source": "references/interaction-contract.md", "destination": "references/shared/interaction-contract.md", "replace": { "from": "../../references/interaction-contract.md", "to": "references/shared/interaction-contract.md" } }]
+    },
+    {
+      "id": "keco-godot-slice-assets",
+      "version": "1.0.0",
+      "description": "Resolve and validate Keco Godot slice assets.",
+      "requiredMcp": ["keco"],
+      "permissions": ["prompt:inject", "mcp:keco:read", "mcp:keco:write"],
+      "sharedReferences": [{ "source": "references/interaction-contract.md", "destination": "references/shared/interaction-contract.md", "replace": { "from": "../../references/interaction-contract.md", "to": "references/shared/interaction-contract.md" } }]
+    },
+    {
+      "id": "keco-godot-slice-delivery",
+      "version": "1.0.0",
+      "description": "Finalize Keco Godot slice delivery.",
+      "requiredMcp": ["keco"],
+      "permissions": ["prompt:inject", "mcp:keco:read", "mcp:keco:write"],
+      "sharedReferences": [{ "source": "references/interaction-contract.md", "destination": "references/shared/interaction-contract.md", "replace": { "from": "../../references/interaction-contract.md", "to": "references/shared/interaction-contract.md" } }]
+    },
+    {
+      "id": "keco-godot-slice-implementation",
+      "version": "1.0.0",
+      "description": "Execute Keco Godot slice implementation tasks.",
+      "requiredMcp": ["keco"],
+      "permissions": ["prompt:inject", "mcp:keco:read", "mcp:keco:write"],
+      "sharedReferences": [{ "source": "references/interaction-contract.md", "destination": "references/shared/interaction-contract.md", "replace": { "from": "../../references/interaction-contract.md", "to": "references/shared/interaction-contract.md" } }]
+    },
+    {
+      "id": "keco-godot-slice-preflight",
+      "version": "1.0.0",
+      "description": "Run Keco Godot slice preflight validation.",
+      "requiredMcp": ["keco"],
+      "permissions": ["prompt:inject", "mcp:keco:read", "mcp:keco:write"],
+      "sharedReferences": [{ "source": "references/interaction-contract.md", "destination": "references/shared/interaction-contract.md", "replace": { "from": "../../references/interaction-contract.md", "to": "references/shared/interaction-contract.md" } }]
+    },
+    {
+      "id": "keco-godot-slice-verification",
+      "version": "1.0.0",
+      "description": "Verify Keco Godot slice runtime evidence.",
+      "requiredMcp": ["keco"],
+      "permissions": ["prompt:inject", "mcp:keco:read", "mcp:keco:write"],
+      "sharedReferences": [{ "source": "references/interaction-contract.md", "destination": "references/shared/interaction-contract.md", "replace": { "from": "../../references/interaction-contract.md", "to": "references/shared/interaction-contract.md" } }]
+    },
+    {
+      "id": "keco-import-local-assets",
+      "version": "1.0.0",
+      "description": "Import local images into Keco assets.",
+      "requiredMcp": ["keco"],
+      "permissions": ["prompt:inject", "mcp:keco:read", "mcp:keco:write"],
+      "sharedReferences": [{ "source": "references/interaction-contract.md", "destination": "references/shared/interaction-contract.md", "replace": { "from": "../../references/interaction-contract.md", "to": "references/shared/interaction-contract.md" } }]
+    },
+    {
+      "id": "keco-manage-game-design-system",
+      "version": "1.0.0",
+      "description": "Manage Keco game design systems.",
+      "requiredMcp": ["keco"],
+      "permissions": ["prompt:inject", "mcp:keco:read", "mcp:keco:write"],
+      "sharedReferences": [
+        { "source": "references/gds-map-mcp-contract.md", "destination": "references/shared/gds-map-mcp-contract.md", "replace": { "from": "../../references/gds-map-mcp-contract.md", "to": "references/shared/gds-map-mcp-contract.md" } },
+        { "source": "references/interaction-contract.md", "destination": "references/shared/interaction-contract.md", "replace": { "from": "../../references/interaction-contract.md", "to": "references/shared/interaction-contract.md" } }
+      ]
+    },
+    {
+      "id": "pixellab-map-assets",
+      "version": "1.0.0",
+      "description": "Create and integrate PixelLab map assets for Godot.",
+      "requiredMcp": ["keco"],
+      "permissions": ["prompt:inject", "mcp:keco:read", "mcp:keco:write"],
+      "sharedReferences": [{ "source": "references/interaction-contract.md", "destination": "references/shared/interaction-contract.md", "replace": { "from": "../../references/interaction-contract.md", "to": "references/shared/interaction-contract.md" } }]
+    }
+  ]
+}
