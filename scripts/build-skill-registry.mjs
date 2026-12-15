@@ -1,6 +1,8 @@
+import { spawn } from 'node:child_process';
 import { createHash, createPrivateKey } from 'node:crypto';
+import { constants } from 'node:fs';
 import {
-  chmod, lstat, mkdtemp, readFile, realpath, rename, rm, writeFile,
+  chmod, lstat, mkdtemp, open, readFile, rm, writeFile,
 } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,6 +17,7 @@ const MAX_KEY_BYTES = 64 * 1024;
 const MAX_REGISTRY_BYTES = 4 * 1024 * 1024;
 const MAX_REGISTRY_ENTRIES = 1000;
 const OFFICIAL_SKILL_COUNT = 14;
+const TRUSTED_MV = '/usr/bin/mv';
 const repositoryRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
 function fail() {
@@ -60,34 +63,38 @@ function parseGeneratedAt(environment) {
 }
 
 async function readPrivateKey(keyFile) {
-  let before;
-  try {
-    before = await lstat(keyFile);
-  } catch {
-    fail();
-  }
-  if (before.isSymbolicLink() || !before.isFile() || before.size > MAX_KEY_BYTES) fail();
-
+  let handle;
   let bytes;
-  let after;
   try {
-    bytes = await readFile(keyFile);
-    after = await lstat(keyFile);
-  } catch {
-    fail();
-  }
-  if (after.isSymbolicLink() || !after.isFile() || before.dev !== after.dev || before.ino !== after.ino
-    || before.size !== after.size || bytes.length !== before.size) {
-    fail();
-  }
+    handle = await open(
+      keyFile,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+    const before = await handle.stat();
+    if (!before.isFile() || before.size > MAX_KEY_BYTES) fail();
 
-  try {
-    const key = createPrivateKey(bytes);
+    bytes = Buffer.alloc(MAX_KEY_BYTES + 1);
+    let length = 0;
+    while (length < bytes.length) {
+      const { bytesRead } = await handle.read(bytes, length, bytes.length - length, null);
+      if (bytesRead === 0) break;
+      length += bytesRead;
+    }
+    const after = await handle.stat();
+    if (!after.isFile() || before.dev !== after.dev || before.ino !== after.ino
+      || before.size !== after.size || length !== before.size || length > MAX_KEY_BYTES) {
+      fail();
+    }
+
+    const key = createPrivateKey(bytes.subarray(0, length));
     if (key.asymmetricKeyType !== 'ed25519') fail();
+    return key;
   } catch {
     fail();
+  } finally {
+    bytes?.fill(0);
+    if (handle) await handle.close().catch(() => {});
   }
-  return bytes;
 }
 
 async function assertMissing(candidate) {
@@ -100,22 +107,75 @@ async function assertMissing(candidate) {
   fail();
 }
 
-async function validateOutputPath(outputValue) {
+function sameFile(left, right) {
+  return left.dev === right.dev && left.ino === right.ino;
+}
+
+async function openOutputParent(outputValue) {
   const output = path.resolve(outputValue);
   const parent = path.dirname(output);
-  if (path.basename(output).length === 0) fail();
+  const outputName = path.basename(output);
+  if (outputName.length === 0) fail();
 
-  let parentStat;
-  let canonicalParent;
+  let handle;
   try {
-    parentStat = await lstat(parent);
-    canonicalParent = await realpath(parent);
+    handle = await open(parent, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+    const stat = await handle.stat();
+    if (!stat.isDirectory()) fail();
+    const boundParent = `/proc/${process.pid}/fd/${handle.fd}`;
+    await assertMissing(path.join(boundParent, outputName));
+    return { boundParent, handle, outputName, parent, stat };
+  } catch {
+    if (handle) await handle.close().catch(() => {});
+    fail();
+  }
+}
+
+async function assertParentUnchanged(parent, originalStat) {
+  let handle;
+  try {
+    handle = await open(parent, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+    const currentStat = await handle.stat();
+    if (!currentStat.isDirectory() || !sameFile(currentStat, originalStat)) fail();
+  } catch {
+    fail();
+  } finally {
+    if (handle) await handle.close().catch(() => {});
+  }
+}
+
+function runTrustedMove(source, destination) {
+  return new Promise((resolve) => {
+    const child = spawn(TRUSTED_MV, ['-T', '--no-clobber', '--', source, destination], {
+      stdio: 'ignore',
+    });
+    child.once('error', () => resolve(null));
+    child.once('close', (code, signal) => resolve(signal === null ? code : null));
+  });
+}
+
+async function pathMissing(candidate) {
+  try {
+    await lstat(candidate);
+    return false;
+  } catch (error) {
+    if (error && typeof error === 'object' && error.code === 'ENOENT') return true;
+    fail();
+  }
+}
+
+async function commitNoReplace(stagingDirectory, output) {
+  const stagingStat = await lstat(stagingDirectory);
+  if (!stagingStat.isDirectory()) fail();
+  const code = await runTrustedMove(stagingDirectory, output);
+  if (code !== 0 || !(await pathMissing(stagingDirectory))) fail();
+  let outputStat;
+  try {
+    outputStat = await lstat(output);
   } catch {
     fail();
   }
-  if (parentStat.isSymbolicLink() || !parentStat.isDirectory() || canonicalParent !== parent) fail();
-  await assertMissing(output);
-  return { output, parent };
+  if (!outputStat.isDirectory() || !sameFile(outputStat, stagingStat)) fail();
 }
 
 async function writeArtifact(directory, name, bytes) {
@@ -151,14 +211,14 @@ async function readDistributionMetadata() {
   return sorted;
 }
 
-async function buildArtifacts({ baseUrl, generatedAt, privateKeyPem, sequence, stagingDirectory }) {
+async function buildArtifacts({ baseUrl, generatedAt, privateKey, sequence, stagingDirectory }) {
   const skills = await readDistributionMetadata();
   const registryEntries = [];
 
   for (const metadata of skills) {
     const { archive, manifest } = await buildSkillPackage({ repositoryRoot, metadata });
     const archiveName = `${metadata.id}-${metadata.version}.zip`;
-    const signature = signDetached(archive, privateKeyPem);
+    const signature = signDetached(archive, privateKey);
     await writeArtifact(stagingDirectory, archiveName, archive);
     await writeArtifact(stagingDirectory, `${archiveName}.sig`, signature);
     registryEntries.push({
@@ -182,34 +242,41 @@ async function buildArtifacts({ baseUrl, generatedAt, privateKeyPem, sequence, s
   validateRegistry(registry);
   const registryBytes = Buffer.from(`${JSON.stringify(registry, null, 2)}\n`, 'utf8');
   if (registryBytes.length > MAX_REGISTRY_BYTES) fail();
-  const registrySignature = signDetached(registryBytes, privateKeyPem);
+  const registrySignature = signDetached(registryBytes, privateKey);
   await writeArtifact(stagingDirectory, 'registry-v1.json', registryBytes);
   await writeArtifact(stagingDirectory, 'registry-v1.json.sig', registrySignature);
 }
 
 async function main() {
+  if (process.platform !== 'linux') fail();
   const args = parseArguments(process.argv.slice(2));
   const sequence = parseSequence(args.sequence);
   if (args['base-url'] !== APPROVED_BASE_URL) fail();
   const generatedAt = parseGeneratedAt(process.env);
-  const privateKeyPem = await readPrivateKey(path.resolve(args['key-file']));
-  const { output, parent } = await validateOutputPath(args.output);
+  const privateKey = await readPrivateKey(path.resolve(args['key-file']));
+  const outputParent = await openOutputParent(args.output);
+  const output = path.join(outputParent.boundParent, outputParent.outputName);
 
   let stagingDirectory;
   try {
-    stagingDirectory = await mkdtemp(path.join(parent, `.${path.basename(output)}.tmp-`));
+    stagingDirectory = await mkdtemp(path.join(
+      outputParent.boundParent,
+      `.${outputParent.outputName}.tmp-`,
+    ));
+    await chmod(stagingDirectory, 0o700);
     await buildArtifacts({
       baseUrl: args['base-url'],
       generatedAt,
-      privateKeyPem,
+      privateKey,
       sequence,
       stagingDirectory,
     });
-    await assertMissing(output);
-    await rename(stagingDirectory, output);
+    await assertParentUnchanged(outputParent.parent, outputParent.stat);
+    await commitNoReplace(stagingDirectory, output);
     stagingDirectory = undefined;
   } finally {
     if (stagingDirectory) await rm(stagingDirectory, { recursive: true, force: true });
+    await outputParent.handle.close().catch(() => {});
   }
 }
 

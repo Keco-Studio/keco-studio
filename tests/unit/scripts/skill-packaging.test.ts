@@ -1,8 +1,8 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
-  chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync,
-  symlinkSync, truncateSync, writeFileSync,
+  chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync,
+  statSync, symlinkSync, truncateSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -354,6 +354,27 @@ describe('official Skill packaging contracts', () => {
     }
   });
 
+  it('rejects a FIFO key without blocking or disclosing its path', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'keco-skill-registry-fifo-'));
+    const fifo = path.join(root, 'private-key.fifo');
+    const output = path.join(root, 'output');
+    try {
+      expect(spawnSync('/usr/bin/mkfifo', [fifo]).status).toBe(0);
+      const result = spawnSync(process.execPath, [registryScript, ...validRegistryArgs(output, fifo)], {
+        cwd: repositoryRoot,
+        encoding: 'utf8',
+        env: { ...process.env, SOURCE_DATE_EPOCH: '1797374400' },
+        timeout: 1_000,
+      });
+      expect(result.error).toBeUndefined();
+      expect(result.status).not.toBe(0);
+      expect(result.stdout + result.stderr).not.toContain(fifo);
+      expect(() => lstatSync(output)).toThrow();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('leaves no output or secret details when key parsing fails', () => {
     const root = mkdtempSync(path.join(tmpdir(), 'keco-skill-registry-cleanup-'));
     const invalidKeyPath = path.join(root, 'invalid-private-key.pem');
@@ -411,6 +432,117 @@ describe('official Skill packaging contracts', () => {
       expect(stdout + stderr).not.toContain(testPrivateKeyPath);
       expect(readFileSync(marker, 'utf8')).toBe('keep');
       expect(readdirSync(root)).toEqual(['output']);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 10_000);
+
+  it('atomically preserves a rival empty output directory created during the build', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'keco-skill-registry-empty-race-'));
+    const output = path.join(root, 'output');
+    const trace = path.join(root, 'rename.trace');
+    let rivalInode: bigint | undefined;
+    let stagingMode: number | undefined;
+    try {
+      const child = spawn('/usr/bin/strace', [
+        '-f', '-o', trace,
+        '--trace=rename,renameat,renameat2',
+        '--inject=rename:delay_enter=500ms',
+        '--inject=renameat2:delay_enter=500ms',
+        process.execPath, registryScript, ...validRegistryArgs(output),
+      ], {
+        cwd: repositoryRoot,
+        env: { ...process.env, SOURCE_DATE_EPOCH: '1797374400' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let stdout = '';
+      let stderr = '';
+      child.stdout.setEncoding('utf8');
+      child.stderr.setEncoding('utf8');
+      child.stdout.on('data', (chunk: string) => { stdout += chunk; });
+      child.stderr.on('data', (chunk: string) => { stderr += chunk; });
+
+      const collision = setInterval(() => {
+        if (rivalInode !== undefined) return;
+        const staging = readdirSync(root).find((name) => name.startsWith('.output.tmp-'));
+        if (staging && stagingMode === undefined) {
+          stagingMode = statSync(path.join(root, staging)).mode & 0o777;
+        }
+        if (staging && /rename(?:at2|at)?\(/u.test(readFileSync(trace, 'utf8'))) {
+          mkdirSync(output);
+          rivalInode = lstatSync(output, { bigint: true }).ino;
+        }
+      }, 1);
+      const status = await new Promise<number | null>((resolve, reject) => {
+        child.once('error', reject);
+        child.once('close', resolve);
+      }).finally(() => clearInterval(collision));
+
+      expect(rivalInode).toBeDefined();
+      expect(stagingMode).toBe(0o700);
+      expect(status).not.toBe(0);
+      expect(stdout + stderr).not.toContain(testPrivateKey);
+      expect(stdout + stderr).not.toContain(testPrivateKeyPath);
+      expect(lstatSync(output, { bigint: true }).ino).toBe(rivalInode);
+      expect(readdirSync(output)).toEqual([]);
+      expect(readdirSync(root).sort()).toEqual(['output', 'rename.trace']);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 10_000);
+
+  it('does not redirect writes when the bound output parent is replaced', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'keco-skill-registry-parent-race-'));
+    const trustedParent = path.join(root, 'trusted');
+    const displacedParent = path.join(root, 'displaced');
+    const attackerParent = path.join(root, 'attacker');
+    const replacementLink = path.join(root, 'replacement-link');
+    const output = path.join(trustedParent, 'output');
+    mkdirSync(trustedParent);
+    let stagingName: string | undefined;
+    let raceError: unknown;
+    try {
+      const child = spawn(process.execPath, [registryScript, ...validRegistryArgs(output)], {
+        cwd: repositoryRoot,
+        env: { ...process.env, SOURCE_DATE_EPOCH: '1797374400' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let stdout = '';
+      let stderr = '';
+      child.stdout.setEncoding('utf8');
+      child.stderr.setEncoding('utf8');
+      child.stdout.on('data', (chunk: string) => { stdout += chunk; });
+      child.stderr.on('data', (chunk: string) => { stderr += chunk; });
+
+      const replacement = setInterval(() => {
+        if (stagingName !== undefined || raceError !== undefined) return;
+        try {
+          const staging = readdirSync(trustedParent).find((name) => name.startsWith('.output.tmp-'));
+          if (!staging) return;
+          mkdirSync(attackerParent);
+          mkdirSync(path.join(attackerParent, staging), { mode: 0o700 });
+          symlinkSync(attackerParent, replacementLink);
+          renameSync(trustedParent, displacedParent);
+          renameSync(replacementLink, trustedParent);
+          stagingName = staging;
+        } catch (error) {
+          raceError = error;
+        }
+      }, 1);
+      const status = await new Promise<number | null>((resolve, reject) => {
+        child.once('error', reject);
+        child.once('close', resolve);
+      }).finally(() => clearInterval(replacement));
+
+      expect(raceError).toBeUndefined();
+      expect(stagingName).toBeDefined();
+      expect(status).not.toBe(0);
+      expect(stdout + stderr).not.toContain(testPrivateKey);
+      expect(stdout + stderr).not.toContain(testPrivateKeyPath);
+      expect(lstatSync(trustedParent).isSymbolicLink()).toBe(true);
+      expect(readdirSync(attackerParent)).toEqual([stagingName]);
+      expect(readdirSync(path.join(attackerParent, stagingName!))).toEqual([]);
+      expect(readdirSync(displacedParent)).toEqual([]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

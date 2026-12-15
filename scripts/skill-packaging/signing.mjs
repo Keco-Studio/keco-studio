@@ -1,12 +1,12 @@
 import {
-  createPrivateKey, createPublicKey, sign as cryptoSign, verify as cryptoVerify,
+  createPrivateKey, createPublicKey, KeyObject, sign as cryptoSign, verify as cryptoVerify,
 } from 'node:crypto';
 
 export function signDetached(bytes, privateKeyPem) {
   if (!Buffer.isBuffer(bytes)) throw new Error('invalid_signing_input');
   let privateKey;
   try {
-    privateKey = createPrivateKey(privateKeyPem);
+    privateKey = privateKeyPem instanceof KeyObject ? privateKeyPem : createPrivateKey(privateKeyPem);
   } catch {
     throw new Error('invalid_signing_key');
   }
