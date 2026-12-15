@@ -94,6 +94,13 @@ describe('official Skill packaging contracts', () => {
     for (const generatedAt of ['2026-12-15', '2026-12-15T20:00:00']) {
       expect(() => invokeContract('validateRegistry', { ...registry, generatedAt })).toThrow('invalid_registry');
     }
+    for (const generatedAt of ['2026-02-30T00:00:00Z', '2025-02-29T00:00:00Z']) {
+      expect(() => invokeContract('validateRegistry', { ...registry, generatedAt })).toThrow('invalid_registry');
+    }
+    expect(() => invokeContract('validateRegistry', {
+      ...registry,
+      generatedAt: '2024-02-29T23:59:59.123+08:00',
+    })).not.toThrow();
     expect(() => invokeContract('validateRegistry', { ...registry, unknown: true })).toThrow('invalid_registry');
     expect(() => invokeContract('validateRegistry', { ...registry, skills: [{ ...registry.skills[0], archiveSha256: 'sha256:not-a-digest' }] })).toThrow('invalid_registry_entry');
   });
