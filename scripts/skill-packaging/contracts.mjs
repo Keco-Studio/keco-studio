@@ -6,6 +6,7 @@ export const SKILL_ID = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
 
 const STABLE_SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const SHA256 = /^sha256:[a-f0-9]{64}$/;
+const RFC3339_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 const METADATA_FIELDS = new Set([
   'id', 'version', 'description', 'requiredMcp', 'permissions', 'sharedReferences',
 ]);
@@ -107,7 +108,9 @@ export function validateRegistry(value) {
     }
     throw new Error('invalid_registry');
   }
-  if (!isNonEmptyString(value.generatedAt) || Number.isNaN(Date.parse(value.generatedAt))) {
+  if (!isNonEmptyString(value.generatedAt)
+    || !RFC3339_DATE_TIME.test(value.generatedAt)
+    || Number.isNaN(Date.parse(value.generatedAt))) {
     throw new Error('invalid_registry');
   }
   const ids = new Set();
