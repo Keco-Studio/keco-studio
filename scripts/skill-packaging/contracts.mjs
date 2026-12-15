@@ -3,6 +3,13 @@ export const KNOWN_PERMISSIONS = Object.freeze([
 ]);
 export const KNOWN_MCP_SERVERS = Object.freeze(['keco']);
 export const SKILL_ID = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
+const OFFICIAL_SKILL_IDS = new Set([
+  'keco-build-tables-from-document', 'keco-create-character-animation', 'keco-create-map',
+  'keco-develop-godot-slice-v2', 'keco-evaluate-game', 'keco-evaluate-gdd',
+  'keco-godot-slice-assets', 'keco-godot-slice-delivery', 'keco-godot-slice-implementation',
+  'keco-godot-slice-preflight', 'keco-godot-slice-verification', 'keco-import-local-assets',
+  'keco-manage-game-design-system', 'pixellab-map-assets',
+]);
 
 const STABLE_SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const SHA256 = /^sha256:[a-f0-9]{64}$/;
@@ -74,10 +81,17 @@ function validateSharedReference(value) {
   if (!hasOnlyFields(value.replace, new Set(['from', 'to']))
     || !isNonEmptyString(value.replace.from)
     || !isNonEmptyString(value.replace.to)
-    || value.source !== `references/${value.replace.from.slice('../../references/'.length)}`
-    || value.destination !== `references/shared/${value.replace.to.slice('references/shared/'.length)}`
-    || !value.replace.from.startsWith('../../references/')
     || !value.replace.to.startsWith('references/shared/')) {
+    throw new Error('invalid_shared_reference');
+  }
+  const pluginReference = value.replace.from.startsWith('../../references/')
+    && value.source === `references/${value.replace.from.slice('../../references/'.length)}`;
+  const crossSkillReference = /^\.\.\/([a-z0-9](?:[a-z0-9-]*[a-z0-9])?)\/references\/(.+)$/u.exec(value.replace.from);
+  const approvedCrossSkillReference = crossSkillReference !== null
+    && OFFICIAL_SKILL_IDS.has(crossSkillReference[1])
+    && value.source === `skills/${crossSkillReference[1]}/references/${crossSkillReference[2]}`;
+  if (!pluginReference && !approvedCrossSkillReference
+    || value.destination !== `references/shared/${value.replace.to.slice('references/shared/'.length)}`) {
     throw new Error('invalid_shared_reference');
   }
 }

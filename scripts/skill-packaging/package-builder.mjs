@@ -10,6 +10,7 @@ const MAX_ARCHIVE_BYTES = 32 * 1024 * 1024;
 const MAX_EXPANDED_BYTES = 128 * 1024 * 1024;
 const MAX_FILE_BYTES = 32 * 1024 * 1024;
 const MAX_FILE_COUNT = 2048;
+const MAX_MANIFEST_BYTES = 256 * 1024;
 const FIXED_ZIP_DATE = new Date(Date.UTC(2000, 0, 1, 0, 0, 0));
 const UTF8_LEXICAL_ORDER = (left, right) => Buffer.compare(Buffer.from(left, 'utf8'), Buffer.from(right, 'utf8'));
 const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
@@ -37,7 +38,19 @@ async function lstatDirectory(directory, code) {
   if (stat.isSymbolicLink() || !stat.isDirectory()) fail(code);
 }
 
-async function readRegularFile(file) {
+function createLimitTracker() {
+  return { fileCount: 0, expandedBytes: 0 };
+}
+
+function accountFileLimits(limits, size) {
+  if (size > MAX_FILE_BYTES) fail('package_file_size_limit');
+  limits.fileCount += 1;
+  if (limits.fileCount > MAX_FILE_COUNT) fail('package_file_count_limit');
+  limits.expandedBytes += size;
+  if (limits.expandedBytes > MAX_EXPANDED_BYTES) fail('package_expanded_size_limit');
+}
+
+async function readRegularFile(file, limits) {
   let before;
   try {
     before = await lstat(file);
@@ -45,17 +58,18 @@ async function readRegularFile(file) {
     fail('invalid_package_source');
   }
   if (before.isSymbolicLink() || !before.isFile()) fail('invalid_package_source');
+  accountFileLimits(limits, before.size);
 
   const bytes = await readFile(file);
   const after = await lstat(file);
   if (after.isSymbolicLink() || !after.isFile() || before.dev !== after.dev || before.ino !== after.ino
-    || before.size !== after.size) {
+    || before.size !== after.size || before.size !== bytes.length) {
     fail('invalid_package_source');
   }
   return bytes;
 }
 
-async function collectSkillFiles(skillRoot) {
+async function collectSkillFiles(skillRoot, limits) {
   const files = [];
 
   async function visit(directory, prefix) {
@@ -69,7 +83,9 @@ async function collectSkillFiles(skillRoot) {
       if (stat.isDirectory()) {
         await visit(fullPath, relative);
       } else if (stat.isFile()) {
-        files.push({ name: normalizePortablePath(relative), bytes: await readRegularFile(fullPath) });
+        const name = normalizePortablePath(relative);
+        if (name === 'keco-skill.json') fail('reserved_package_path');
+        files.push({ name, bytes: await readRegularFile(fullPath, limits) });
       } else {
         fail('invalid_package_source');
       }
@@ -101,7 +117,7 @@ async function resolveLayout(repositoryRoot, skillId) {
   return { skillRoot: fixtureSkillRoot, sharedRoot: root, fixtureSharedRoot };
 }
 
-async function collectDeclaredSharedFiles(layout, sharedReferences) {
+async function collectDeclaredSharedFiles(layout, sharedReferences, limits) {
   const sharedFiles = [];
   for (const reference of sharedReferences) {
     const source = normalizePortablePath(reference.source);
@@ -112,7 +128,7 @@ async function collectDeclaredSharedFiles(layout, sharedReferences) {
       fullPath = path.resolve(layout.fixtureSharedRoot, path.basename(source));
       if (!isContained(layout.fixtureSharedRoot, fullPath)) fail('missing_shared_reference');
     }
-    sharedFiles.push({ name: destination, bytes: await readRegularFile(fullPath) });
+    sharedFiles.push({ name: destination, bytes: await readRegularFile(fullPath, limits) });
   }
   return sharedFiles;
 }
@@ -185,30 +201,71 @@ function resolveRelativeMarkdownTarget(from, target) {
 function validateMarkdownLinks(files) {
   const available = new Set(files.map((file) => file.name));
   const markdownLink = /!?\[[^\]]*\]\(\s*(<[^>\r\n]+>|[^\s)]+)(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)/gu;
+  const referenceDefinition = /^[ \t]{0,3}\[[^\]]+\]:[ \t]*(<[^>\r\n]+>|[^\s]+)(?:[ \t]+.*)?$/gmu;
 
   for (const file of files) {
     if (!file.name.toLowerCase().endsWith('.md')) continue;
     const markdown = decodeUtf8(file.bytes, 'invalid_skill_markdown');
-    for (const match of markdown.matchAll(markdownLink)) {
-      let target = match[1];
+    const validateTarget = (rawTarget) => {
+      let target = rawTarget;
       if (target.startsWith('<') && target.endsWith('>')) target = target.slice(1, -1);
-      const pathTarget = target.split(/[?#]/u, 1)[0];
-      if (pathTarget === '') continue;
-      if (/^[A-Za-z][A-Za-z0-9+.-]*:/u.test(pathTarget)) continue;
+      const decoded = decodeLinkTarget(target);
+      if (/^[A-Za-z][A-Za-z0-9+.-]*:/u.test(decoded)) return;
+      const pathTarget = decoded.split(/[?#]/u, 1)[0];
+      if (pathTarget === '') return;
       const resolved = resolveRelativeMarkdownTarget(file.name, pathTarget);
       if (!available.has(resolved)) fail('unresolved_markdown_link');
+    };
+    for (const match of markdown.matchAll(markdownLink)) {
+      validateTarget(match[1]);
+    }
+    for (const match of markdown.matchAll(referenceDefinition)) {
+      validateTarget(match[1]);
     }
   }
 }
 
-function assertLimits(files) {
-  if (files.length > MAX_FILE_COUNT) fail('package_file_count_limit');
-  let expandedBytes = 0;
-  for (const file of files) {
-    if (file.bytes.length > MAX_FILE_BYTES) fail('package_file_size_limit');
-    expandedBytes += file.bytes.length;
-    if (expandedBytes > MAX_EXPANDED_BYTES) fail('package_expanded_size_limit');
+function sortZipEntries(archive) {
+  const endOfCentralDirectory = archive.lastIndexOf(Buffer.from([0x50, 0x4B, 0x05, 0x06]));
+  if (endOfCentralDirectory < 0) fail('invalid_generated_zip');
+  const centralOffset = archive.readUInt32LE(endOfCentralDirectory + 16);
+  const centralSize = archive.readUInt32LE(endOfCentralDirectory + 12);
+  const entries = [];
+  let offset = centralOffset;
+  while (offset < centralOffset + centralSize) {
+    if (archive.readUInt32LE(offset) !== 0x02014B50) fail('invalid_generated_zip');
+    const nameLength = archive.readUInt16LE(offset + 28);
+    const extraLength = archive.readUInt16LE(offset + 30);
+    const commentLength = archive.readUInt16LE(offset + 32);
+    const length = 46 + nameLength + extraLength + commentLength;
+    const localOffset = archive.readUInt32LE(offset + 42);
+    entries.push({
+      name: archive.subarray(offset + 46, offset + 46 + nameLength).toString('utf8'),
+      central: archive.subarray(offset, offset + length),
+      localOffset,
+    });
+    offset += length;
   }
+  const localOffsets = entries.map((entry) => entry.localOffset).sort((left, right) => left - right);
+  const localEnd = new Map(localOffsets.map((start, index) => [start, localOffsets[index + 1] ?? centralOffset]));
+  for (const entry of entries) entry.local = archive.subarray(entry.localOffset, localEnd.get(entry.localOffset));
+  entries.sort((left, right) => UTF8_LEXICAL_ORDER(left.name, right.name));
+
+  let nextLocalOffset = 0;
+  const locals = [];
+  const central = [];
+  for (const entry of entries) {
+    const record = Buffer.from(entry.central);
+    record.writeUInt32LE(nextLocalOffset, 42);
+    locals.push(entry.local);
+    central.push(record);
+    nextLocalOffset += entry.local.length;
+  }
+  const centralBytes = Buffer.concat(central);
+  const end = Buffer.from(archive.subarray(endOfCentralDirectory));
+  end.writeUInt32LE(centralBytes.length, 12);
+  end.writeUInt32LE(nextLocalOffset, 16);
+  return Buffer.concat([...locals, centralBytes, end]);
 }
 
 function displayNameFor(id) {
@@ -220,12 +277,13 @@ export async function buildSkillPackage({ repositoryRoot, metadata }) {
   if (typeof repositoryRoot !== 'string' || repositoryRoot.length === 0) fail('invalid_package_source');
 
   const layout = await resolveLayout(repositoryRoot, metadata.id);
-  const files = await collectSkillFiles(layout.skillRoot);
+  const limits = createLimitTracker();
+  const files = await collectSkillFiles(layout.skillRoot, limits);
   const skill = files.find((file) => file.name === 'SKILL.md');
   if (!skill || parseSkillName(skill.bytes) !== metadata.id) fail('invalid_skill_frontmatter');
 
   skill.bytes = replaceSharedReferences(skill.bytes, metadata.sharedReferences);
-  files.push(...await collectDeclaredSharedFiles(layout, metadata.sharedReferences));
+  files.push(...await collectDeclaredSharedFiles(layout, metadata.sharedReferences, limits));
   assertNoPortableCollisions(files.map((file) => file.name));
   files.sort((left, right) => UTF8_LEXICAL_ORDER(left.name, right.name));
   validateMarkdownLinks(files);
@@ -243,9 +301,10 @@ export async function buildSkillPackage({ repositoryRoot, metadata }) {
     files: Object.fromEntries(files.map((file) => [file.name, sha256(file.bytes)])),
   };
   const manifestBytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+  if (manifestBytes.length > MAX_MANIFEST_BYTES) fail('package_manifest_size_limit');
+  accountFileLimits(limits, manifestBytes.length);
   const archiveFiles = [...files, { name: 'keco-skill.json', bytes: manifestBytes }]
     .sort((left, right) => UTF8_LEXICAL_ORDER(left.name, right.name));
-  assertLimits(archiveFiles);
 
   const zip = new JSZip();
   for (const file of archiveFiles) {
@@ -256,11 +315,12 @@ export async function buildSkillPackage({ repositoryRoot, metadata }) {
       unixPermissions: 0o100600,
     });
   }
-  const archive = await zip.generateAsync({
+  const generatedArchive = await zip.generateAsync({
     type: 'nodebuffer', platform: 'UNIX', compression: 'DEFLATE',
     compressionOptions: { level: 9 }, streamFiles: false,
   });
-  if (archive.length > MAX_ARCHIVE_BYTES) fail('package_archive_size_limit');
+  if (generatedArchive.length > MAX_ARCHIVE_BYTES) fail('package_archive_size_limit');
+  const archive = sortZipEntries(generatedArchive);
 
   return { archive, manifest };
 }

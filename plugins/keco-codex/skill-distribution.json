@@ -34,7 +34,10 @@
       "description": "Develop Keco-driven Godot slices.",
       "requiredMcp": ["keco"],
       "permissions": ["prompt:inject", "mcp:keco:read", "mcp:keco:write"],
-      "sharedReferences": [{ "source": "references/interaction-contract.md", "destination": "references/shared/interaction-contract.md", "replace": { "from": "../../references/interaction-contract.md", "to": "references/shared/interaction-contract.md" } }]
+      "sharedReferences": [
+        { "source": "references/interaction-contract.md", "destination": "references/shared/interaction-contract.md", "replace": { "from": "../../references/interaction-contract.md", "to": "references/shared/interaction-contract.md" } },
+        { "source": "skills/keco-godot-slice-preflight/references/slice-decision.md", "destination": "references/shared/slice-decision.md", "replace": { "from": "../keco-godot-slice-preflight/references/slice-decision.md", "to": "references/shared/slice-decision.md" } }
+      ]
     },
     {
       "id": "keco-evaluate-game",
@@ -82,7 +85,10 @@
       "description": "Run Keco Godot slice preflight validation.",
       "requiredMcp": ["keco"],
       "permissions": ["prompt:inject", "mcp:keco:read", "mcp:keco:write"],
-      "sharedReferences": [{ "source": "references/interaction-contract.md", "destination": "references/shared/interaction-contract.md", "replace": { "from": "../../references/interaction-contract.md", "to": "references/shared/interaction-contract.md" } }]
+      "sharedReferences": [
+        { "source": "references/interaction-contract.md", "destination": "references/shared/interaction-contract.md", "replace": { "from": "../../references/interaction-contract.md", "to": "references/shared/interaction-contract.md" } },
+        { "source": "skills/keco-develop-godot-slice-v2/references/orchestration-contract.md", "destination": "references/shared/orchestration-contract.md", "replace": { "from": "../keco-develop-godot-slice-v2/references/orchestration-contract.md", "to": "references/shared/orchestration-contract.md" } }
+      ]
     },
     {
       "id": "keco-godot-slice-verification",

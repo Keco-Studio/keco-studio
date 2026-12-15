@@ -1,6 +1,9 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync } from 'node:fs';
+import {
+  chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, truncateSync, writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import JSZip from 'jszip';
 
@@ -77,6 +80,38 @@ async function buildSkillPackage(args: { repositoryRoot: string; metadata: typeo
   return { archive: Buffer.from(output.archive, 'base64'), manifest: output.manifest };
 }
 
+function createFixturePackage(markdown = readFileSync(path.join(fixtureRoot, 'good-skill', 'SKILL.md'), 'utf8')) {
+  const root = mkdtempSync(path.join(tmpdir(), 'keco-skill-package-'));
+  const skillRoot = path.join(root, 'good-skill');
+  const sharedRoot = path.join(root, 'shared');
+  mkdirSync(skillRoot, { recursive: true });
+  mkdirSync(sharedRoot, { recursive: true });
+  writeFileSync(path.join(skillRoot, 'SKILL.md'), markdown);
+  writeFileSync(
+    path.join(sharedRoot, 'interaction-contract.md'),
+    readFileSync(path.join(fixtureRoot, 'shared', 'interaction-contract.md')),
+  );
+  return {
+    root,
+    skillRoot,
+    sharedRoot,
+    cleanup() { rmSync(root, { recursive: true, force: true }); },
+  };
+}
+
+function localZipEntryNames(archive: Buffer): string[] {
+  const names = [];
+  let offset = 0;
+  while (offset + 30 <= archive.length && archive.readUInt32LE(offset) === 0x04034B50) {
+    const compressedSize = archive.readUInt32LE(offset + 18);
+    const nameLength = archive.readUInt16LE(offset + 26);
+    const extraLength = archive.readUInt16LE(offset + 28);
+    names.push(archive.subarray(offset + 30, offset + 30 + nameLength).toString('utf8'));
+    offset += 30 + nameLength + extraLength + compressedSize;
+  }
+  return names;
+}
+
 describe('official Skill packaging contracts', () => {
   it.each(['../escape', '/absolute', 'a\\b', 'CON', 'name.', 'a/'.repeat(300)])(
     'rejects non-portable path: %s',
@@ -120,6 +155,99 @@ describe('official Skill packaging contracts', () => {
     for (const file of packagedFiles) {
       const bytes = await zip.file(file)!.async('nodebuffer');
       expect(first.manifest.files[file]).toBe(`sha256:${createHash('sha256').update(bytes).digest('hex')}`);
+    }
+  });
+
+  it('rejects a source-owned manifest path', async () => {
+    const fixture = createFixturePackage();
+    try {
+      writeFileSync(path.join(fixture.skillRoot, 'keco-skill.json'), '{}');
+      await expect(buildSkillPackage({ repositoryRoot: fixture.root, metadata: fixtureMetadata }))
+        .rejects.toThrow('reserved_package_path');
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
+  it.each([
+    ['inline encoded absolute path', '[bad](%2FSKILL.md)', 'invalid_markdown_link'],
+    ['reference-style encoded escape', '[bad]: %2e%2e/%2e%2e/SKILL.md', 'invalid_markdown_link'],
+    ['reference-style unresolved path', '[bad]: missing.md', 'unresolved_markdown_link'],
+  ])('rejects %s after Markdown target decoding', async (_name, markdown, expectedError) => {
+    const fixture = createFixturePackage(`${readFileSync(path.join(fixtureRoot, 'good-skill', 'SKILL.md'), 'utf8')}\n${markdown}\n`);
+    try {
+      await expect(buildSkillPackage({ repositoryRoot: fixture.root, metadata: fixtureMetadata }))
+        .rejects.toThrow(expectedError);
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
+  it('allows anchor and scheme-qualified external Markdown links', async () => {
+    const fixture = createFixturePackage(`${readFileSync(path.join(fixtureRoot, 'good-skill', 'SKILL.md'), 'utf8')}\n[local](#heading) [web](https://example.test/a)\n`);
+    try {
+      await expect(buildSkillPackage({ repositoryRoot: fixture.root, metadata: fixtureMetadata })).resolves.toBeDefined();
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
+  it('rejects an oversized Skill file before attempting to read it', async () => {
+    const fixture = createFixturePackage();
+    const oversized = path.join(fixture.skillRoot, 'oversized.bin');
+    try {
+      writeFileSync(oversized, '');
+      truncateSync(oversized, (32 * 1024 * 1024) + 1);
+      chmodSync(oversized, 0o000);
+      await expect(buildSkillPackage({ repositoryRoot: fixture.root, metadata: fixtureMetadata }))
+        .rejects.toThrow('package_file_size_limit');
+    } finally {
+      chmodSync(oversized, 0o600);
+      fixture.cleanup();
+    }
+  });
+
+  it('rejects an oversized declared shared file before attempting to read it', async () => {
+    const fixture = createFixturePackage();
+    const oversized = path.join(fixture.sharedRoot, 'interaction-contract.md');
+    try {
+      truncateSync(oversized, (32 * 1024 * 1024) + 1);
+      chmodSync(oversized, 0o000);
+      await expect(buildSkillPackage({ repositoryRoot: fixture.root, metadata: fixtureMetadata }))
+        .rejects.toThrow('package_file_size_limit');
+    } finally {
+      chmodSync(oversized, 0o600);
+      fixture.cleanup();
+    }
+  });
+
+  it('rejects a manifest above the 256 KiB package limit', async () => {
+    await expect(buildSkillPackage({
+      repositoryRoot: fixtureRoot,
+      metadata: { ...fixtureMetadata, description: 'x'.repeat((256 * 1024) + 1) },
+    })).rejects.toThrow('package_manifest_size_limit');
+  });
+
+  it('emits numeric root file names in UTF-8 lexical ZIP order', async () => {
+    const fixture = createFixturePackage();
+    try {
+      writeFileSync(path.join(fixture.skillRoot, '2'), 'two');
+      writeFileSync(path.join(fixture.skillRoot, '10'), 'ten');
+      const result = await buildSkillPackage({ repositoryRoot: fixture.root, metadata: fixtureMetadata });
+      expect(localZipEntryNames(result.archive)).toEqual([
+        '10', '2', 'SKILL.md', 'keco-skill.json', 'references/shared/interaction-contract.md',
+      ]);
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
+  it('builds every reviewed official Skill package', async () => {
+    const metadata = JSON.parse(readFileSync('plugins/keco-codex/skill-distribution.json', 'utf8')) as {
+      skills: Array<typeof fixtureMetadata>;
+    };
+    for (const skill of metadata.skills) {
+      await expect(buildSkillPackage({ repositoryRoot, metadata: skill })).resolves.toBeDefined();
     }
   });
 
@@ -171,6 +299,28 @@ describe('official Skill packaging contracts', () => {
     expect(() => invokeContract('validateSkillMetadata', {
       ...valid,
       sharedReferences: [{ ...valid.sharedReferences[0], replace: { from: '../../other.md', to: 'other.md' } }],
+    })).toThrow('invalid_shared_reference');
+    expect(() => invokeContract('validateSkillMetadata', {
+      ...valid,
+      sharedReferences: [{
+        source: 'skills/keco-godot-slice-preflight/references/shared-contract.md',
+        destination: 'references/shared/shared-contract.md',
+        replace: {
+          from: '../keco-godot-slice-preflight/references/shared-contract.md',
+          to: 'references/shared/shared-contract.md',
+        },
+      }],
+    })).not.toThrow();
+    expect(() => invokeContract('validateSkillMetadata', {
+      ...valid,
+      sharedReferences: [{
+        source: 'skills/not-official/references/shared-contract.md',
+        destination: 'references/shared/shared-contract.md',
+        replace: {
+          from: '../not-official/references/shared-contract.md',
+          to: 'references/shared/shared-contract.md',
+        },
+      }],
     })).toThrow('invalid_shared_reference');
   });
 
