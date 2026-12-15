@@ -1,7 +1,8 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
-  chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, truncateSync, writeFileSync,
+  chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync,
+  symlinkSync, truncateSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -28,6 +29,13 @@ const fixtureMetadata = {
 const contractModule = path.join(repositoryRoot, 'scripts', 'skill-packaging', 'contracts.mjs');
 const portablePathModule = path.join(repositoryRoot, 'scripts', 'skill-packaging', 'portable-path.mjs');
 const packageBuilderModule = path.join(repositoryRoot, 'scripts', 'skill-packaging', 'package-builder.mjs');
+const signingModule = path.join(repositoryRoot, 'scripts', 'skill-packaging', 'signing.mjs');
+const registryScript = path.join(repositoryRoot, 'scripts', 'build-skill-registry.mjs');
+const testPrivateKeyPath = path.join(fixtureRoot, 'test-private-key.pem');
+const testPublicKeyPath = path.join(fixtureRoot, 'test-public-key.pem');
+const testPrivateKey = readFileSync(testPrivateKeyPath, 'utf8');
+const testPublicKey = readFileSync(testPublicKeyPath, 'utf8');
+const officialBaseUrl = 'https://github.com/Keco-Studio/keco-studio/releases/download/skills-catalog';
 
 function invokeContract(functionName: string, value: unknown): void {
   const result = spawnSync(process.execPath, [
@@ -80,6 +88,67 @@ async function buildSkillPackage(args: { repositoryRoot: string; metadata: typeo
   return { archive: Buffer.from(output.archive, 'base64'), manifest: output.manifest };
 }
 
+function invokeSigning(functionName: 'signDetached' | 'verifyDetached', args: {
+  bytes: Buffer;
+  signature?: Buffer;
+  key: string;
+}): Buffer | boolean {
+  const result = spawnSync(process.execPath, [
+    '--input-type=module',
+    '--eval',
+    `import { readFileSync } from 'node:fs';
+     const signing = await import(process.argv[1]);
+     try {
+       const input = JSON.parse(readFileSync(0, 'utf8'));
+       const output = signing[process.argv[2]](
+         Buffer.from(input.bytes, 'base64'),
+         ...(input.signature
+           ? [Buffer.from(input.signature, 'base64'), input.key]
+           : [input.key]),
+       );
+       console.log(Buffer.isBuffer(output) ? output.toString('base64') : JSON.stringify(output));
+     } catch (error) { console.error(error.message); process.exitCode = 1; }`,
+    signingModule,
+    functionName,
+  ], {
+    input: JSON.stringify({
+      bytes: args.bytes.toString('base64'),
+      signature: args.signature?.toString('base64'),
+      key: args.key,
+    }),
+    encoding: 'utf8',
+  });
+  if (result.status !== 0) throw new Error(result.stderr.trim());
+  return functionName === 'signDetached'
+    ? Buffer.from(result.stdout.trim(), 'base64')
+    : JSON.parse(result.stdout) as boolean;
+}
+
+function signDetached(bytes: Buffer, privateKeyPem: string): Buffer {
+  return invokeSigning('signDetached', { bytes, key: privateKeyPem }) as Buffer;
+}
+
+function verifyDetached(bytes: Buffer, signature: Buffer, publicKeyPem: string): boolean {
+  return invokeSigning('verifyDetached', { bytes, signature, key: publicKeyPem }) as boolean;
+}
+
+function runRegistryCli(args: string[], env: NodeJS.ProcessEnv = {}) {
+  return spawnSync(process.execPath, [registryScript, ...args], {
+    cwd: repositoryRoot,
+    encoding: 'utf8',
+    env: { ...process.env, ...env },
+  });
+}
+
+function validRegistryArgs(output: string, keyFile = testPrivateKeyPath): string[] {
+  return [
+    '--sequence', '7',
+    '--base-url', officialBaseUrl,
+    '--key-file', keyFile,
+    '--output', output,
+  ];
+}
+
 function createFixturePackage(markdown = readFileSync(path.join(fixtureRoot, 'good-skill', 'SKILL.md'), 'utf8')) {
   const root = mkdtempSync(path.join(tmpdir(), 'keco-skill-package-'));
   const skillRoot = path.join(root, 'good-skill');
@@ -113,6 +182,279 @@ function localZipEntryNames(archive: Buffer): string[] {
 }
 
 describe('official Skill packaging contracts', () => {
+  it('signs exact bytes and rejects one-byte tampering', () => {
+    const bytes = Buffer.from('catalog');
+    const signature = signDetached(bytes, testPrivateKey);
+
+    expect(signature).toHaveLength(64);
+    expect(verifyDetached(bytes, signature, testPublicKey)).toBe(true);
+    expect(verifyDetached(Buffer.from('Catalog'), signature, testPublicKey)).toBe(false);
+    expect(verifyDetached(bytes, Buffer.from(signature).fill(0, 0, 1), testPublicKey)).toBe(false);
+  });
+
+  it('emits all official packages and a sorted byte-deterministic signed registry', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'keco-skill-registry-'));
+    const firstOutput = path.join(root, 'first');
+    const secondOutput = path.join(root, 'second');
+    try {
+      const first = runRegistryCli(validRegistryArgs(firstOutput), { SOURCE_DATE_EPOCH: '1797374400' });
+      const second = runRegistryCli(validRegistryArgs(secondOutput), { SOURCE_DATE_EPOCH: '1797374400' });
+      expect({ status: first.status, signal: first.signal }).toEqual({ status: 0, signal: null });
+      expect({ status: second.status, signal: second.signal }).toEqual({ status: 0, signal: null });
+      expect(first.stdout + first.stderr + second.stdout + second.stderr).not.toContain(testPrivateKey);
+      expect(first.stdout + first.stderr + second.stdout + second.stderr).not.toContain(testPrivateKeyPath);
+
+      const metadata = JSON.parse(readFileSync('plugins/keco-codex/skill-distribution.json', 'utf8')) as {
+        skills: Array<{ id: string; version: string }>;
+      };
+      const expectedArtifacts = [
+        'registry-v1.json',
+        'registry-v1.json.sig',
+        ...metadata.skills.flatMap(({ id, version }) => [`${id}-${version}.zip`, `${id}-${version}.zip.sig`]),
+      ].sort();
+      expect(readdirSync(firstOutput).sort()).toEqual(expectedArtifacts);
+      expect(readdirSync(secondOutput).sort()).toEqual(expectedArtifacts);
+
+      for (const artifact of expectedArtifacts) {
+        const firstBytes = readFileSync(path.join(firstOutput, artifact));
+        expect(firstBytes.equals(readFileSync(path.join(secondOutput, artifact)))).toBe(true);
+        expect(statSync(path.join(firstOutput, artifact)).mode & 0o777).toBe(0o600);
+      }
+
+      const registryBytes = readFileSync(path.join(firstOutput, 'registry-v1.json'));
+      const registrySignature = readFileSync(path.join(firstOutput, 'registry-v1.json.sig'));
+      expect(registryBytes.length).toBeLessThanOrEqual(4 * 1024 * 1024);
+      expect(registrySignature).toHaveLength(64);
+      expect(verifyDetached(registryBytes, registrySignature, testPublicKey)).toBe(true);
+      expect(verifyDetached(Buffer.concat([registryBytes, Buffer.from(' ')]), registrySignature, testPublicKey)).toBe(false);
+
+      const registry = JSON.parse(registryBytes.toString('utf8')) as {
+        schemaVersion: number;
+        sequence: number;
+        generatedAt: string;
+        skills: Array<{
+          id: string;
+          latestVersion: string;
+          archiveSha256: string;
+          archiveUrl: string;
+          signatureUrl: string;
+        }>;
+      };
+      expect(() => invokeContract('validateRegistry', registry)).not.toThrow();
+      expect(registry.sequence).toBe(7);
+      expect(registry.generatedAt).toBe('2026-12-15T22:40:00.000Z');
+      expect(registry.skills).toHaveLength(14);
+      expect(registry.skills.map(({ id }) => id)).toEqual(metadata.skills.map(({ id }) => id).sort());
+
+      for (const entry of registry.skills) {
+        const archiveName = `${entry.id}-${entry.latestVersion}.zip`;
+        const archiveBytes = readFileSync(path.join(firstOutput, archiveName));
+        const archiveSignature = readFileSync(path.join(firstOutput, `${archiveName}.sig`));
+        expect(entry.archiveSha256).toBe(`sha256:${createHash('sha256').update(archiveBytes).digest('hex')}`);
+        expect(entry.archiveUrl).toBe(`${officialBaseUrl}/${archiveName}`);
+        expect(entry.signatureUrl).toBe(`${officialBaseUrl}/${archiveName}.sig`);
+        expect(archiveSignature).toHaveLength(64);
+        expect(verifyDetached(archiveBytes, archiveSignature, testPublicKey)).toBe(true);
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    ['missing flags', (_output: string) => []],
+    ['unknown flag', (output: string) => [...validRegistryArgs(output), '--unknown', 'value']],
+    ['unapproved key flag', (output: string) => [...validRegistryArgs(output), '--key', testPrivateKeyPath]],
+    ['missing value', (output: string) => [...validRegistryArgs(output), '--sequence']],
+    ['duplicate flag', (output: string) => [...validRegistryArgs(output), '--sequence', '8']],
+  ])('rejects %s without creating output', (_case, createInvalidArgs) => {
+    const root = mkdtempSync(path.join(tmpdir(), 'keco-skill-registry-args-'));
+    const output = path.join(root, 'output');
+    try {
+      const result = runRegistryCli(createInvalidArgs(output));
+      expect(result.status).not.toBe(0);
+      expect(() => lstatSync(output)).toThrow();
+      expect(result.stdout + result.stderr).not.toContain(testPrivateKey);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each(['0', '-1', '1.0', '01', '9007199254740992', 'not-a-number'])(
+    'rejects unsafe sequence %s',
+    (sequence) => {
+      const root = mkdtempSync(path.join(tmpdir(), 'keco-skill-registry-sequence-'));
+      const output = path.join(root, 'output');
+      try {
+        const args = validRegistryArgs(output);
+        args[1] = sequence;
+        const result = runRegistryCli(args);
+        expect(result.status).not.toBe(0);
+        expect(() => lstatSync(output)).toThrow();
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.each([
+    'http://github.com/Keco-Studio/keco-studio/releases/download/skills-catalog',
+    'https://user@github.com/Keco-Studio/keco-studio/releases/download/skills-catalog',
+    'https://github.com/Keco-Studio/keco-studio/releases/download/skills-catalog?asset=x',
+    'https://github.com/Keco-Studio/keco-studio/releases/download/skills-catalog#fragment',
+    'https://github.com/Keco-Studio/keco-studio/releases/download/skills-catalog/',
+    'https://github.com/Keco-Studio/keco-studio/releases/download/other-tag',
+    'https://github.com/Keco-Studio/keco-studio/releases/download/skills-catalog/%2e%2e',
+  ])('rejects an unapproved base URL: %s', (baseUrl) => {
+    const root = mkdtempSync(path.join(tmpdir(), 'keco-skill-registry-url-'));
+    const output = path.join(root, 'output');
+    try {
+      const args = validRegistryArgs(output);
+      args[3] = baseUrl;
+      const result = runRegistryCli(args);
+      expect(result.status).not.toBe(0);
+      expect(() => lstatSync(output)).toThrow();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each(['', '-1', '1.5', '01', '8640000000001', 'not-a-number'])(
+    'rejects invalid SOURCE_DATE_EPOCH %s',
+    (sourceDateEpoch) => {
+      const root = mkdtempSync(path.join(tmpdir(), 'keco-skill-registry-epoch-'));
+      const output = path.join(root, 'output');
+      try {
+        const result = runRegistryCli(validRegistryArgs(output), { SOURCE_DATE_EPOCH: sourceDateEpoch });
+        expect(result.status).not.toBe(0);
+        expect(() => lstatSync(output)).toThrow();
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it('rejects symlink and non-regular key files without disclosing key details', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'keco-skill-registry-key-'));
+    const keyLink = path.join(root, 'linked-private-key.pem');
+    const keyDirectory = path.join(root, 'key-directory');
+    mkdirSync(keyDirectory);
+    symlinkSync(testPrivateKeyPath, keyLink);
+    try {
+      for (const keyFile of [keyLink, keyDirectory]) {
+        const output = path.join(root, `output-${path.basename(keyFile)}`);
+        const result = runRegistryCli(validRegistryArgs(output, keyFile));
+        expect(result.status).not.toBe(0);
+        expect(result.stdout + result.stderr).not.toContain(keyFile);
+        expect(result.stdout + result.stderr).not.toContain(testPrivateKey);
+        expect(() => lstatSync(output)).toThrow();
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('leaves no output or secret details when key parsing fails', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'keco-skill-registry-cleanup-'));
+    const invalidKeyPath = path.join(root, 'invalid-private-key.pem');
+    const output = path.join(root, 'output');
+    const secretMarker = 'TEST-PRIVATE-KEY-SECRET-MARKER';
+    writeFileSync(invalidKeyPath, secretMarker, { mode: 0o600 });
+    const before = readdirSync(root).sort();
+    try {
+      const result = runRegistryCli(validRegistryArgs(output, invalidKeyPath));
+      expect(result.status).not.toBe(0);
+      expect(result.stdout + result.stderr).not.toContain(secretMarker);
+      expect(result.stdout + result.stderr).not.toContain(invalidKeyPath);
+      expect(readdirSync(root).sort()).toEqual(before);
+      expect(() => lstatSync(output)).toThrow();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('cleans staging and refuses an output path created while packages are building', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'keco-skill-registry-race-'));
+    const output = path.join(root, 'output');
+    const marker = path.join(output, 'keep.txt');
+    try {
+      const child = spawn(process.execPath, [registryScript, ...validRegistryArgs(output)], {
+        cwd: repositoryRoot,
+        env: { ...process.env, SOURCE_DATE_EPOCH: '1797374400' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let stdout = '';
+      let stderr = '';
+      let collisionCreated = false;
+      child.stdout.setEncoding('utf8');
+      child.stderr.setEncoding('utf8');
+      child.stdout.on('data', (chunk: string) => { stdout += chunk; });
+      child.stderr.on('data', (chunk: string) => { stderr += chunk; });
+
+      const collision = setInterval(() => {
+        if (collisionCreated) return;
+        const stagingExists = readdirSync(root).some((name) => name.startsWith('.output.tmp-'));
+        if (stagingExists) {
+          mkdirSync(output);
+          writeFileSync(marker, 'keep');
+          collisionCreated = true;
+        }
+      }, 1);
+      const status = await new Promise<number | null>((resolve, reject) => {
+        child.once('error', reject);
+        child.once('close', resolve);
+      }).finally(() => clearInterval(collision));
+
+      expect(collisionCreated).toBe(true);
+      expect(status).not.toBe(0);
+      expect(stdout + stderr).not.toContain(testPrivateKey);
+      expect(stdout + stderr).not.toContain(testPrivateKeyPath);
+      expect(readFileSync(marker, 'utf8')).toBe('keep');
+      expect(readdirSync(root)).toEqual(['output']);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 10_000);
+
+  it('refuses existing and symlink output paths without overwriting them', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'keco-skill-registry-output-'));
+    const existingOutput = path.join(root, 'existing');
+    const target = path.join(root, 'target');
+    const linkedOutput = path.join(root, 'linked');
+    mkdirSync(existingOutput);
+    mkdirSync(target);
+    writeFileSync(path.join(existingOutput, 'keep.txt'), 'keep');
+    symlinkSync(target, linkedOutput);
+    try {
+      for (const output of [existingOutput, linkedOutput]) {
+        const result = runRegistryCli(validRegistryArgs(output));
+        expect(result.status).not.toBe(0);
+        expect(result.stdout + result.stderr).not.toContain(output);
+      }
+      expect(readFileSync(path.join(existingOutput, 'keep.txt'), 'utf8')).toBe('keep');
+      expect(lstatSync(linkedOutput).isSymbolicLink()).toBe(true);
+      expect(readdirSync(target)).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects a symlinked output parent', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'keco-skill-registry-parent-'));
+    const realParent = path.join(root, 'real-parent');
+    const linkedParent = path.join(root, 'linked-parent');
+    mkdirSync(realParent);
+    symlinkSync(realParent, linkedParent);
+    const output = path.join(linkedParent, 'output');
+    try {
+      const result = runRegistryCli(validRegistryArgs(output));
+      expect(result.status).not.toBe(0);
+      expect(readdirSync(realParent)).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it.each(['../escape', '/absolute', 'a\\b', 'CON', 'name.', 'a/'.repeat(300)])(
     'rejects non-portable path: %s',
     (name) => {
