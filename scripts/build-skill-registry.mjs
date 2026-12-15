@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { createHash, createPrivateKey } from 'node:crypto';
 import { constants } from 'node:fs';
 import {
-  chmod, lstat, mkdtemp, open, readFile, rm, writeFile,
+  chmod, lstat, mkdtemp, open, readFile, readdir, rmdir, unlink, writeFile,
 } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -164,9 +164,9 @@ async function pathMissing(candidate) {
   }
 }
 
-async function commitNoReplace(stagingDirectory, output) {
-  const stagingStat = await lstat(stagingDirectory);
-  if (!stagingStat.isDirectory()) fail();
+async function commitNoReplace(stagingDirectory, output, stagingStat) {
+  const currentStat = await lstat(stagingDirectory);
+  if (!currentStat.isDirectory() || !sameFile(currentStat, stagingStat)) fail();
   const code = await runTrustedMove(stagingDirectory, output);
   if (code !== 0 || !(await pathMissing(stagingDirectory))) fail();
   let outputStat;
@@ -176,6 +176,29 @@ async function commitNoReplace(stagingDirectory, output) {
     fail();
   }
   if (!outputStat.isDirectory() || !sameFile(outputStat, stagingStat)) fail();
+}
+
+async function removeEmptyPathIfSame(candidate, expectedStat) {
+  let currentStat;
+  try {
+    currentStat = await lstat(candidate);
+  } catch (error) {
+    if (error && typeof error === 'object' && error.code === 'ENOENT') return;
+    fail();
+  }
+  if (!currentStat.isDirectory() || !sameFile(currentStat, expectedStat)) return;
+  try {
+    await rmdir(candidate);
+  } catch (error) {
+    if (error && typeof error === 'object' && error.code === 'ENOENT') return;
+    fail();
+  }
+}
+
+async function cleanupBoundStaging(boundDirectory, stagingDirectory, stagingStat) {
+  const entries = await readdir(boundDirectory);
+  for (const name of entries) await unlink(path.join(boundDirectory, name));
+  await removeEmptyPathIfSame(stagingDirectory, stagingStat);
 }
 
 async function writeArtifact(directory, name, bytes) {
@@ -258,25 +281,53 @@ async function main() {
   const output = path.join(outputParent.boundParent, outputParent.outputName);
 
   let stagingDirectory;
+  let stagingCreatedStat;
+  let stagingHandle;
+  let stagingStat;
+  let boundStaging;
+  let stagingVerified = false;
+  let succeeded = false;
   try {
     stagingDirectory = await mkdtemp(path.join(
       outputParent.boundParent,
       `.${outputParent.outputName}.tmp-`,
     ));
-    await chmod(stagingDirectory, 0o700);
+    stagingCreatedStat = await lstat(stagingDirectory);
+    stagingHandle = await open(
+      stagingDirectory,
+      constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+    );
+    boundStaging = `/proc/${process.pid}/fd/${stagingHandle.fd}`;
+    stagingStat = await stagingHandle.stat();
+    if (!stagingStat.isDirectory() || !sameFile(stagingCreatedStat, stagingStat)) fail();
+    await stagingHandle.chmod(0o700);
+    const currentStagingStat = await lstat(stagingDirectory);
+    if (!currentStagingStat.isDirectory() || !sameFile(currentStagingStat, stagingStat)) fail();
+    stagingVerified = true;
     await buildArtifacts({
       baseUrl: args['base-url'],
       generatedAt,
       privateKey,
       sequence,
-      stagingDirectory,
+      stagingDirectory: boundStaging,
     });
     await assertParentUnchanged(outputParent.parent, outputParent.stat);
-    await commitNoReplace(stagingDirectory, output);
-    stagingDirectory = undefined;
+    await commitNoReplace(stagingDirectory, output, stagingStat);
+    await assertParentUnchanged(outputParent.parent, outputParent.stat);
+    succeeded = true;
   } finally {
-    if (stagingDirectory) await rm(stagingDirectory, { recursive: true, force: true });
-    await outputParent.handle.close().catch(() => {});
+    try {
+      if (!succeeded && stagingDirectory) {
+        if (stagingVerified) {
+          await cleanupBoundStaging(boundStaging, stagingDirectory, stagingStat);
+        } else if (stagingCreatedStat) {
+          await removeEmptyPathIfSame(stagingDirectory, stagingCreatedStat);
+        }
+      }
+    } finally {
+      if (stagingHandle) await stagingHandle.close().catch(() => {});
+      await outputParent.handle.close().catch(() => {});
+    }
   }
 }
 

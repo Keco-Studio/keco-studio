@@ -548,6 +548,128 @@ describe('official Skill packaging contracts', () => {
     }
   }, 10_000);
 
+  it('fails when the original output parent is replaced after the final commit', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'keco-skill-registry-late-parent-race-'));
+    const trustedParent = path.join(root, 'trusted');
+    const displacedParent = path.join(root, 'displaced');
+    const attackerParent = path.join(root, 'attacker');
+    const replacementLink = path.join(root, 'replacement-link');
+    const output = path.join(trustedParent, 'output');
+    const trace = path.join(root, 'rename.trace');
+    mkdirSync(trustedParent);
+    let parentReplaced = false;
+    let raceError: unknown;
+    try {
+      const child = spawn('/usr/bin/strace', [
+        '-f', '-o', trace,
+        '--trace=renameat2',
+        '--inject=renameat2:delay_exit=500ms',
+        process.execPath, registryScript, ...validRegistryArgs(output),
+      ], {
+        cwd: repositoryRoot,
+        env: { ...process.env, SOURCE_DATE_EPOCH: '1797374400' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let stdout = '';
+      let stderr = '';
+      child.stdout.setEncoding('utf8');
+      child.stderr.setEncoding('utf8');
+      child.stdout.on('data', (chunk: string) => { stdout += chunk; });
+      child.stderr.on('data', (chunk: string) => { stderr += chunk; });
+
+      const replacement = setInterval(() => {
+        if (parentReplaced || raceError !== undefined) return;
+        try {
+          if (!lstatSync(output).isDirectory()) return;
+          mkdirSync(attackerParent);
+          symlinkSync(attackerParent, replacementLink);
+          renameSync(trustedParent, displacedParent);
+          renameSync(replacementLink, trustedParent);
+          parentReplaced = true;
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') raceError = error;
+        }
+      }, 1);
+      const status = await new Promise<number | null>((resolve, reject) => {
+        child.once('error', reject);
+        child.once('close', resolve);
+      }).finally(() => clearInterval(replacement));
+
+      expect(raceError).toBeUndefined();
+      expect(parentReplaced).toBe(true);
+      expect(status).not.toBe(0);
+      expect(stdout + stderr).not.toContain(testPrivateKey);
+      expect(stdout + stderr).not.toContain(testPrivateKeyPath);
+      expect(lstatSync(trustedParent).isSymbolicLink()).toBe(true);
+      expect(readdirSync(attackerParent)).toEqual([]);
+      expect(readdirSync(path.join(displacedParent, 'output'))).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 10_000);
+
+  it('cleans the bound staging directory without deleting a rival replacement', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'keco-skill-registry-staging-race-'));
+    const output = path.join(root, 'output');
+    const outputMarker = path.join(output, 'keep.txt');
+    const displacedStaging = path.join(root, 'real-staging');
+    const trace = path.join(root, 'rename.trace');
+    let rivalMarker: string | undefined;
+    let raceError: unknown;
+    try {
+      const child = spawn('/usr/bin/strace', [
+        '-f', '-o', trace,
+        '--trace=renameat2',
+        '--inject=renameat2:delay_enter=500ms',
+        process.execPath, registryScript, ...validRegistryArgs(output),
+      ], {
+        cwd: repositoryRoot,
+        env: { ...process.env, SOURCE_DATE_EPOCH: '1797374400' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let stdout = '';
+      let stderr = '';
+      child.stdout.setEncoding('utf8');
+      child.stderr.setEncoding('utf8');
+      child.stdout.on('data', (chunk: string) => { stdout += chunk; });
+      child.stderr.on('data', (chunk: string) => { stderr += chunk; });
+
+      const replacement = setInterval(() => {
+        if (rivalMarker !== undefined || raceError !== undefined) return;
+        try {
+          const stagingName = readdirSync(root).find((name) => name.startsWith('.output.tmp-'));
+          if (!stagingName) return;
+          const staging = path.join(root, stagingName);
+          if (readdirSync(staging).length !== 30
+            || !/renameat2\(/u.test(readFileSync(trace, 'utf8'))) return;
+          renameSync(staging, displacedStaging);
+          mkdirSync(staging, { mode: 0o700 });
+          rivalMarker = path.join(staging, 'rival.txt');
+          writeFileSync(rivalMarker, 'rival');
+          mkdirSync(output);
+          writeFileSync(outputMarker, 'keep');
+        } catch (error) {
+          raceError = error;
+        }
+      }, 1);
+      const status = await new Promise<number | null>((resolve, reject) => {
+        child.once('error', reject);
+        child.once('close', resolve);
+      }).finally(() => clearInterval(replacement));
+
+      expect(raceError).toBeUndefined();
+      expect(rivalMarker).toBeDefined();
+      expect(status).not.toBe(0);
+      expect(stdout + stderr).not.toContain(testPrivateKey);
+      expect(stdout + stderr).not.toContain(testPrivateKeyPath);
+      expect(readFileSync(rivalMarker!, 'utf8')).toBe('rival');
+      expect(readFileSync(outputMarker, 'utf8')).toBe('keep');
+      expect(readdirSync(displacedStaging)).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 10_000);
+
   it('refuses existing and symlink output paths without overwriting them', () => {
     const root = mkdtempSync(path.join(tmpdir(), 'keco-skill-registry-output-'));
     const existingOutput = path.join(root, 'existing');
