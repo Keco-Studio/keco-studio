@@ -11,6 +11,7 @@ describe('official Skill catalog publication workflow', () => {
     expect(workflow).toContain('environment: skill-catalog-production');
     expect(workflow).toContain("node-version: '24'");
     expect(workflow).toContain('KECO_SKILL_ED25519_PRIVATE_KEY_PEM');
+    expect(workflow).toContain('KECO_SKILL_ED25519_PUBLIC_KEY_PEM');
     expect(workflow).toContain('npm ci');
     expect(workflow).toContain('npm run skills:package');
     expect(workflow).toContain('gh release upload skills-catalog');
@@ -20,6 +21,8 @@ describe('official Skill catalog publication workflow', () => {
     expect(workflow).toContain('if: always()');
     expect(workflow).toContain('umask 077');
     expect(workflow).toContain('requested <= current.sequence');
+    expect(workflow).toContain('vars.KECO_SKILL_ED25519_PUBLIC_KEY_PEM');
+    expect(workflow).toContain("createPublicKey(process.env.KECO_SKILL_ED25519_PUBLIC_KEY_PEM ?? '')");
     const jobEnvironment = workflow.match(/    env:\n([\s\S]*?)\n\n    steps:/)?.[1];
     expect(jobEnvironment).toBeDefined();
     expect(jobEnvironment).not.toContain('KECO_SKILL_ED25519_PRIVATE_KEY_PEM');
@@ -37,5 +40,9 @@ describe('official Skill catalog publication workflow', () => {
     );
     expect(workflow).not.toMatch(/pull_request:|push:/);
     expect(workflow).not.toMatch(/set -x|echo .*PRIVATE_KEY/);
+    expect(workflow.indexOf('Verify catalog sequence advances')).toBeLessThan(
+      workflow.indexOf('Materialize protected signing key'),
+    );
+    expect(workflow).not.toContain('createPrivateKey');
   });
 });

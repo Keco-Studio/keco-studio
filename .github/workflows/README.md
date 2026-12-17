@@ -59,7 +59,11 @@ Production evidence is scanned only after an observed evidence file exists.
 ## Official Skill Catalog Publication
 
 Configure the `skill-catalog-production` GitHub environment with required
-reviewers and the `KECO_SKILL_ED25519_PRIVATE_KEY_PEM` environment secret. Run
+reviewers, the `KECO_SKILL_ED25519_PRIVATE_KEY_PEM` environment secret, and a
+`KECO_SKILL_ED25519_PUBLIC_KEY_PEM` environment variable containing the
+matching trusted public key. The job verifies the prior rolling catalog with
+that independently configured public key before it materializes the signing
+private key. Run
 `Publish Official Skill Catalog` manually from `main` with a sequence greater
 than the currently signed `skills-catalog` registry sequence. The job verifies
 the current registry with the protected key before publishing, uploads

@@ -44,18 +44,10 @@ jobs:
       - name: Run official Skill packaging tests
         run: npx jest --runInBand tests/unit/scripts/skill-packaging.test.ts tests/unit/scripts/skill-publish-workflow.test.ts
 
-      - name: Materialize protected signing key
-        shell: bash
-        env:
-          KECO_SKILL_ED25519_PRIVATE_KEY_PEM: ${{ secrets.KECO_SKILL_ED25519_PRIVATE_KEY_PEM }}
-        run: |
-          set -euo pipefail
-          umask 077
-          test -n "$KECO_SKILL_ED25519_PRIVATE_KEY_PEM"
-          printf '%s' "$KECO_SKILL_ED25519_PRIVATE_KEY_PEM" > "$SKILL_SIGNING_KEY_FILE"
-
       - name: Verify catalog sequence advances
         shell: bash
+        env:
+          KECO_SKILL_ED25519_PUBLIC_KEY_PEM: ${{ vars.KECO_SKILL_ED25519_PUBLIC_KEY_PEM }}
         run: |
           set -euo pipefail
           current_dir="$RUNNER_TEMP/current-skill-catalog"
@@ -68,7 +60,7 @@ jobs:
               --pattern registry-v1.json.sig \
               --dir "$current_dir"
             CURRENT_CATALOG_DIR="$current_dir" node --input-type=module <<'NODE'
-          import { createPrivateKey, createPublicKey, verify } from 'node:crypto';
+          import { createPublicKey, verify } from 'node:crypto';
           import { readFileSync } from 'node:fs';
           import path from 'node:path';
 
@@ -80,10 +72,10 @@ jobs:
           const directory = process.env.CURRENT_CATALOG_DIR ?? '';
           const registryBytes = readFileSync(path.join(directory, 'registry-v1.json'));
           const signature = readFileSync(path.join(directory, 'registry-v1.json.sig'));
-          const privateKey = createPrivateKey(readFileSync(process.env.SKILL_SIGNING_KEY_FILE));
-          if (privateKey.asymmetricKeyType !== 'ed25519'
+          const publicKey = createPublicKey(process.env.KECO_SKILL_ED25519_PUBLIC_KEY_PEM ?? '');
+          if (publicKey.asymmetricKeyType !== 'ed25519'
             || signature.length !== 64
-            || !verify(null, registryBytes, createPublicKey(privateKey), signature)) {
+            || !verify(null, registryBytes, publicKey, signature)) {
             throw new Error('invalid_current_catalog_signature');
           }
 
@@ -98,6 +90,16 @@ jobs:
           else
             exit 1
           fi
+
+      - name: Materialize protected signing key
+        shell: bash
+        env:
+          KECO_SKILL_ED25519_PRIVATE_KEY_PEM: ${{ secrets.KECO_SKILL_ED25519_PRIVATE_KEY_PEM }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$KECO_SKILL_ED25519_PRIVATE_KEY_PEM"
+          printf '%s' "$KECO_SKILL_ED25519_PRIVATE_KEY_PEM" > "$SKILL_SIGNING_KEY_FILE"
 
       - name: Build signed Skill catalog
         shell: bash
