@@ -195,7 +195,7 @@ async function requestStream(
     throw new LlmError('LLM_API_KEY is not configured.');
   }
 
-  const response = await outboundFetch(`${config.baseUrl}/v1/chat/completions`, {
+  const response = await outboundFetch(`${config.baseUrl}/chat/completions`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -412,7 +412,7 @@ export async function completeLlmNonStreaming(
     try {
       let response: Awaited<ReturnType<typeof outboundFetch>> | null = null;
       try {
-        response = await outboundFetch(`${config.baseUrl}/v1/chat/completions`, {
+        response = await outboundFetch(`${config.baseUrl}/chat/completions`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',

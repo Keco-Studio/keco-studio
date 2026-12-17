@@ -90,6 +90,45 @@ describe('streamLlm request options', () => {
     });
   });
 
+  it('uses the DeepSeek OpenAI-compatible chat completions endpoint', async () => {
+    jest.resetModules();
+    process.env.LLM_API_KEY = 'test-key';
+    process.env.LLM_API_URL = 'https://api.deepseek.com';
+    process.env.LLM_MODEL = 'deepseek-flash';
+
+    global.fetch = jest.fn(async () => new Response(
+      'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+      { status: 200 },
+    )) as typeof fetch;
+
+    const { streamLlm } = await import('../../../src/lib/agent/llm-client');
+    await drain(streamLlm([{ role: 'user', content: 'hello' }]));
+
+    const [url, init] = (global.fetch as jest.MockedFunction<typeof fetch>).mock.calls[0];
+    expect(url).toBe('https://api.deepseek.com/chat/completions');
+    expect(init?.headers).toEqual(expect.objectContaining({
+      Authorization: 'Bearer test-key',
+    }));
+    expect(JSON.parse(String(init?.body))).toMatchObject({ model: 'deepseek-flash' });
+  });
+
+  it('uses the same endpoint for non-streaming DeepSeek completions', async () => {
+    jest.resetModules();
+    process.env.LLM_API_KEY = 'test-key';
+    process.env.LLM_API_URL = 'https://api.deepseek.com';
+    process.env.LLM_MODEL = 'deepseek-flash';
+
+    global.fetch = jest.fn(async () => new Response(JSON.stringify({
+      choices: [{ finish_reason: 'stop', message: { content: 'ok' } }],
+    }), { status: 200 })) as typeof fetch;
+
+    const { completeLlmNonStreaming } = await import('../../../src/lib/agent/llm-client');
+    await expect(completeLlmNonStreaming([{ role: 'user', content: 'hello' }])).resolves.toBe('ok');
+
+    const [url] = (global.fetch as jest.MockedFunction<typeof fetch>).mock.calls[0];
+    expect(url).toBe('https://api.deepseek.com/chat/completions');
+  });
+
   it('captures a final usage-only SSE chunk', async () => {
     jest.resetModules();
     process.env.LLM_API_KEY = 'test-key';
