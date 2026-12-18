@@ -15,7 +15,19 @@ test.describe('Script flow tree on local Supabase', () => {
     expect((await fx.svc.from('script_workspace_documents').insert({ project_id: fx.projectId, document_id: document.data.id, imported_by: fx.owner.id })).error).toBeNull();
     expect((await fx.svc.from('libraries').update({ source_document_id: document.data.id, document_export_type: 'script' }).eq('id', fx.libraryId)).error).toBeNull();
     const fields = ['Label', 'Type', 'Name', 'Content', 'Commands'];
-    const schema = await fx.svc.from('library_field_definitions').insert(fields.map((label, i) => ({ library_id: fx.libraryId, section: '__keco_flat_fields__', section_id: `${fx.libraryId}:keco-flat-fields`, label, data_type: 'string', order_index: i }))).select('id,label');
+    const schema = await fx.svc.from('library_field_definitions').insert(fields.map((label, i) => ({
+      library_id: fx.libraryId,
+      section: 'Script',
+      section_id: `${fx.libraryId}:Script`,
+      label,
+      description: null,
+      data_type: 'string',
+      formula_expression: null,
+      required: false,
+      order_index: i,
+      enum_options: null,
+      reference_libraries: null,
+    }))).select('id,label');
     expect(schema.error).toBeNull();
     for (const [index, values] of [['A', '4', '', 'Opening', ''], ['B', '4', '', 'Ending', 'End']].entries()) {
       const row = await fx.svc.from('library_assets').insert({ library_id: fx.libraryId, name: '', row_index: index }).select('id').single();
@@ -33,7 +45,7 @@ test.describe('Script flow tree on local Supabase', () => {
     await page.goto(`/script-system/${fx.projectId}/script/${fx.libraryId}`);
     const branchStructure = page.getByRole('complementary', { name: 'Branch Structure' });
     await expect(branchStructure).toBeVisible();
-    await expect(branchStructure.locator('[data-flow-node-id="Opening"]')).toBeVisible();
+    await expect(branchStructure.locator('[data-flow-node-id="A"]')).toBeVisible();
     const endpoint = `/api/script-flow/${fx.projectId}/${fx.libraryId}`;
     const loaded = await page.request.get(endpoint);
     expect(loaded.status()).toBe(200);
