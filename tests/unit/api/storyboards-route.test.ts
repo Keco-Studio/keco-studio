@@ -7,6 +7,8 @@ const saveStoryboard = jest.fn();
 const updateStoryboardMetadata = jest.fn();
 const deleteStoryboard = jest.fn();
 const getUserProjectRole = jest.fn();
+const readScriptFlow = jest.fn();
+const buildStoryboardSourceSnapshot = jest.fn();
 
 class StoryboardConflictError extends Error {}
 class StoryboardNotFoundError extends Error {}
@@ -50,6 +52,12 @@ jest.mock('@/lib/storyboard-system/storyboardService', () => ({
   updateStoryboardMetadata: (...args: unknown[]) =>
     updateStoryboardMetadata(...args),
   deleteStoryboard: (...args: unknown[]) => deleteStoryboard(...args),
+}));
+jest.mock('@/lib/server/scriptFlowEditingService', () => ({
+  readScriptFlow: (...args: unknown[]) => readScriptFlow(...args),
+}));
+jest.mock('@/lib/storyboard-system/sourceSnapshot', () => ({
+  buildStoryboardSourceSnapshot: (...args: unknown[]) => buildStoryboardSourceSnapshot(...args),
 }));
 
 import { GET as LIST, POST } from '@/app/api/storyboards/route';
@@ -101,6 +109,12 @@ describe('Storyboard file API', () => {
       mock.mockReset();
     }
     getUserProjectRole.mockResolvedValue({ role: 'editor' });
+    readScriptFlow.mockReset().mockResolvedValue({
+      rows: [{ id: 'row-1', values: { Name: 'Visitor', Content: 'Hello' } }],
+      fingerprint: 'script-v1',
+      characterProfiles: [{ name: 'Visitor', description: 'Blue raincoat' }],
+    });
+    buildStoryboardSourceSnapshot.mockReset().mockReturnValue({ ...row.content, name: 'Current Script shots' });
     listStoryboards.mockResolvedValue([row]);
     createStoryboard.mockResolvedValue(row);
     getStoryboard.mockResolvedValue(row);
@@ -152,6 +166,35 @@ describe('Storyboard file API', () => {
       name: 'Opening',
       createdBy: USER_ID,
     });
+  });
+
+  it('creates a Storyboard from the selected saved Script in one request', async () => {
+    const scriptLibraryId = '44444444-4444-4444-8444-444444444444';
+    const response = await POST(
+      new NextRequest('https://example.test/api/storyboards', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          projectId: PROJECT_ID,
+          folderId: null,
+          name: 'Imported opening',
+          scriptLibraryId,
+        }),
+      }),
+      undefined as never,
+    );
+
+    expect(response.status).toBe(201);
+    expect(readScriptFlow).toHaveBeenCalledWith({
+      supabase: mockSupabase,
+      actorUserId: USER_ID,
+      projectId: PROJECT_ID,
+      libraryId: scriptLibraryId,
+    });
+    expect(createStoryboard).toHaveBeenCalledWith(mockSupabase, expect.objectContaining({
+      name: 'Imported opening',
+      content: expect.objectContaining({ name: 'Imported opening' }),
+    }));
   });
 
   it('reads and saves one file with its expected revision', async () => {

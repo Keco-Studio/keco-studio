@@ -12,6 +12,7 @@ import { analyzeFlow, type FlowRow } from '@/lib/script-system/flow-editing/mode
 import { applyFlowEdit } from '@/lib/script-system/flow-editing/edit';
 import { resolveFlowLineage, type FlowBinding } from '@/lib/script-system/flow-editing/lineage';
 import { parseFlowRequest } from '@/lib/script-system/flow-editing/requests';
+import { readScriptCharacterProfiles } from '@/lib/script-system/scriptCharacterProfiles';
 
 type Scope = { supabase: SupabaseClient; actorUserId: string; projectId: string; libraryId: string };
 export type FlowRawData = {
@@ -37,13 +38,16 @@ async function readRaw(scope: Scope) {
   return data as { data: FlowRawData; fingerprint: string; canEdit: boolean };
 }
 async function sourceIdentity(scope: Scope, raw: FlowRawData, rows: FlowRow[]) {
-  if (!raw.library.source_document_id) return { bindings: [] as FlowBinding[], diagnostics: [] };
+  if (!raw.library.source_document_id) return { bindings: [] as FlowBinding[], diagnostics: [], characterProfiles: [] };
   const doc = await documentStateGateway.read(scope.supabase, raw.library.source_document_id);
   if (doc.projectId !== scope.projectId || doc.token.epoch !== raw.document?.epoch || doc.token.revision !== raw.document?.revision
     || JSON.stringify(doc.updateTail.map(u => u.id).sort()) !== JSON.stringify([...raw.document.updates].sort())) {
     throw failure('PT409', 'Source document changed; refresh flow');
   }
-  return resolveFlowLineage(rows, listScriptSourceBlocks(doc.markdown), raw.state?.bindings, [...(raw.state?.terminalIds??[]), ...(raw.state?.copiedIds??[])]);
+  return {
+    ...resolveFlowLineage(rows, listScriptSourceBlocks(doc.markdown), raw.state?.bindings, [...(raw.state?.terminalIds??[]), ...(raw.state?.copiedIds??[])]),
+    characterProfiles: readScriptCharacterProfiles(doc.markdown),
+  };
 }
 export async function readScriptFlow(scope: Scope) {
   const raw = await readRaw(scope);
@@ -51,7 +55,8 @@ export async function readScriptFlow(scope: Scope) {
   const model = analyzeFlow(rows);
   const identity = await sourceIdentity(scope, raw.data, rows);
   return { rows, fingerprint: raw.fingerprint, canEdit: raw.canEdit,
-    outlets: model.outlets, diagnostics: [...model.diagnostics, ...identity.diagnostics] };
+    outlets: model.outlets, diagnostics: [...model.diagnostics, ...identity.diagnostics],
+    characterProfiles: identity.characterProfiles };
 }
 export async function saveScriptFlow(scope: Scope, body: unknown) {
   if(body && typeof body==='object' && 'undoRequestId' in body) {

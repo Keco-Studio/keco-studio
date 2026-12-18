@@ -29,6 +29,8 @@ describe('Storyboard HTML export', () => {
     expect(html).not.toContain('</script><script>alert(1)</script>');
     expect(html).toContain('Continue');
     expect(html).toContain('play(board.shots[0].id)');
+    expect(html).toContain("stage.style.animation='fade 3s ease-in both'");
+    expect(html).toContain('},3000)');
   });
 
   it('embeds only resolved Storyboard media in the self-contained player', () => {

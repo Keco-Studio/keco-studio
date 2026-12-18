@@ -1,13 +1,13 @@
 jest.mock('server-only', () => ({}));
 
 const completeLlm = jest.fn();
-const outboundFetch = jest.fn();
+const invoke = jest.fn();
 
 jest.mock('@/lib/agent/llm-client', () => ({
   completeLlm: (...args: unknown[]) => completeLlm(...args),
 }));
-jest.mock('@/lib/agent/outbound-http', () => ({
-  outboundFetch: (...args: unknown[]) => outboundFetch(...args),
+jest.mock('@/lib/server/supabaseServiceRole', () => ({
+  getSupabaseServiceRoleClient: () => ({ functions: { invoke } }),
 }));
 
 import {
@@ -33,7 +33,7 @@ const content = parseStoryboardContent({
 describe('Storyboard artwork providers', () => {
   beforeEach(() => {
     completeLlm.mockReset();
-    outboundFetch.mockReset();
+    invoke.mockReset();
   });
 
   it('extracts reusable character profiles with stable existing identities', async () => {
@@ -57,32 +57,49 @@ describe('Storyboard artwork providers', () => {
   });
 
   it('returns PNG bytes for a character reference and a selected shot', async () => {
-    const previous = process.env.PIXELLAB_API_KEY;
-    process.env.PIXELLAB_API_KEY = 'test';
-    outboundFetch.mockImplementation(async () =>
-      Response.json({ image: { base64: 'iVBORw0KGgoAAA==' } }));
-    try {
-      const reference = await generateCharacterReference(
-        content,
-        'lin',
-        new AbortController().signal,
-      );
-      const artwork = await generateShotArtwork(
-        content,
-        'door',
-        'Rain outside',
-        new AbortController().signal,
-      );
+    invoke.mockResolvedValue({
+      data: { image: { base64: 'iVBORw0KGgoAAA==' } },
+      error: null,
+    });
+    const scope = { projectId: 'project-1', actorUserId: 'user-1' };
+    const reference = await generateCharacterReference(
+      content,
+      'lin',
+      scope,
+      new AbortController().signal,
+    );
+    const artwork = await generateShotArtwork(
+      content,
+      'door',
+      'Rain outside',
+      scope,
+      new AbortController().signal,
+    );
 
-      expect(reference).toMatchObject({ mimeType: 'image/png', width: 48, height: 80 });
-      expect(artwork).toMatchObject({
-        image: { mimeType: 'image/png', width: 192, height: 112 },
-        visibleCharacterIds: ['lin'],
-      });
-      expect(outboundFetch).toHaveBeenCalledTimes(2);
-    } finally {
-      if (previous === undefined) delete process.env.PIXELLAB_API_KEY;
-      else process.env.PIXELLAB_API_KEY = previous;
-    }
+    expect(reference).toMatchObject({ mimeType: 'image/png', width: 48, height: 80 });
+    expect(artwork).toMatchObject({
+      image: { mimeType: 'image/png', width: 192, height: 112 },
+      visibleCharacterIds: ['lin'],
+    });
+    expect(invoke).toHaveBeenNthCalledWith(1, 'pixellab-character', {
+      body: expect.objectContaining({
+        operation: 'storyboard_image',
+        projectId: 'project-1',
+        actorUserId: 'user-1',
+        width: 48,
+        height: 80,
+        noBackground: true,
+      }),
+    });
+    expect(invoke).toHaveBeenNthCalledWith(2, 'pixellab-character', {
+      body: expect.objectContaining({
+        operation: 'storyboard_image',
+        projectId: 'project-1',
+        actorUserId: 'user-1',
+        width: 192,
+        height: 112,
+        noBackground: false,
+      }),
+    });
   });
 });

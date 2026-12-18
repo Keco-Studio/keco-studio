@@ -712,8 +712,8 @@ test.describe('Agent chat', () => {
     await page.getByTestId('agent-panel').getByRole('button', { name: 'Close Keco Agent' }).click();
 
     await rail.getByRole('button', { name: 'Design' }).click();
-    await rail.getByRole('button', { name: 'System', exact: true }).click();
-    await expect(page).toHaveURL(/game-design-systems/);
+    await rail.getByRole('button', { name: 'GDD', exact: true }).click();
+    await expect(page).toHaveURL(/\/gdd/);
   });
 
   for (const route of ['/simulation-system', '/account', '/billing', '/mcp', '/keco-admin', '/keco-101']) {

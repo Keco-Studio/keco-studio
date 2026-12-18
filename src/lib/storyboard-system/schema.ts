@@ -115,5 +115,14 @@ export type StoryboardAssetReference = z.infer<typeof assetReferenceSchema>;
 export type StoryboardSourceSnapshot = NonNullable<StoryboardContent['source']>;
 
 export function parseStoryboardContent(input: unknown): StoryboardContent {
-  return storyboardContentSchema.parse(input);
+  const content = storyboardContentSchema.parse(input);
+  return {
+    ...content,
+    shots: content.shots.map((shot) => ({
+      ...shot,
+      durationSeconds: 3,
+      cameraMovement: 'static',
+      effects: ['fade-in'],
+    })),
+  };
 }

@@ -24,9 +24,40 @@ function trustedProviderJobId(value: unknown): string | undefined {
     : undefined;
 }
 
+function storyboardImageInput(body: Record<string, unknown>) {
+  const description = typeof body.description === "string" ? body.description.trim() : "";
+  const width = body.width;
+  const height = body.height;
+  const noBackground = body.noBackground;
+  if (!description || description.length > 12_000
+    || !Number.isInteger(width) || Number(width) < 16 || Number(width) > 2_048
+    || !Number.isInteger(height) || Number(height) < 16 || Number(height) > 2_048
+    || typeof noBackground !== "boolean") {
+    throw new PixelLabCharacterError("pixellab_invalid_response", "Invalid Storyboard image request", 400);
+  }
+  return { description, width: Number(width), height: Number(height), noBackground };
+}
+
 async function handle(request: Request): Promise<Response> {
   const body = await readJsonBody(request);
   const operation = String(body.operation ?? "");
+  if (operation === "storyboard_image") {
+    const projectId = String(body.projectId ?? "");
+    const actorUserId = String(body.actorUserId ?? "");
+    const serviceClient = await authorizeProject(bearerToken(request), projectId, actorUserId);
+    const client = new PixelLabCharacterClient(Deno.env.get("PIXELLAB_API_TOKEN") ?? "", fetch, undefined, {
+      context: {
+        actorUserId,
+        projectId,
+        feature: "storyboard",
+        operation: "character_or_shot_image",
+        correlationId: projectId,
+      },
+      recorder: (attempt) => recordEdgeAiUsage(serviceClient, attempt),
+    });
+    const image = await client.generateImage(storyboardImageInput(body));
+    return jsonResponse({ image });
+  }
   if (operation === "capabilities") {
     const projectId = String(body.projectId ?? "");
     const actorUserId = String(body.actorUserId ?? "");

@@ -475,14 +475,14 @@ export function LeftNav({ userId, assistantAvailable = false, assistantOpen = fa
           <button
             type="button"
             className={`${styles.item} ${styles.designItem} ${onGameDesignSystem ? styles.itemActive : ''}`}
-            aria-label="System"
+            aria-label="GDD"
             aria-current={onGameDesignSystem ? 'page' : undefined}
             onClick={() => navigate('gameDesignSystem')}
           >
             <span className={styles.iconWrap}>
               <IconArchive active={onGameDesignSystem} />
             </span>
-            <span className={styles.label}>System</span>
+            <span className={styles.label}>GDD</span>
           </button>
           <button
             type="button"

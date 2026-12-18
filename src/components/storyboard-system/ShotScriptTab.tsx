@@ -1,29 +1,9 @@
 'use client';
 
 import { useMemo, useState, type ReactNode } from 'react';
-import {
-  animationEffects,
-  cameraMovements,
-  type StoryboardContent,
-  type StoryboardShot,
-} from '@/lib/storyboard-system/schema';
+import type { StoryboardContent, StoryboardShot } from '@/lib/storyboard-system/schema';
 import { InlineShotPreview } from './InlineShotPreview';
 import styles from './StoryboardEditor.module.css';
-
-const movementLabels: Record<StoryboardShot['cameraMovement'], string> = {
-  static: 'Static',
-  'push-in': 'Push in',
-  'pull-back': 'Pull back',
-  'pan-left': 'Pan left',
-  'pan-right': 'Pan right',
-  'tilt-up': 'Tilt up',
-};
-const effectLabels: Record<StoryboardShot['effects'][number], string> = {
-  'fade-in': 'Fade in',
-  'character-entrance': 'Character entrance',
-  'camera-shake': 'Camera shake',
-  'fade-to-dark': 'Fade to dark',
-};
 
 export function ShotScriptTab({
   content,
@@ -34,10 +14,8 @@ export function ShotScriptTab({
   onRedo,
   canUndo,
   canRedo,
-  onGenerateDirections,
   onGenerateArtwork,
   busyKey,
-  onOpenCharacters,
   onPreview,
   templateControls,
 }: {
@@ -49,10 +27,8 @@ export function ShotScriptTab({
   onRedo: () => void;
   canUndo: boolean;
   canRedo: boolean;
-  onGenerateDirections: () => void;
   onGenerateArtwork: (shotId: string) => void;
   busyKey: string;
-  onOpenCharacters: () => void;
   onPreview: (shotId?: string) => void;
   templateControls?: ReactNode;
 }) {
@@ -62,7 +38,6 @@ export function ShotScriptTab({
     : content.shots[0]?.id ?? '';
   const selectedIndex = Math.max(0, content.shots.findIndex((shot) => shot.id === effectiveSelectedId));
   const shot = content.shots[selectedIndex];
-  const missingCharacters = content.characters.filter((character) => !character.reference).length;
   const branchTargets = useMemo(() => content.shots.map((item, index) => ({
     value: item.id,
     label: `${index + 1} · ${item.scene || 'Untitled scene'}`,
@@ -87,8 +62,8 @@ export function ShotScriptTab({
         speaker: '',
         dialogue: '',
         durationSeconds: 3,
-        cameraMovement: 'push-in',
-        effects: [],
+        cameraMovement: 'static',
+        effects: ['fade-in'],
         branches: [],
       }],
     });
@@ -102,10 +77,6 @@ export function ShotScriptTab({
         <p>Stage each beat, then run the whole branch as an interactive preview.</p>
       </header>
 
-      <div className={`${styles.readiness} ${missingCharacters ? styles.warning : ''}`}>
-        <span>{missingCharacters ? `${missingCharacters} character reference${missingCharacters === 1 ? '' : 's'} missing.` : 'Character designs ready.'}</span>
-        <button type="button" onClick={onOpenCharacters}>Open Characters</button>
-      </div>
       <div className={styles.actionBar}>
         <button type="button" onClick={() => onPreview(selectedId)} disabled={!shot}>Quick preview</button>
         <button type="button" onClick={onUndo} disabled={!canUndo}>Undo</button>
@@ -113,8 +84,7 @@ export function ShotScriptTab({
       </div>
 
       <div className={styles.directorRow}>
-        <label>Director’s notes<input maxLength={1000} value={content.directorNotes} placeholder="Push in slowly, then shake briefly at the knock." onChange={(event) => onChange({ ...content, directorNotes: event.target.value })} /></label>
-        <button type="button" disabled={!content.directorNotes.trim() || busyKey === 'directions'} onClick={onGenerateDirections}>{busyKey === 'directions' ? 'Generating…' : 'Generate shots with AI'}</button>
+        <label>Director’s notes<input maxLength={1000} value={content.directorNotes} placeholder="Describe the visual mood and scene artwork." onChange={(event) => onChange({ ...content, directorNotes: event.target.value })} /></label>
       </div>
 
       {templateControls}
@@ -136,20 +106,7 @@ export function ShotScriptTab({
               {shot.speaker && !content.characters.some((character) => character.name === shot.speaker) ? <option value={shot.speaker}>{shot.speaker}</option> : null}
             </select></label>
             <label className={styles.wide}>Dialogue<textarea aria-label="Dialogue" rows={4} value={shot.dialogue} onChange={(event) => edit({ dialogue: event.target.value })} /></label>
-            <label>Camera movement<select value={shot.cameraMovement} onChange={(event) => edit({ cameraMovement: event.target.value as StoryboardShot['cameraMovement'] })}>
-              {cameraMovements.map((movement) => <option key={movement} value={movement}>{movementLabels[movement]}</option>)}
-            </select></label>
-            <label>Duration (seconds)<input type="number" min={1} max={60} step={1} value={shot.durationSeconds} onChange={(event) => {
-              const value = Number(event.target.value);
-              if (Number.isInteger(value) && value > 0 && value <= 60) edit({ durationSeconds: value });
-            }} /></label>
           </div>
-
-          <fieldset className={styles.effects}>
-            <legend>Animation effects</legend>
-            <div>{animationEffects.map((effect) => <label key={effect}><input type="checkbox" aria-label={effectLabels[effect]} checked={shot.effects.includes(effect)} onChange={(event) => edit({ effects: event.target.checked ? [...shot.effects, effect] : shot.effects.filter((item) => item !== effect) })} />{effectLabels[effect]}</label>)}</div>
-            <small data-testid="effect-order">{shot.effects.length ? shot.effects.map((effect) => effectLabels[effect]).join(' → ') : 'No effects'}</small>
-          </fieldset>
 
           <section className={styles.branches}>
             <div className={styles.subhead}><div><h3>Next shot / Dialogue branches</h3><p>Leave choice text blank to advance automatically.</p></div><button type="button" onClick={() => edit({ branches: [...shot.branches, { choiceText: '', targetShotId: null }] })}>Add branch</button></div>

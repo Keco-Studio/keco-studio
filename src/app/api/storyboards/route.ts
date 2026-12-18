@@ -10,12 +10,15 @@ import {
   listStoryboards,
   StoryboardPermissionError,
 } from '@/lib/storyboard-system/storyboardService';
+import { readScriptFlow } from '@/lib/server/scriptFlowEditingService';
+import { buildStoryboardSourceSnapshot } from '@/lib/storyboard-system/sourceSnapshot';
 
 const uuid = z.string().uuid();
 const createInput = z.object({
   projectId: uuid,
   folderId: uuid.nullable(),
   name: z.string().trim().min(1).max(100),
+  scriptLibraryId: uuid.optional(),
 });
 
 const unauthorized = () =>
@@ -58,11 +61,31 @@ export const POST = withAuth(async function POST(
     if (!['owner', 'admin', 'editor'].includes(role)) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
+    const flow = input.scriptLibraryId
+      ? await readScriptFlow({
+          supabase,
+          actorUserId: user.id,
+          projectId: input.projectId,
+          libraryId: input.scriptLibraryId,
+        })
+      : null;
+    const content = flow && input.scriptLibraryId
+      ? {
+          ...buildStoryboardSourceSnapshot({
+            libraryId: input.scriptLibraryId,
+            fingerprint: flow.fingerprint,
+            rows: flow.rows,
+            characterProfiles: flow.characterProfiles,
+          }),
+          name: input.name,
+        }
+      : undefined;
     const storyboard = await createStoryboard(supabase, {
       projectId: input.projectId,
       folderId: input.folderId,
       name: input.name,
       createdBy: user.id,
+      ...(content ? { content } : {}),
     });
     return NextResponse.json({ storyboard }, { status: 201 });
   } catch (error) {

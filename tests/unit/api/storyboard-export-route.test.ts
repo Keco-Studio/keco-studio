@@ -3,6 +3,7 @@ import { NextRequest } from 'next/server';
 const getStoryboard = jest.fn();
 let authenticated = true;
 const download = jest.fn();
+let storyboard: { name: string; [key: string]: unknown };
 
 jest.mock('@/lib/auth/route-auth', () => ({
   withAuth: (handler: Function) => async (request: NextRequest, context: unknown) => {
@@ -25,11 +26,12 @@ const STORYBOARD_ID = '11111111-1111-4111-8111-111111111111';
 const PROJECT_ID = '22222222-2222-4222-8222-222222222222';
 const path = `44444444-4444-4444-8444-444444444444/${PROJECT_ID}/storyboards/${STORYBOARD_ID}/shots/door/image.png`;
 const secondPath = `44444444-4444-4444-8444-444444444444/${PROJECT_ID}/storyboards/${STORYBOARD_ID}/shots/window/image.png`;
+const characterPath = `44444444-4444-4444-8444-444444444444/${PROJECT_ID}/storyboards/${STORYBOARD_ID}/characters/visitor/image.png`;
 
 describe('Storyboard HTML export API', () => {
   beforeEach(() => {
     authenticated = true;
-    getStoryboard.mockReset().mockResolvedValue({
+    storyboard = {
       id: STORYBOARD_ID,
       project_id: PROJECT_ID,
       name: 'Door / Choice',
@@ -38,7 +40,10 @@ describe('Storyboard HTML export API', () => {
         name: 'Door / Choice',
         directorNotes: '',
         dialogue: [],
-        characters: [],
+        characters: [{
+          id: 'visitor', name: 'Visitor', appearance: 'Blue coat',
+          reference: { path: characterPath, mimeType: 'image/png' },
+        }],
         source: null,
         shots: [
           {
@@ -53,7 +58,8 @@ describe('Storyboard HTML export API', () => {
           },
         ],
       },
-    });
+    };
+    getStoryboard.mockReset().mockImplementation(async () => storyboard);
     download.mockReset().mockResolvedValue({
       data: new Blob([Buffer.from('png-bytes')], { type: 'image/png' }),
       error: null,
@@ -86,5 +92,34 @@ describe('Storyboard HTML export API', () => {
     expect(download).toHaveBeenCalledTimes(1);
     expect(download).toHaveBeenCalledWith(path);
     expect(download).not.toHaveBeenCalledWith(secondPath);
+  });
+
+  it('returns only the requested private character reference image', async () => {
+    const response = await GET(
+      new NextRequest(`https://example.test/api/storyboards/${STORYBOARD_ID}/export?characterId=visitor`),
+      { params: Promise.resolve({ storyboardId: STORYBOARD_ID }) },
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toBe('image/png');
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    expect(Buffer.from(await response.arrayBuffer())).toEqual(Buffer.from('png-bytes'));
+    expect(download).toHaveBeenCalledTimes(1);
+    expect(download).toHaveBeenCalledWith(characterPath);
+  });
+
+  it('returns preview HTML when the Storyboard name contains Unicode characters', async () => {
+    storyboard.name = 'Convenience Store – Conversation';
+
+    const response = await GET(
+      new NextRequest(`https://example.test/api/storyboards/${STORYBOARD_ID}/export?shotId=door`),
+      { params: Promise.resolve({ storyboardId: STORYBOARD_ID }) },
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toContain('text/html');
+    expect(response.headers.get('content-disposition')).toBe(
+      'attachment; filename="Storyboard.html"; filename*=UTF-8\'\'Convenience%20Store%20%E2%80%93%20Conversation.html',
+    );
   });
 });

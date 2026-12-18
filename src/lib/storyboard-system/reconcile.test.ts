@@ -38,13 +38,18 @@ describe('Storyboard source reconciliation', () => {
     expect(content.shots[1]).toMatchObject({ scene: 'Doorway', sourceRowId: 'row-b' });
   });
 
-  it('updates source text and branches while preserving visual direction for stable rows', () => {
+  it('updates source text and branches while preserving artwork and applying fixed shot presentation', () => {
     const current = parseStoryboardContent({
       version: 1,
       name: 'Opening',
       directorNotes: 'Keep it tense',
       dialogue: [{ sourceRowId: 'row-a', speaker: 'Narrator', text: 'Old text' }],
-      characters: [],
+      characters: [{
+        id: 'visitor-existing',
+        name: 'Visitor',
+        appearance: 'User-authored blue coat',
+        reference: { path: 'project/visitor.png', mimeType: 'image/png' },
+      }],
       source: null,
       shots: [
         {
@@ -93,11 +98,16 @@ describe('Storyboard source reconciliation', () => {
       id: 'custom-shot-id',
       scene: 'Custom hall',
       dialogue: 'New text',
-      durationSeconds: 9,
-      cameraMovement: 'pan-left',
-      effects: ['camera-shake'],
+      durationSeconds: 3,
+      cameraMovement: 'static',
+      effects: ['fade-in'],
       artwork: { path: 'project/storyboards/file/shots/row-a.png' },
     });
+    expect(result.candidate.characters).toContainEqual(expect.objectContaining({
+      id: 'visitor-existing',
+      appearance: 'User-authored blue coat',
+      reference: { path: 'project/visitor.png', mimeType: 'image/png' },
+    }));
   });
 
   it('remaps imported branch targets to preserved custom shot identities', () => {
@@ -141,5 +151,39 @@ describe('Storyboard source reconciliation', () => {
     expect(result.candidate.shots[1].branches).toEqual([
       { choiceText: '', targetShotId: 'custom-a' },
     ]);
+  });
+
+  it('imports script characters and normalizes every imported shot to a three-second fade-in', () => {
+    const current = parseStoryboardContent({
+      version: 1,
+      name: 'Opening',
+      directorNotes: '',
+      dialogue: [],
+      characters: [],
+      source: null,
+      shots: [],
+    });
+    const source = storyboardFromScript(
+      [{ id: 'row-a', values: { Name: 'Visitor', Content: 'Hello', Commands: 'End' } }],
+      new Map(),
+      {
+        libraryId: '00000000-0000-0000-0000-000000000001',
+        dialogueVersion: '1',
+        flowVersion: '1',
+        fingerprint: '1',
+      },
+      'Opening',
+      [{ name: 'Visitor', description: 'Blue raincoat' }],
+    );
+
+    const result = reconcileStoryboard(current, source);
+    expect(result.candidate.characters).toEqual([
+      { id: expect.any(String), name: 'Visitor', appearance: 'Blue raincoat' },
+    ]);
+    expect(result.candidate.shots[0]).toMatchObject({
+      durationSeconds: 3,
+      cameraMovement: 'static',
+      effects: ['fade-in'],
+    });
   });
 });

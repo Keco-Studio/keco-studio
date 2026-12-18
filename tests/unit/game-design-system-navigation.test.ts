@@ -6,9 +6,9 @@ const read = (path: string) => readFileSync(join(process.cwd(), path), 'utf8');
 
 describe('Game Design System navigation', () => {
   it('treats manager and create pages as root product routes without project context', () => {
-    expect(SPECIAL_ROUTE_SEGMENTS).toContain('game-design-systems');
-    expect(parseRouteParams('/game-design-systems').projectId).toBeNull();
-    expect(parseRouteParams('/game-design-systems/create').projectId).toBeNull();
+    expect(SPECIAL_ROUTE_SEGMENTS).toContain('gdd');
+    expect(parseRouteParams('/gdd').projectId).toBeNull();
+    expect(parseRouteParams('/gdd/create').projectId).toBeNull();
   });
 
   it('uses the shared product rail and sidebar brand treatment', () => {

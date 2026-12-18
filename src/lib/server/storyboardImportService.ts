@@ -42,6 +42,7 @@ async function buildImport(scope: ImportScope) {
     libraryId: scope.scriptLibraryId,
     fingerprint: flow.fingerprint,
     rows: flow.rows,
+    characterProfiles: flow.characterProfiles,
   });
   const reconciled = reconcileStoryboard(storyboard.content, source);
   const fingerprint = createHash('sha256')

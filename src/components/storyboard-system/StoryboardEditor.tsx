@@ -13,11 +13,15 @@ import {
   parseStoryboardContent,
   type StoryboardContent,
 } from '@/lib/storyboard-system/schema';
+import { mergeScriptCharacters, scriptCharacters } from '@/lib/storyboard-system/reconcile';
 import type { StoryboardRow } from '@/lib/storyboard-system/storyboardService';
 import { saveBlob } from '@/lib/desktopRuntime';
 import styles from './StoryboardEditor.module.css';
 
 type Tab = 'dialogue' | 'characters' | 'shots';
+type PendingCharacterArtAction =
+  | { kind: 'preview'; shotId?: string }
+  | { kind: 'artwork'; shotId: string };
 
 export function StoryboardEditor({ initialStoryboard, userId }: {
   initialStoryboard: StoryboardRow;
@@ -29,8 +33,10 @@ export function StoryboardEditor({ initialStoryboard, userId }: {
   const [tab, setTab] = useState<Tab>('dialogue');
   const [busyKey, setBusyKey] = useState('');
   const [message, setMessage] = useState('');
+  const [generationError, setGenerationError] = useState('');
   const [previewShotId, setPreviewShotId] = useState<string | undefined>();
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [pendingCharacterArtAction, setPendingCharacterArtAction] = useState<PendingCharacterArtAction | null>(null);
   const [importPreview, setImportPreview] = useState<null | {
     diff: { added: number; removed: number; invalidated: number };
     fingerprint: string;
@@ -93,12 +99,40 @@ export function StoryboardEditor({ initialStoryboard, userId }: {
 
   const switchTab = (next: Tab) => {
     persistDraft();
+    if (next === 'characters') {
+      const detected = scriptCharacters(history.value.dialogue.map((line) => ({
+        id: line.sourceRowId,
+        values: { Name: line.speaker, Content: line.text },
+      })));
+      const characters = mergeScriptCharacters(history.value.characters, detected);
+      if (characters.length !== history.value.characters.length) {
+        change({ ...history.value, characters });
+      }
+    }
     setTab(next);
+  };
+
+  const runCharacterArtAction = (action: PendingCharacterArtAction) => {
+    if (action.kind === 'artwork') {
+      void generate({ action: 'shot-artwork', shotId: action.shotId, brief: history.value.directorNotes }, action.shotId);
+      return;
+    }
+    setPreviewShotId(action.shotId);
+    setPreviewOpen(true);
+  };
+
+  const requestCharacterArtAction = (action: PendingCharacterArtAction) => {
+    if (history.value.characters.some((character) => !character.reference)) {
+      setPendingCharacterArtAction(action);
+      return;
+    }
+    runCharacterArtAction(action);
   };
 
   const generate = async (body: Record<string, unknown>, key: string) => {
     if (busyKey) return;
     setBusyKey(key);
+    setGenerationError('');
     setMessage('Generating…');
     try {
       const response = await fetch(`/api/storyboards/${initialStoryboard.id}/generate`, {
@@ -116,7 +150,9 @@ export function StoryboardEditor({ initialStoryboard, userId }: {
       persistDraft(content);
       setMessage('Generation saved.');
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Generation failed. The previous file was preserved.');
+      const nextMessage = error instanceof Error ? error.message : 'Generation failed. The previous file was preserved.';
+      setMessage(nextMessage);
+      if (body.action === 'character-reference') setGenerationError(nextMessage);
     } finally {
       setBusyKey('');
     }
@@ -198,7 +234,7 @@ export function StoryboardEditor({ initialStoryboard, userId }: {
             busy={busyKey === 'import'}
             onPreview={(scriptLibraryId) => void previewImport(scriptLibraryId)}
           />
-          <button type="button" aria-label="Full preview" onClick={() => { setPreviewShotId(undefined); setPreviewOpen(true); }} disabled={!history.value.shots.length}>Full preview</button>
+          <button type="button" aria-label="Full preview" onClick={() => requestCharacterArtAction({ kind: 'preview' })} disabled={!history.value.shots.length}>Full preview</button>
           <button type="button" onClick={() => void exportHtml()} disabled={busyKey === 'export'}>{busyKey === 'export' ? 'Exporting…' : 'Export HTML'}</button>
         </div>
       </header>
@@ -228,6 +264,9 @@ export function StoryboardEditor({ initialStoryboard, userId }: {
             }
           })()}
           busyKey={busyKey}
+          storyboardId={initialStoryboard.id}
+          revision={revision}
+          generationError={generationError}
           onContinue={() => switchTab('shots')}
         /> : null}
         {tab === 'shots' ? <ShotScriptTab
@@ -239,11 +278,9 @@ export function StoryboardEditor({ initialStoryboard, userId }: {
           onRedo={history.redo}
           canUndo={history.canUndo}
           canRedo={history.canRedo}
-          onGenerateDirections={() => void generate({ action: 'directions', brief: history.value.directorNotes }, 'directions')}
-          onGenerateArtwork={(shotId) => void generate({ action: 'shot-artwork', shotId, brief: history.value.directorNotes }, shotId)}
+          onGenerateArtwork={(shotId) => requestCharacterArtAction({ kind: 'artwork', shotId })}
           busyKey={busyKey}
-          onOpenCharacters={() => switchTab('characters')}
-          onPreview={(shotId) => { setPreviewShotId(shotId); setPreviewOpen(true); }}
+          onPreview={(shotId) => requestCharacterArtAction({ kind: 'preview', shotId })}
           templateControls={<TemplateControls
             projectId={initialStoryboard.project_id}
             content={history.value}
@@ -257,9 +294,21 @@ export function StoryboardEditor({ initialStoryboard, userId }: {
 
       {importPreview ? (
         <div className={styles.confirmOverlay} role="dialog" aria-modal="true" aria-label="Confirm Storyboard update">
-          <div><h2>Update from saved Script?</h2><p>Dialogue and branches will sync. Character references, artwork, camera direction, timing, and effects stay on matching shots.</p>
+          <div><h2>Update from saved Script?</h2><p>Dialogue, parsed characters, and branches will sync. Existing character references and matching shot artwork stay in place.</p>
             <dl><div><dt>Added</dt><dd>{importPreview.diff.added}</dd></div><div><dt>Removed</dt><dd>{importPreview.diff.removed}</dd></div><div><dt>Changed</dt><dd>{importPreview.diff.invalidated}</dd></div></dl>
             <div className={styles.footerActions}><button type="button" onClick={() => setImportPreview(null)}>Cancel</button><button type="button" onClick={() => void applyImport()}>Update Storyboard</button></div>
+          </div>
+        </div>
+      ) : null}
+      {pendingCharacterArtAction ? (
+        <div className={styles.confirmOverlay} role="alertdialog" aria-modal="true" aria-label="Character artwork needed">
+          <div>
+            <h2>Character artwork needed</h2>
+            <p>{history.value.characters.filter((character) => !character.reference).length} character reference{history.value.characters.filter((character) => !character.reference).length === 1 ? ' is' : 's are'} missing. You can prepare character art first or continue without it.</p>
+            <div className={styles.footerActions}>
+              <button type="button" onClick={() => { setPendingCharacterArtAction(null); switchTab('characters'); }}>Go to Characters</button>
+              <button type="button" onClick={() => { const action = pendingCharacterArtAction; setPendingCharacterArtAction(null); runCharacterArtAction(action); }}>Continue anyway</button>
+            </div>
           </div>
         </div>
       ) : null}

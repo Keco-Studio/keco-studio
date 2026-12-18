@@ -5,11 +5,13 @@ import {
 } from '@/lib/script-system/flow-editing/model';
 import { storyboardFromScript } from './reconcile';
 import type { StoryboardContent } from './schema';
+import type { ScriptCharacterProfile } from '@/lib/script-system/scriptCharacterProfiles';
 
 export function buildStoryboardSourceSnapshot(input: {
   libraryId: string;
   fingerprint: string;
   rows: readonly FlowRow[];
+  characterProfiles?: readonly ScriptCharacterProfile[];
 }): StoryboardContent {
   const graphRows = input.rows.map((row) =>
     Object.fromEntries(
@@ -35,5 +37,5 @@ export function buildStoryboardSourceSnapshot(input: {
     dialogueVersion: input.fingerprint,
     flowVersion: input.fingerprint,
     fingerprint: input.fingerprint,
-  });
+  }, 'Current Script shots', input.characterProfiles);
 }

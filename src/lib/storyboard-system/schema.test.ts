@@ -40,4 +40,17 @@ describe('Storyboard content contract', () => {
       'Shot identities must be unique',
     );
   });
+
+  it('normalizes legacy shot presentation to a static three-second fade-in', () => {
+    const input = structuredClone(valid);
+    input.shots[0].durationSeconds = 12;
+    input.shots[0].cameraMovement = 'pan-left';
+    input.shots[0].effects = ['camera-shake'];
+
+    expect(parseStoryboardContent(input).shots[0]).toMatchObject({
+      durationSeconds: 3,
+      cameraMovement: 'static',
+      effects: ['fade-in'],
+    });
+  });
 });

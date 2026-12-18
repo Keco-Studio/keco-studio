@@ -81,7 +81,7 @@ afterEach(cleanup);
 
 describe('Assistant rail', () => {
   it.each(['/projects', `/${PROJECT}/doc/doc-1`, '/script-system',
-    `/script-system/${PROJECT}/doc/doc-1`, '/create-map', '/game-design-systems/create'])
+    `/script-system/${PROJECT}/doc/doc-1`, '/create-map', '/gdd/create'])
   ('renders one rail launcher on %s without loading chat', (path) => {
     mockPathname = path;
     const { container } = mountShell();
@@ -128,7 +128,7 @@ describe('Assistant rail', () => {
   });
 
   it('routes Map from GDS to the direct Map workspace', () => {
-    mockPathname = '/game-design-systems';
+    mockPathname = '/gdd';
     mountShell();
 
     fireEvent.click(screen.getByRole('button', { name: 'Map' }));
@@ -138,7 +138,7 @@ describe('Assistant rail', () => {
   });
 
   it('restores the owning GDS conversation before sending a map revision request', async () => {
-    mockPathname = '/game-design-systems';
+    mockPathname = '/gdd';
     mockFetch.mockImplementation(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.endsWith('/messages?limit=200')) {

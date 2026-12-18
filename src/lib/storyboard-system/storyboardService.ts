@@ -96,9 +96,10 @@ export async function createStoryboard(
     folderId: string | null;
     name: string;
     createdBy: string;
+    content?: unknown;
   },
 ): Promise<StoryboardRow> {
-  const content = parseStoryboardContent({
+  const content = parseStoryboardContent(input.content ?? {
     version: 1,
     name: input.name,
     directorNotes: '',
@@ -114,6 +115,9 @@ export async function createStoryboard(
       folder_id: input.folderId,
       name: content.name,
       content,
+      source_script_library_id: content.source?.libraryId ?? null,
+      source_version: content.source?.flowVersion ?? null,
+      source_fingerprint: content.source?.fingerprint ?? null,
       created_by: input.createdBy,
     })
     .select('*')

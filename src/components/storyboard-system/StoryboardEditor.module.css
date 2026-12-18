@@ -24,7 +24,7 @@
 .filmMark { display: grid; width: 43px; height: 33px; flex: 0 0 43px; grid-template-columns: repeat(3, 1fr); gap: 3px; padding: 5px; border: 2px solid var(--navy); border-radius: 6px; transform: rotate(-2deg); }
 .filmMark i { border-radius: 2px; background: linear-gradient(145deg, #bfe6ff, #58afe7); }
 .headerActions, .actionBar, .footerActions, .cardActions, .formActions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.headerActions button, .actionBar button, .footerActions button, .cardActions button, .directorRow button, .shotPicker button, .subhead button, .artworkRow button, .readiness button { min-height: 34px; padding: 0 12px; border: 1px solid #d7e0e9; border-radius: 8px; background: #fff; color: #31506e; font-size: 12px; font-weight: 600; }
+.headerActions button, .actionBar button, .footerActions button, .cardActions button, .shotPicker button, .subhead button, .artworkRow button { min-height: 34px; padding: 0 12px; border: 1px solid #d7e0e9; border-radius: 8px; background: #fff; color: #31506e; font-size: 12px; font-weight: 600; }
 .headerActions button:hover, .actionBar button:hover, .footerActions button:hover, .cardActions button:hover { border-color: #a8d8f7; background: #eef8ff; }
 .headerActions button:nth-last-child(1), .footerActions button:nth-last-child(1) { border-color: var(--blue); background: var(--blue); color: #fff; }
 .sourcePicker { position: relative; }
@@ -53,7 +53,8 @@
 
 .characterGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; margin-top: 16px; }
 .characterGrid article { min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 13px; background: #fff; box-shadow: 0 8px 24px rgba(27, 54, 79, .04); }
-.portrait { display: grid; aspect-ratio: 4 / 3; place-items: center; border-radius: 9px; background: repeating-linear-gradient(45deg, #eff3f7, #eff3f7 8px, #f8fafc 8px, #f8fafc 16px); color: #8b98a7; font-size: 11px; }
+.portrait { display: grid; aspect-ratio: 4 / 3; place-items: center; overflow: hidden; border-radius: 9px; background: repeating-linear-gradient(45deg, #eff3f7, #eff3f7 8px, #f8fafc 8px, #f8fafc 16px); color: #8b98a7; font-size: 11px; }
+.portrait img { width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; }
 .portrait .ready { color: #176c4a; font-weight: 700; }
 .characterGrid h3 { margin: 12px 2px 4px; color: var(--navy); font-size: 15px; }
 .characterGrid article > p { min-height: 44px; margin: 0 2px 12px; color: var(--muted); font-size: 12px; line-height: 1.45; }
@@ -66,9 +67,8 @@
 .profileEditor > .secondaryAction { border: 1px solid #d3dee8; background: #fff; color: #31506e; }
 .profileEditor > .secondaryAction:hover { border-color: #a8d8f7; background: #eef8ff; }
 
-.readiness { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; padding: 10px 13px; border: 1px solid #cce8da; border-radius: 9px; background: #f0faf5; color: #29684c; font-size: 12px; }
-.readiness.warning { border-color: #efdfb5; background: #fff9ea; color: #765b18; }
 .actionBar { margin-bottom: 14px; }
+.generationError { margin: -4px 0 14px; padding: 10px 12px; border: 1px solid #efc4bd; border-radius: 8px; background: #fff4f2; color: #963d32; font-size: 12px; line-height: 1.45; }
 .directorRow, .shotPicker, .artworkRow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: end; margin: 12px 0; padding: 14px; border: 1px solid var(--line); border-radius: 11px; background: #fff; }
 .templateControls { position: relative; margin: 12px 0; padding: 14px; border: 1px solid var(--line); border-radius: 11px; background: #fff; }
 .templateFields { display: grid; grid-template-columns: minmax(190px, 1fr) auto minmax(190px, 1fr) auto; gap: 10px; align-items: end; }
@@ -83,11 +83,6 @@
 .fieldGrid input, .fieldGrid select, .fieldGrid textarea, .directorRow input, .shotPicker select, .branchRow input, .branchRow select, .profileEditor input, .profileEditor textarea { width: 100%; min-height: 38px; padding: 8px 10px; border: 1px solid #d7e0e9; border-radius: 8px; background: #fff; color: var(--ink); }
 .fieldGrid textarea { resize: vertical; line-height: 1.5; }
 .fieldGrid input:focus-visible, .fieldGrid select:focus-visible, .fieldGrid textarea:focus-visible, .directorRow input:focus-visible, .shotPicker select:focus-visible { outline: 2px solid #8dd1fb; outline-offset: 1px; }
-.effects { margin: 0; padding: 15px 18px; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
-.effects legend { padding: 0 6px; color: #5f6e7f; font-size: 11px; font-weight: 700; }
-.effects > div { display: flex; gap: 18px; flex-wrap: wrap; }
-.effects label { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
-.effects small { display: block; margin-top: 10px; color: #1684cc; font: 10px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
 .branches { padding: 17px; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
 .subhead { display: flex; align-items: start; justify-content: space-between; gap: 18px; }
 .subhead h3, .artworkRow h3 { margin: 0; color: var(--navy); font-size: 13px; }

@@ -217,7 +217,7 @@ export function GameDesignSystemCreatePage({ embedded = false, onCancel, onCompl
           if (fresh.status === 'completed' && fresh.design_system_id) {
             clearGdsGenerationRecovery();
             if (onCompleted) onCompleted(fresh.design_system_id);
-            else router.push('/game-design-systems?systemId=' + encodeURIComponent(fresh.design_system_id));
+            else router.push('/gdd?systemId=' + encodeURIComponent(fresh.design_system_id));
           }
         }).catch((recoveryError) => {
           recoveryRequestInProgressRef.current = false;
@@ -257,7 +257,7 @@ export function GameDesignSystemCreatePage({ embedded = false, onCancel, onCompl
           clearGdsGenerationRecovery();
           await queryClient.invalidateQueries({ queryKey: queryKeys.gameDesignSystems() });
           if (onCompleted) onCompleted(fresh.design_system_id);
-          else router.push('/game-design-systems?systemId=' + encodeURIComponent(fresh.design_system_id));
+          else router.push('/gdd?systemId=' + encodeURIComponent(fresh.design_system_id));
         }
       } catch (pollError) {
         setError(pollError instanceof Error ? pollError.message : 'Failed to read generation progress.');
@@ -269,7 +269,7 @@ export function GameDesignSystemCreatePage({ embedded = false, onCancel, onCompl
   function leave() {
     clearGdsGenerationRecovery();
     if (onCancel) onCancel();
-    else router.push('/game-design-systems');
+    else router.push('/gdd');
   }
 
   function toggleReference(reference: GameDesignSourceReference) {
@@ -356,7 +356,7 @@ export function GameDesignSystemCreatePage({ embedded = false, onCancel, onCompl
         clearGdsGenerationRecovery();
         await queryClient.invalidateQueries({ queryKey: queryKeys.gameDesignSystems() });
         if (onCompleted) onCompleted(fresh.design_system_id);
-        else router.push('/game-design-systems?systemId=' + encodeURIComponent(fresh.design_system_id));
+        else router.push('/gdd?systemId=' + encodeURIComponent(fresh.design_system_id));
       }
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : 'Failed to start generation.');

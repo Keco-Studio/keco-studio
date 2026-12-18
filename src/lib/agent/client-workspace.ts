@@ -49,7 +49,9 @@ export function deriveAgentWorkspaceContext(
       projectName: createMapPreference?.projectName || undefined,
     };
   }
-  if (root === 'game-design-systems') return { workspace: 'game-design-systems' };
+  if (root === 'gdd' || root === 'game-design-systems') {
+    return { workspace: 'game-design-systems' };
+  }
 
   if (root === 'script-system') {
     const projectId = parts[1];

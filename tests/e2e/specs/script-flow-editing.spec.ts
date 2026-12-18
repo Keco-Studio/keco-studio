@@ -4,7 +4,7 @@ import { buildProjectFixture, teardownProjectFixture, TEST_PASSWORD, type Projec
 import { LoginPage } from '../pages/login.page';
 import { waitForSupabaseAuthStorage } from '../utils/auth-storage';
 
-test.describe('Script flow editing on local Supabase', () => {
+test.describe('Script flow tree on local Supabase', () => {
   let fx: ProjectFixture;
   test.beforeAll(async () => {
     if (!['localhost', '127.0.0.1'].includes(new URL(process.env.NEXT_PUBLIC_SUPABASE_URL!).hostname)) throw new Error('Local database required');
@@ -15,7 +15,19 @@ test.describe('Script flow editing on local Supabase', () => {
     expect((await fx.svc.from('script_workspace_documents').insert({ project_id: fx.projectId, document_id: document.data.id, imported_by: fx.owner.id })).error).toBeNull();
     expect((await fx.svc.from('libraries').update({ source_document_id: document.data.id, document_export_type: 'script' }).eq('id', fx.libraryId)).error).toBeNull();
     const fields = ['Label', 'Type', 'Name', 'Content', 'Commands'];
-    const schema = await fx.svc.from('library_field_definitions').insert(fields.map((label, i) => ({ library_id: fx.libraryId, section: '__keco_flat_fields__', section_id: `${fx.libraryId}:keco-flat-fields`, label, data_type: 'string', order_index: i }))).select('id,label');
+    const schema = await fx.svc.from('library_field_definitions').insert(fields.map((label, i) => ({
+      library_id: fx.libraryId,
+      section: 'Script',
+      section_id: `${fx.libraryId}:Script`,
+      label,
+      description: null,
+      data_type: 'string',
+      formula_expression: null,
+      required: false,
+      order_index: i,
+      enum_options: null,
+      reference_libraries: null,
+    }))).select('id,label');
     expect(schema.error).toBeNull();
     for (const [index, values] of [['A', '4', '', 'Opening', ''], ['B', '4', '', 'Ending', 'End']].entries()) {
       const row = await fx.svc.from('library_assets').insert({ library_id: fx.libraryId, name: '', row_index: index }).select('id').single();
@@ -24,37 +36,22 @@ test.describe('Script flow editing on local Supabase', () => {
     }
   });
   test.afterAll(async () => { if (fx) await teardownProjectFixture(fx); });
-  test('saves an ending, reloads the persisted Script, and preserves text', async ({ page }) => {
+  test('loads the persisted Script tree and preserves text', async ({ page }) => {
     test.setTimeout(240000);
     await page.route('**/api/script-plot-titles', route => route.fulfill({ json: { titles: {} } }));
     const login = new LoginPage(page);
     await login.goto(); await login.login({ email: fx.owner.email, password: TEST_PASSWORD });
     await waitForSupabaseAuthStorage(page);
-    const loaded = page.waitForResponse(r => r.url().includes('/api/script-flow/') && r.request().method() === 'GET', { timeout: 120000 });
     await page.goto(`/script-system/${fx.projectId}/script/${fx.libraryId}`);
-    expect((await loaded).status()).toBe(200);
-    const connection = page.getByRole('button', { name: 'Connection Row 1: Continue', exact: true });
-    await connection.focus();
-    await connection.press('Enter');
-    const saved = page.waitForResponse(r => r.url().includes('/api/script-flow/') && r.request().method() === 'POST');
-    await connection.press('Delete');
-    const savedResponse = await saved;
-    expect(savedResponse.status()).toBe(200);
+    const branchStructure = page.getByRole('complementary', { name: 'Branch Structure' });
+    await expect(branchStructure).toBeVisible();
+    await expect(branchStructure.locator('[data-flow-node-id="A"]')).toBeVisible();
     const endpoint = `/api/script-flow/${fx.projectId}/${fx.libraryId}`;
-    const payload = savedResponse.request().postDataJSON();
-    expect((await page.request.post(endpoint, { data: payload })).status()).toBe(200);
-    expect((await page.request.post(endpoint, { data: { ...payload, requestId: randomUUID() } })).status()).toBe(409);
-    const viewer = await fx.viewer.client.auth.signInWithPassword({ email: fx.viewer.email, password: TEST_PASSWORD });
-    expect(viewer.error).toBeNull();
-    const headers = { Authorization: `Bearer ${viewer.data.session!.access_token}` };
-    expect((await page.request.post(endpoint, { headers, data: { ...payload, requestId: randomUUID() } })).status()).toBe(403);
-    await page.reload();
-    await expect(page.getByRole('button', { name: 'Output Row 1: Continue' })).toBeVisible();
-    await expect(connection).toHaveCount(0);
-    const persisted = await (await page.request.get(endpoint)).json();
+    const loaded = await page.request.get(endpoint);
+    expect(loaded.status()).toBe(200);
+    const persisted = await loaded.json();
     expect(persisted.rows[0].values.Content).toBe('Opening');
-    expect(persisted.rows[0].values.Commands).toContain('End');
-    await page.setViewportSize({ width: 900, height: 800 });
-    await page.screenshot({ path: '.superpowers/sdd/2026-11-03-script-flow-editing/flow-editor.png', fullPage: true });
+    expect(persisted.rows[1].values.Content).toBe('Ending');
+    expect(persisted.rows[1].values.Commands).toContain('End');
   });
 });

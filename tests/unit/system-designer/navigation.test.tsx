@@ -41,25 +41,26 @@ describe('System Designer product navigation', () => {
 
   it('activates independently from the existing Game Design System product', () => {
     const designer = getProductNavigationState('/system-designer');
-    const gds = getProductNavigationState('/game-design-systems');
+    const gds = getProductNavigationState('/gdd');
 
     expect(designer.systemDesigner).toBe(true);
     expect(designer.gameDesignSystem).toBe(false);
     expect(designer.studio).toBe(false);
     expect(gds.systemDesigner).toBe(false);
     expect(gds.gameDesignSystem).toBe(true);
+    expect(getProductNavigationDestination('/projects', 'gameDesignSystem')).toBe('/gdd');
     expect(getProductNavigationDestination('/projects', 'systemDesigner')).toBe('/system-designer');
     expect(getProductNavigationDestination('/system-designer', 'systemDesigner')).toBeNull();
   });
 
-  it('keeps System and System Designer as separate adjacent controls', () => {
+  it('keeps GDD and System Designer as separate adjacent controls', () => {
     render(<LeftNav />);
     fireEvent.click(screen.getByRole('button', { name: 'Design' }));
 
     const labels = within(screen.getByRole('group', { name: 'Design tools' }))
       .getAllByRole('button')
       .map((button) => button.getAttribute('aria-label'));
-    expect(labels.slice(-2)).toEqual(['System', 'System Designer']);
+    expect(labels.slice(-2)).toEqual(['GDD', 'System Designer']);
 
     expect(screen.getByRole('button', { name: 'System Designer' }).textContent).toContain('System Designer');
 
@@ -72,6 +73,6 @@ describe('System Designer product navigation', () => {
     render(<LeftNav />);
 
     expect(screen.getByRole('button', { name: 'System Designer' }).getAttribute('aria-current')).toBe('page');
-    expect(screen.getByRole('button', { name: 'System' }).getAttribute('aria-current')).toBeNull();
+    expect(screen.getByRole('button', { name: 'GDD' }).getAttribute('aria-current')).toBeNull();
   });
 });

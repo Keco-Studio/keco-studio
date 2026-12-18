@@ -44,46 +44,39 @@ describe('Storyboard file browser', () => {
     push.mockReset();
   });
 
-  it('groups Storyboard files by folder and creates a new file in the selected folder', async () => {
-    const requests: Array<{ url: string; init?: RequestInit }> = [];
-    global.fetch = jest.fn(async (url: string | URL | Request, init?: RequestInit) => {
-      requests.push({ url: String(url), init });
-      if (init?.method === 'POST') {
-        return { ok: true, json: async () => ({ storyboard: { ...existing, id: '44444444-4444-4444-8444-444444444444', name: 'Rainy night' } }) } as Response;
-      }
+  it('renders every Storyboard in one flat Script-style list', async () => {
+    global.fetch = jest.fn(async () => {
       return { ok: true, json: async () => ({ storyboards: [existing] }) } as Response;
     }) as jest.Mock;
 
     render(<StoryboardSidebar projectId="11111111-1111-4111-8111-111111111111" />);
 
     expect(await screen.findByRole('button', { name: 'Open Opening' })).toBeTruthy();
-    expect(screen.getByText('Scenes')).toBeTruthy();
-    expect(screen.queryByText('Script')).toBeNull();
-
-    fireEvent.click(screen.getByRole('button', { name: 'New storyboard' }));
-    fireEvent.change(screen.getByLabelText('Storyboard name'), { target: { value: 'Rainy night' } });
-    fireEvent.change(screen.getByLabelText('Storyboard folder'), { target: { value: '22222222-2222-4222-8222-222222222222' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Create storyboard' }));
-
-    await waitFor(() => expect(push).toHaveBeenCalledWith(
-      '/storyboard-system/11111111-1111-4111-8111-111111111111/44444444-4444-4444-8444-444444444444',
-    ));
-    const create = requests.find((request) => request.init?.method === 'POST');
-    expect(JSON.parse(String(create?.init?.body))).toEqual({
-      projectId: '11111111-1111-4111-8111-111111111111',
-      folderId: '22222222-2222-4222-8222-222222222222',
-      name: 'Rainy night',
-    });
+    expect(screen.queryByText('Storyboard files')).toBeNull();
+    expect(screen.queryByText('Scenes')).toBeNull();
+    expect(screen.queryByText('Project storyboards')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'New storyboard' })).toBeNull();
   });
 
-  it('renames, moves, and confirms deletion through revision-aware file actions', async () => {
+  it('exposes a Script-style Import entry that returns to the project import page', async () => {
+    global.fetch = jest.fn(async () => ({
+      ok: true,
+      json: async () => ({ storyboards: [existing] }),
+    })) as jest.Mock;
+
+    render(<StoryboardSidebar projectId="11111111-1111-4111-8111-111111111111" />);
+    await screen.findByRole('button', { name: 'Open Opening' });
+    const importButton = screen.getByRole('button', { name: 'Import' });
+    expect(importButton.querySelector('img')).toBeTruthy();
+    fireEvent.click(importButton);
+
+    expect(push).toHaveBeenCalledWith('/storyboard-system/11111111-1111-4111-8111-111111111111');
+  });
+
+  it('keeps only Delete in the Storyboard file actions', async () => {
     const requests: Array<{ url: string; init?: RequestInit }> = [];
     global.fetch = jest.fn(async (url: string | URL | Request, init?: RequestInit) => {
       requests.push({ url: String(url), init });
-      if (init?.method === 'PATCH') {
-        const body = JSON.parse(String(init.body));
-        return { ok: true, json: async () => ({ storyboard: { ...existing, ...body, folder_id: body.folderId, revision: existing.revision + 1 } }) } as Response;
-      }
       if (init?.method === 'DELETE') return { ok: true } as Response;
       return { ok: true, json: async () => ({ storyboards: [existing] }) } as Response;
     }) as jest.Mock;
@@ -91,25 +84,10 @@ describe('Storyboard file browser', () => {
     render(<StoryboardSidebar projectId="11111111-1111-4111-8111-111111111111" />);
     await screen.findByRole('button', { name: 'Open Opening' });
     fireEvent.click(screen.getByRole('button', { name: 'File actions for Opening' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Rename Opening' }));
-    fireEvent.change(screen.getByLabelText('Rename Opening'), { target: { value: 'Door choice' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save name' }));
-
-    await waitFor(() => expect(requests.some((request) =>
-      request.init?.method === 'PATCH'
-      && JSON.parse(String(request.init.body)).name === 'Door choice')).toBe(true));
-
-    fireEvent.click(await screen.findByRole('button', { name: 'File actions for Door choice' }));
-    fireEvent.change(screen.getByLabelText('Move Door choice'), { target: { value: '' } });
-    await waitFor(() => expect(requests.some((request) => {
-      if (request.init?.method !== 'PATCH') return false;
-      const body = JSON.parse(String(request.init.body));
-      return body.name === 'Door choice' && body.folderId === null;
-    })).toBe(true));
-
-    fireEvent.click(screen.getByRole('button', { name: 'File actions for Door choice' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Delete Door choice' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Delete Door choice permanently' }));
+    expect(screen.queryByRole('button', { name: 'Rename Opening' })).toBeNull();
+    expect(screen.queryByLabelText('Move Opening')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Opening' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Opening permanently' }));
     await waitFor(() => expect(requests.some((request) => request.init?.method === 'DELETE')).toBe(true));
   });
 });

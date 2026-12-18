@@ -60,8 +60,8 @@ const row = {
   },
 };
 
-function renderEditor() {
-  return render(<StoryboardEditor initialStoryboard={JSON.parse(JSON.stringify(row))} userId="user-1" />);
+function renderEditor(content = row.content) {
+  return render(<StoryboardEditor initialStoryboard={JSON.parse(JSON.stringify({ ...row, content }))} userId="user-1" />);
 }
 
 describe('Storyboard editor', () => {
@@ -137,6 +137,82 @@ describe('Storyboard editor', () => {
     });
   });
 
+  it('renders a generated character reference from the authenticated media endpoint', () => {
+    renderEditor({
+      ...row.content,
+      characters: [{
+        ...row.content.characters[0],
+        reference: {
+          path: 'private/reference.png',
+          mimeType: 'image/png' as const,
+          width: 48,
+          height: 80,
+        },
+      }],
+    } as never);
+    fireEvent.click(screen.getByRole('tab', { name: 'Characters' }));
+
+    expect(screen.getByRole('img', { name: 'Visitor reference' }).getAttribute('src')).toBe(
+      `/api/storyboards/${row.id}/export?characterId=visitor&revision=2`,
+    );
+  });
+
+  it('shows character generation errors beside the Generate controls and clears busy state', async () => {
+    (global.fetch as jest.Mock).mockImplementation(async (url: string) => {
+      if (String(url).endsWith('/generate')) {
+        return {
+          ok: false,
+          json: async () => ({ error: 'Storyboard generation failed. The previous file was preserved.' }),
+        } as Response;
+      }
+      return { ok: true, json: async () => ({ storyboard: row }) } as Response;
+    });
+    renderEditor();
+    fireEvent.click(screen.getByRole('tab', { name: 'Characters' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Generate reference for Visitor' }));
+
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'Storyboard generation failed. The previous file was preserved.',
+    );
+    expect(screen.getByRole('button', { name: 'Generate reference for Visitor' }).textContent).toBe('Generate reference');
+  });
+
+  it('automatically brings parsed dialogue speakers into Characters for older Storyboards', () => {
+    renderEditor({ ...row.content, characters: [] });
+    fireEvent.click(screen.getByRole('tab', { name: 'Characters' }));
+
+    expect(screen.getByRole('heading', { name: 'Visitor' })).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Narrator' })).toBeNull();
+    expect(screen.getByText(/brought in automatically from the parsed Script/)).toBeTruthy();
+  });
+
+  it('removes manual shot camera controls and warns only when preview needs missing character art', async () => {
+    renderEditor();
+    fireEvent.click(screen.getByRole('tab', { name: 'Shot Script' }));
+
+    expect(screen.queryByText('Camera movement')).toBeNull();
+    expect(screen.queryByText('Duration (seconds)')).toBeNull();
+    expect(screen.queryByText('Animation effects')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Generate shots with AI' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Quick preview' }));
+    expect(screen.getByRole('alertdialog', { name: 'Character artwork needed' })).toBeTruthy();
+    expect(screen.getByText(/1 character reference is missing/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Continue anyway' }));
+    expect(screen.getByRole('dialog', { name: 'Storyboard preview' })).toBeTruthy();
+  });
+
+  it('warns before generating shot artwork when character art is missing', () => {
+    renderEditor();
+    fireEvent.click(screen.getByRole('tab', { name: 'Shot Script' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Generate artwork' }));
+
+    expect(screen.getByRole('alertdialog', { name: 'Character artwork needed' })).toBeTruthy();
+    expect((global.fetch as jest.Mock).mock.calls.some(([url]) =>
+      url === `/api/storyboards/${row.id}/generate`)).toBe(false);
+  });
+
   it('presents profile save as the primary action and cancel as the secondary action', () => {
     renderEditor();
     fireEvent.click(screen.getByRole('tab', { name: 'Characters' }));
@@ -146,21 +222,13 @@ describe('Storyboard editor', () => {
     expect(screen.getByRole('button', { name: 'Cancel' }).getAttribute('data-variant')).toBe('secondary');
   });
 
-  it('edits a shot, preserves ordered effects, and supports undo and redo', async () => {
+  it('edits a shot and supports undo and redo without exposing camera configuration', async () => {
     renderEditor();
     fireEvent.click(screen.getByRole('tab', { name: 'Shot Script' }));
 
     const dialogue = screen.getByLabelText('Dialogue') as HTMLTextAreaElement;
     fireEvent.change(dialogue, { target: { value: 'A louder knock.' } });
     expect(dialogue.value).toBe('A louder knock.');
-    fireEvent.click(screen.getByLabelText('Camera shake'));
-    fireEvent.click(screen.getByLabelText('Fade in'));
-    expect(screen.getByTestId('effect-order').textContent).toContain('Camera shake → Fade in');
-
-    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
-    expect((screen.getByLabelText('Dialogue') as HTMLTextAreaElement).value).toBe('A louder knock.');
-    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
-    expect((screen.getByLabelText('Dialogue') as HTMLTextAreaElement).value).toBe('A louder knock.');
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
     expect((screen.getByLabelText('Dialogue') as HTMLTextAreaElement).value).toBe('Someone knocks.');
     fireEvent.click(screen.getByRole('button', { name: 'Redo' }));
@@ -171,6 +239,7 @@ describe('Storyboard editor', () => {
   it('opens full preview as an overlay and closes back to editing', () => {
     renderEditor();
     fireEvent.click(screen.getByRole('button', { name: 'Full preview' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Continue anyway' }));
 
     const dialog = screen.getByRole('dialog', { name: 'Storyboard preview' });
     expect(within(dialog).getByTitle('Playable Storyboard')).toBeTruthy();
