@@ -6,6 +6,7 @@ import { parseRouteParams, SPECIAL_ROUTE_SEGMENTS } from '@/lib/utils/routeParam
 const read = (path: string) => readFileSync(join(process.cwd(), path), 'utf8');
 const topBar = read('src/components/layout/TopBar.tsx');
 const page = read('src/app/(dashboard)/mcp/page.tsx');
+const desktopAgentStatus = read('src/components/mcp/DesktopAgentStatus.tsx');
 const commands = read('src/components/mcp/McpConnectionCommands.tsx');
 const connections = read('src/components/mcp/McpConnectionsList.tsx');
 const css = read('src/app/(dashboard)/mcp/page.module.css');
@@ -43,6 +44,10 @@ describe('MCP account page wiring', () => {
     ]);
     expect(commands).toContain('navigator.clipboard.writeText(command)');
     expect(commands).toContain("title={copied ? 'Copied' : 'Copy command'}");
+    expect(page.indexOf('<DesktopAgentStatus />')).toBeGreaterThan(page.indexOf('<header'));
+    expect(page.indexOf('<DesktopAgentStatus />')).toBeLessThan(page.indexOf('<McpConnectionCommands />'));
+    expect(desktopAgentStatus).toContain("runtime.kind === 'browser'");
+    expect(desktopAgentStatus).toContain('return null');
   });
 
   it('keeps commands wrapping and mobile rows usable without horizontal scrolling', () => {
