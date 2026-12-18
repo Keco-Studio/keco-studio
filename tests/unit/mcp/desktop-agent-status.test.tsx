@@ -72,6 +72,7 @@ describe('DesktopAgentStatus', () => {
     expect(await screen.findByText('Agent connected')).toBeTruthy();
     expect(screen.getByText('Skills Runtime available')).toBeTruthy();
     expect(screen.getByText('No local Skills installed.')).toBeTruthy();
+    expect(screen.getByText('Installed Skills · 0')).toBeTruthy();
   });
 
   it('shows each installed Skill and its version, enabled state, and status', async () => {
@@ -91,6 +92,7 @@ describe('DesktopAgentStatus', () => {
     expect(screen.getByText('keco-evaluate-game')).toBeTruthy();
     expect(screen.getByText('2.0.1')).toBeTruthy();
     expect(screen.getByText('Disabled')).toBeTruthy();
+    expect(screen.getByText('Installed Skills · 2')).toBeTruthy();
   });
 
   it('shows unavailable and legacy Desktop guidance', async () => {
