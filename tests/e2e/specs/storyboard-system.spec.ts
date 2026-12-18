@@ -136,12 +136,10 @@ test.describe('independent Storyboard workspace', () => {
     await loginAs(page, fixture.owner);
     await page.goto(`/storyboard-system/${fixture.projectId}`, { waitUntil: 'domcontentloaded' });
 
-    await page.getByLabel('Saved Script').selectOption({ label: fixture.libraryName });
+    await page.getByLabel('Saved Script', { exact: true }).selectOption({ label: fixture.libraryName });
     await expect(page.getByText('Welcome to the city.')).toBeVisible();
-    await page.getByLabel('Storyboard name').fill('Opening board');
-    await page.getByLabel('Storyboard folder').selectOption(fixture.folderId);
     await page.getByRole('button', { name: 'Import Script' }).click();
-    await expect(page.getByRole('heading', { name: 'Opening board' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: fixture.libraryName })).toBeVisible();
     await expect(page.getByRole('tab')).toHaveCount(3);
     await expect(page.getByText('Welcome to the city.')).toBeVisible();
 
@@ -180,6 +178,6 @@ test.describe('independent Storyboard workspace', () => {
     const downloadPromise = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Export HTML' }).click();
     const download = await downloadPromise;
-    expect(download.suggestedFilename()).toBe('Opening board.html');
+    expect(download.suggestedFilename()).toBe(`${fixture.libraryName}.html`);
   });
 });

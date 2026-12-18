@@ -75,7 +75,7 @@ export function StoryboardImportView({ projectId, projectName }: {
           <button type="button" disabled={!scriptId || importing || loadingPreview} onClick={() => void importScript()}>{importing ? 'Importing…' : 'Import Script'}</button>
           {error ? <p role="alert" className={styles.error}>{error}</p> : null}
         </section>
-        <section className={styles.preview} aria-label="Saved Script preview">
+        <section className={styles.preview} aria-label="Script preview">
           <span>SCRIPT PREVIEW</span>
           {loadingPreview ? <p>Loading preview…</p> : rows.length ? rows.map((row) => <article key={row.id}><strong>{flowText(row.values.Name) || 'Narrator'}</strong><p>{flowText(row.values.Content)}</p></article>) : <p>Select a saved Script to preview its dialogue and parsed speakers.</p>}
         </section>

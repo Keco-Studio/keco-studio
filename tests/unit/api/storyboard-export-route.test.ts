@@ -109,7 +109,7 @@ describe('Storyboard HTML export API', () => {
   });
 
   it('returns preview HTML when the Storyboard name contains Unicode characters', async () => {
-    storyboard.name = '便利店 Conversation';
+    storyboard.name = 'Convenience Store – Conversation';
 
     const response = await GET(
       new NextRequest(`https://example.test/api/storyboards/${STORYBOARD_ID}/export?shotId=door`),
@@ -119,7 +119,7 @@ describe('Storyboard HTML export API', () => {
     expect(response.status).toBe(200);
     expect(response.headers.get('content-type')).toContain('text/html');
     expect(response.headers.get('content-disposition')).toBe(
-      'attachment; filename="Storyboard.html"; filename*=UTF-8\'\'%E4%BE%BF%E5%88%A9%E5%BA%97%20Conversation.html',
+      'attachment; filename="Storyboard.html"; filename*=UTF-8\'\'Convenience%20Store%20%E2%80%93%20Conversation.html',
     );
   });
 });

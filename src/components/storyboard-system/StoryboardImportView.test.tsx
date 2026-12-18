@@ -34,6 +34,7 @@ it('uses the selected Script name and imports into the project root without extr
 
   render(<StoryboardImportView projectId="11111111-1111-4111-8111-111111111111" projectName="Moon Harbor" />);
 
+  expect(screen.getByRole('region', { name: 'Script preview' })).toBeTruthy();
   fireEvent.change(screen.getByLabelText('Saved Script'), { target: { value: '33333333-3333-4333-8333-333333333333' } });
   expect(await screen.findByText('A letter for you.')).toBeTruthy();
   expect(screen.queryByLabelText('Storyboard name')).toBeNull();
