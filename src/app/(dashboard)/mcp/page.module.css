@@ -48,6 +48,105 @@
   letter-spacing: 0;
 }
 
+.agentHeadingRow {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.agentCheckButton {
+  min-height: 32px;
+  flex: 0 0 auto;
+  padding: 0 12px;
+  border: 1px solid #d9d9d9;
+  border-radius: 6px;
+  background: #fff;
+  color: #334155;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.agentCheckButton:hover {
+  background: #f8fafc;
+}
+
+.agentCheckButton:focus-visible {
+  outline: 2px solid #1677ff;
+  outline-offset: 2px;
+}
+
+.agentConnected,
+.agentUnavailable {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 22px;
+  color: #334155;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.agentConnected span:first-child::before,
+.agentUnavailable span:first-child::before {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin: 0 8px 1px 0;
+  border-radius: 50%;
+  background: #16a34a;
+  content: '';
+}
+
+.agentUnavailable {
+  color: #a8071a;
+}
+
+.agentUnavailable span:first-child::before {
+  background: #dc2626;
+}
+
+.agentMessage {
+  margin: 12px 0 0;
+  color: #64748b;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.agentError {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  color: #a8071a;
+  font-size: 13px;
+}
+
+.agentSkillList {
+  margin: 16px 0 0;
+  padding: 0;
+  border-top: 1px solid #e2e8f0;
+  list-style: none;
+}
+
+.agentSkillRow {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.5fr) minmax(80px, 0.6fr) minmax(90px, 0.7fr) minmax(100px, 1fr);
+  align-items: center;
+  min-height: 44px;
+  gap: 12px;
+  border-bottom: 1px solid #edf0f2;
+  color: #475569;
+  font-size: 13px;
+}
+
+.agentSkillName {
+  min-width: 0;
+  color: #1e293b;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
 .segmented {
   display: inline-grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -290,6 +389,13 @@
   .page { padding: 24px 16px 40px; }
   .pageHeader { margin-bottom: 24px; }
   .segmented { width: 100%; }
+  .agentHeadingRow { align-items: flex-start; }
+  .agentSkillRow {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 5px 12px;
+    padding: 9px 0;
+  }
+  .agentSkillName { grid-column: 1 / -1; }
   .tableHeader,
   .connectionRow,
   .skeletonRow {
