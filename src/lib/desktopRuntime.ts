@@ -24,6 +24,22 @@ export type DesktopRuntimeState =
       capabilities: DesktopCapability[];
     };
 
+export type DesktopSkillView = {
+  id: string;
+  activeVersion: string;
+  enabled: boolean;
+  status: string;
+};
+
+export type DesktopAgentStatus =
+  | { kind: 'connected'; skillsRuntime: 'available'; skills: DesktopSkillView[] }
+  | {
+      kind: 'unavailable';
+      skillsRuntime: 'unavailable';
+      reason: 'agent_unavailable' | 'invalid_agent_response';
+    }
+  | { kind: 'legacy-unknown' };
+
 export type ExternalPurpose = 'payment' | 'support' | 'content';
 export type WebTarget = 'same-window' | 'new-tab';
 export type OpenResult = { status: 'opened' | 'cancelled' };
@@ -31,6 +47,7 @@ export type SaveResult = { status: 'saved' | 'cancelled' };
 
 export type DesktopCommand =
   | 'desktop.get_runtime_info'
+  | 'desktop.get_agent_status'
   | 'desktop.begin_google_oauth'
   | 'desktop.open_external_url'
   | 'desktop.save_file_begin'
@@ -63,6 +80,13 @@ export class DesktopRuntimeContractError extends Error {
   }
 }
 
+export class DesktopAgentStatusContractError extends Error {
+  constructor() {
+    super('Keco Desktop returned invalid Agent status.');
+    this.name = 'DesktopAgentStatusContractError';
+  }
+}
+
 export function getDesktopBridge(): DesktopBridge | undefined {
   if (typeof window === 'undefined' || typeof window.zero?.invoke !== 'function') return undefined;
   return window.zero;
@@ -81,6 +105,21 @@ export async function getDesktopRuntimeInfo(): Promise<DesktopRuntimeState> {
   }
 
   return parseDesktopRuntimeInfo(value);
+}
+
+export async function getDesktopAgentStatus(): Promise<DesktopAgentStatus> {
+  const bridge = getDesktopBridge();
+  if (!bridge) throw new Error('Keco Desktop bridge is unavailable.');
+
+  let value: unknown;
+  try {
+    value = await bridge.invoke('desktop.get_agent_status', {});
+  } catch (error) {
+    if (isUnknownCommandError(error)) return { kind: 'legacy-unknown' };
+    throw new Error('Unable to read Keco Desktop Agent status.');
+  }
+
+  return parseDesktopAgentStatus(value);
 }
 
 export function hasDesktopCapability(
@@ -232,6 +271,64 @@ function parseDesktopRuntimeInfo(value: unknown): DesktopRuntimeState {
     arch: value.arch,
     capabilities: value.capabilities as DesktopCapability[],
   };
+}
+
+function parseDesktopAgentStatus(value: unknown): DesktopAgentStatus {
+  if (!isRecord(value)) throw new DesktopAgentStatusContractError();
+
+  if (value.status === 'connected') {
+    if (!hasExactKeys(value, ['status', 'skillsRuntime', 'skills'])
+      || value.skillsRuntime !== 'available'
+      || !Array.isArray(value.skills)) {
+      throw new DesktopAgentStatusContractError();
+    }
+
+    const ids = new Set<string>();
+    const skills = value.skills.map((skill) => {
+      if (!isRecord(skill)
+        || !hasExactKeys(skill, ['id', 'activeVersion', 'enabled', 'status'])
+        || !isBoundedNonEmptyString(skill.id)
+        || !isBoundedNonEmptyString(skill.activeVersion)
+        || typeof skill.enabled !== 'boolean'
+        || !isBoundedNonEmptyString(skill.status)
+        || ids.has(skill.id)) {
+        throw new DesktopAgentStatusContractError();
+      }
+      ids.add(skill.id);
+      return {
+        id: skill.id,
+        activeVersion: skill.activeVersion,
+        enabled: skill.enabled,
+        status: skill.status,
+      };
+    });
+
+    return { kind: 'connected', skillsRuntime: 'available', skills };
+  }
+
+  if (value.status === 'unavailable'
+    && hasExactKeys(value, ['status', 'skillsRuntime', 'reason'])
+    && value.skillsRuntime === 'unavailable'
+    && (value.reason === 'agent_unavailable' || value.reason === 'invalid_agent_response')) {
+    return {
+      kind: 'unavailable',
+      skillsRuntime: 'unavailable',
+      reason: value.reason,
+    };
+  }
+
+  throw new DesktopAgentStatusContractError();
+}
+
+function hasExactKeys(value: Record<string, unknown>, expectedKeys: string[]): boolean {
+  const actualKeys = Object.keys(value).sort();
+  const sortedExpected = [...expectedKeys].sort();
+  return actualKeys.length === sortedExpected.length
+    && actualKeys.every((key, index) => key === sortedExpected[index]);
+}
+
+function isBoundedNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= 256;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
