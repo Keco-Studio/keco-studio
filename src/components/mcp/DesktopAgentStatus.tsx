@@ -15,13 +15,13 @@ type AgentCheckState = AgentStatus | { kind: 'loading' } | { kind: 'failed' };
 type RuntimeView = Extract<DesktopRuntimeState, { kind: 'desktop' }>;
 
 export default function DesktopAgentStatus() {
+  const [bridgeAvailable, setBridgeAvailable] = useState(false);
   const [runtime, setRuntime] = useState<DesktopRuntimeState | { kind: 'loading' } | { kind: 'failed' }>({
     kind: 'loading',
   });
   const [agentState, setAgentState] = useState<AgentCheckState>({ kind: 'loading' });
   const requestIdRef = useRef(0);
   const mountedRef = useRef(false);
-  const hasDesktopBridge = Boolean(getDesktopBridge());
 
   // Keep the browser page pixel-for-pixel unchanged, including before the
   // asynchronous runtime check resolves. Desktop SSR hydrates this on the
@@ -40,6 +40,15 @@ export default function DesktopAgentStatus() {
   useEffect(() => {
     mountedRef.current = true;
     let current = true;
+    if (!getDesktopBridge()) {
+      setRuntime({ kind: 'browser' });
+      return () => {
+        current = false;
+        mountedRef.current = false;
+        requestIdRef.current += 1;
+      };
+    }
+    setBridgeAvailable(true);
     void getDesktopRuntimeInfo().then((result) => {
       if (!current) return;
       setRuntime(result);
@@ -57,7 +66,7 @@ export default function DesktopAgentStatus() {
     };
   }, [checkAgent]);
 
-  if (!hasDesktopBridge || runtime.kind === 'browser') return null;
+  if (!bridgeAvailable || runtime.kind === 'browser') return null;
 
   const desktopRuntime = runtime.kind === 'desktop' ? runtime : undefined;
   const title = desktopRuntime ? desktopIdentity(desktopRuntime) : 'Keco Desktop';
@@ -112,6 +121,7 @@ function ConnectedStatus({ status }: { status: Extract<AgentStatus, { kind: 'con
         <span>Agent connected</span>
         <span>Skills Runtime available</span>
       </div>
+      <p className={styles.agentMessage}>Installed Skills · {status.skills.length}</p>
       {status.skills.length === 0 ? (
         <p className={styles.agentMessage}>No local Skills installed.</p>
       ) : (
