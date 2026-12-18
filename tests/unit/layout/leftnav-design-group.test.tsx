@@ -39,10 +39,10 @@ describe('LeftNav Design group', () => {
 
     expect(designButton.getAttribute('aria-expanded')).toBe('true');
     const designGroup = screen.getByRole('group', { name: 'Design tools' });
-    const childLabels = within(designGroup)
-      .getAllByRole('button')
-      .map((button) => button.getAttribute('aria-label'));
-    expect(childLabels).toEqual(['Simulator', 'Script', 'Map', 'System']);
+      const childLabels = within(designGroup)
+        .getAllByRole('button')
+        .map((button) => button.getAttribute('aria-label'));
+    expect(childLabels).toEqual(['Simulator', 'Script', 'Level Design', 'Storyboard', 'Map', 'System', 'System Designer']);
 
     fireEvent.click(designButton);
     expect(screen.queryByRole('group', { name: 'Design tools' })).toBeNull();
@@ -83,8 +83,11 @@ describe('LeftNav Design group', () => {
   it.each([
     ['/simulation-system', 'Simulator'],
     ['/script-system/project-1', 'Script'],
+    ['/level-design', 'Level Design'],
+    ['/storyboard-system/project-1', 'Storyboard'],
     ['/create-map', 'Map'],
     ['/game-design-systems', 'System'],
+    ['/system-designer', 'System Designer'],
   ])('starts expanded and marks %s as the current Design tool', (pathname, label) => {
     mockPathname = pathname;
 

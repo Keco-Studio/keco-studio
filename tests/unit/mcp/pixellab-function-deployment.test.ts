@@ -29,7 +29,9 @@ describe("production paid-generation Edge Function deployment", () => {
     ];
 
     expect(productionJob).toContain("needs: [validate, migrate-production, deploy]");
-    expect(productionJob).toContain("if: ${{ !inputs.dry_run && needs.deploy.result == 'success' }}");
+    expect(productionJob).toContain("needs.validate.result == 'success'");
+    expect(productionJob).toContain("needs.migrate-production.result == 'skipped'");
+    expect(productionJob).toContain("needs.deploy.result == 'success'");
 
     const executableLines = productionJob
       .split("\n")

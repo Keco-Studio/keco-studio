@@ -1,135 +1,93 @@
-name: Deploy Identity-Pinned Production
-run-name: Production ${{ inputs.product_version }} · ${{ inputs.release_id }}
+name: Deploy Production from Main
+run-name: Production web ${{ github.sha }}
 
 on:
-  workflow_dispatch:
-    inputs:
-      product_version:
-        description: Stable product version without a leading v
-        required: true
-        type: string
-      web_commit:
-        description: Exact Keco Studio main commit
-        required: true
-        type: string
-      previous_web_commit:
-        description: Previously published Keco Studio commit
-        required: true
-        type: string
-      desktop_commit:
-        description: Exact Keco Desktop main commit reserved for this release
-        required: true
-        type: string
-      desktop_protocol_version:
-        description: Desktop protocol contract version
-        required: true
-        type: string
-      release_id:
-        description: Unified release correlation UUID
-        required: true
-        type: string
-      dry_run:
-        description: Build and deploy an isolated preview without production mutations
-        required: true
-        default: false
-        type: boolean
+  push:
+    branches:
+      - main
 
 concurrency:
-  group: production-deploy-${{ inputs.release_id }}
+  group: production-deploy-main
   cancel-in-progress: false
+
+permissions:
+  contents: read
 
 jobs:
   validate:
     runs-on: ubuntu-24.04
     outputs:
       has-migrations: ${{ steps.migrations.outputs.has-migrations }}
+      product-version: ${{ steps.identity.outputs.product-version }}
+      desktop-protocol-version: ${{ steps.identity.outputs.desktop-protocol-version }}
+      release-id: ${{ steps.identity.outputs.release-id }}
     env:
-      PRODUCT_VERSION: ${{ inputs.product_version }}
-      WEB_COMMIT: ${{ inputs.web_commit }}
-      PREVIOUS_WEB_COMMIT: ${{ inputs.previous_web_commit }}
-      DESKTOP_COMMIT: ${{ inputs.desktop_commit }}
-      DESKTOP_PROTOCOL_VERSION: ${{ inputs.desktop_protocol_version }}
-      RELEASE_ID: ${{ inputs.release_id }}
+      WEB_COMMIT: ${{ github.sha }}
+      PREVIOUS_WEB_COMMIT: ${{ github.event.before }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: "${{ inputs.web_commit }}"
+          ref: "${{ github.sha }}"
           fetch-depth: 0
-      - id: release-app-token
-        if: ${{ !inputs.dry_run }}
-        uses: actions/create-github-app-token@v2
-        with:
-          app-id: ${{ vars.KECO_RELEASE_APP_ID }}
-          private-key: ${{ secrets.KECO_RELEASE_APP_PRIVATE_KEY }}
-          owner: Keco-Studio
-          repositories: keco-studio
-          permission-contents: read
-      - name: Validate immutable release inputs
-        run: |
-          node --input-type=module <<'NODE'
-          const stable = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
-          const commit = /^[0-9a-f]{40}$/;
-          const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-          if (!stable.test(process.env.PRODUCT_VERSION)) throw new Error('PRODUCT_VERSION must be stable SemVer');
-          if (![process.env.WEB_COMMIT, process.env.PREVIOUS_WEB_COMMIT, process.env.DESKTOP_COMMIT].every(value => commit.test(value))) throw new Error('Release commits must be full lowercase SHAs');
-          if (!/^[1-9]\d*$/.test(process.env.DESKTOP_PROTOCOL_VERSION)) throw new Error('DESKTOP_PROTOCOL_VERSION must be positive');
-          if (!uuid.test(process.env.RELEASE_ID)) throw new Error('RELEASE_ID must be a canonical UUID');
-          NODE
-          test "$(git rev-parse HEAD)" = "$WEB_COMMIT"
-          git merge-base --is-ancestor "$PREVIOUS_WEB_COMMIT" "$WEB_COMMIT"
-          if [[ "${{ inputs.dry_run }}" != "true" ]]; then
-            git fetch origin main
-            git merge-base --is-ancestor "$WEB_COMMIT" origin/main
-            git rev-list --first-parent origin/main | grep -Fx "$WEB_COMMIT"
-          fi
-      - name: Authorize production deployment from Studio reservation
-        if: ${{ !inputs.dry_run }}
+      - id: identity
+        name: Resolve latest stable Studio product version
         env:
-          GH_TOKEN: ${{ steps.release-app-token.outputs.token }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir reservation
-          gh api "repos/Keco-Studio/keco-studio/releases/tags/v${PRODUCT_VERSION}" > reservation/release.json
-          gh api "repos/Keco-Studio/keco-studio/git/matching-refs/tags/v${PRODUCT_VERSION}" > reservation/tag-refs.json
-          TAG_PRESENT=$(node --input-type=module <<'NODE'
+          gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases?per_page=100" > releases.json
+          PRODUCT_VERSION=$(node --input-type=module <<'NODE'
           import { readFileSync } from 'node:fs';
-          const release = JSON.parse(readFileSync('reservation/release.json', 'utf8'));
-          const expectedTag = `v${process.env.PRODUCT_VERSION}`;
-          if (!release.draft || release.prerelease) throw new Error('Studio authorization release must be a stable draft');
-          if (release.tag_name !== expectedTag) throw new Error('Studio authorization release tag_name does not match');
-          if (release.target_commitish !== process.env.WEB_COMMIT) throw new Error('Studio authorization release target_commitish does not match WEB_COMMIT');
-          const assets = release.assets?.filter(asset => asset.name === 'product-release.json') ?? [];
-          if (release.assets?.length !== 1 || assets.length !== 1) throw new Error('Studio authorization release must contain exactly one product-release.json asset');
-          const refs = JSON.parse(readFileSync('reservation/tag-refs.json', 'utf8'))
-            .filter(ref => ref.ref === `refs/tags/${expectedTag}`);
-          if (refs.length > 1) throw new Error('Studio authorization release has multiple exact tag references');
-          process.stdout.write(refs.length === 1 ? 'true' : 'false');
+          const pages = JSON.parse(readFileSync('releases.json', 'utf8'));
+          const stable = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+          const versions = pages.flat().filter(release => !release.draft && !release.prerelease)
+              .map(release => release.tag_name.match(/^v(.+)$/)?.[1])
+              .filter(value => value && stable.test(value))
+              .sort((left, right) => {
+                const a = left.split('.').map(BigInt);
+                const b = right.split('.').map(BigInt);
+                return a[0] < b[0] ? -1 : a[0] > b[0] ? 1
+                  : a[1] < b[1] ? -1 : a[1] > b[1] ? 1
+                    : a[2] < b[2] ? -1 : a[2] > b[2] ? 1 : 0;
+              });
+          if (!versions.length) throw new Error('No stable Studio product release exists');
+          process.stdout.write(versions.at(-1));
           NODE
           )
-          if [ "$TAG_PRESENT" = true ]; then
-            TAG_COMMIT=$(gh api "repos/Keco-Studio/keco-studio/commits/v${PRODUCT_VERSION}" --jq .sha)
-            test "$TAG_COMMIT" = "$WEB_COMMIT"
-          fi
-          gh release download "v${PRODUCT_VERSION}" --repo Keco-Studio/keco-studio --pattern product-release.json --dir reservation
-          node --input-type=module <<'NODE'
+          echo "product-version=$PRODUCT_VERSION" >> "$GITHUB_OUTPUT"
+          PROTOCOL_VERSION=0
+          RELEASE_ID=
+          HAS_MANIFEST=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/v${PRODUCT_VERSION}" --jq '[.assets[].name] | index("product-release.json") != null')
+          if [ "$HAS_MANIFEST" = true ]; then
+            mkdir -p release-meta
+            gh release download "v${PRODUCT_VERSION}" --repo "$GITHUB_REPOSITORY" --pattern product-release.json --dir release-meta
+            IDENTITY=$(PRODUCT_VERSION="$PRODUCT_VERSION" node --input-type=module <<'NODE'
           import { readFileSync } from 'node:fs';
-          const actual = JSON.parse(readFileSync('reservation/product-release.json', 'utf8'));
-          const expected = {
-            schemaVersion: 1,
-            status: 'desktop_ready',
-            productVersion: process.env.PRODUCT_VERSION,
-            releaseId: process.env.RELEASE_ID,
-            webCommit: process.env.WEB_COMMIT,
-            desktopCommit: process.env.DESKTOP_COMMIT,
-            desktopProtocolVersion: Number(process.env.DESKTOP_PROTOCOL_VERSION),
-          };
-          for (const [field, value] of Object.entries(expected)) {
-            if (actual[field] !== value) throw new Error(`Studio product-release.json ${field} does not match the authorized release`);
+          const manifest = JSON.parse(readFileSync('release-meta/product-release.json', 'utf8'));
+          if (manifest.productVersion !== process.env.PRODUCT_VERSION) {
+            throw new Error('product-release.json version does not match the latest stable Studio Release');
           }
+          if (!Number.isSafeInteger(manifest.desktopProtocolVersion) || manifest.desktopProtocolVersion < 1) {
+            throw new Error('product-release.json has an invalid desktopProtocolVersion');
+          }
+          if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(manifest.releaseId)) {
+            throw new Error('product-release.json has an invalid releaseId');
+          }
+          process.stdout.write(`${manifest.desktopProtocolVersion}\n${manifest.releaseId}`);
           NODE
+            )
+            PROTOCOL_VERSION=$(printf '%s\n' "$IDENTITY" | sed -n '1p')
+            RELEASE_ID=$(printf '%s\n' "$IDENTITY" | sed -n '2p')
+          fi
+          echo "desktop-protocol-version=$PROTOCOL_VERSION" >> "$GITHUB_OUTPUT"
+          echo "release-id=$RELEASE_ID" >> "$GITHUB_OUTPUT"
       - id: migrations
-        name: Detect migrations in the exact release range
+        name: Detect migrations in the pushed main range
         run: |
-          MIGRATION_FILES=$(bash scripts/detect-migration-changes.sh "$PREVIOUS_WEB_COMMIT" "$WEB_COMMIT")
+          BASE_COMMIT="$PREVIOUS_WEB_COMMIT"
+          if [[ ! "$BASE_COMMIT" =~ ^[0-9a-f]{40}$ ]] || [[ "$BASE_COMMIT" =~ ^0{40}$ ]]; then
+            BASE_COMMIT=$(git rev-parse "${WEB_COMMIT}^")
+          fi
+          MIGRATION_FILES=$(bash scripts/detect-migration-changes.sh "$BASE_COMMIT")
           if [ -n "$MIGRATION_FILES" ]; then
             echo "has-migrations=true" >> "$GITHUB_OUTPUT"
             printf '%s\n' "$MIGRATION_FILES"
@@ -140,11 +98,11 @@ jobs:
   migrate-production:
     runs-on: ubuntu-24.04
     needs: validate
-    if: ${{ !inputs.dry_run }}
+    if: ${{ needs.validate.outputs.has-migrations == 'true' }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: "${{ inputs.web_commit }}"
+          ref: "${{ github.sha }}"
       - uses: supabase/setup-cli@v1
         with:
           version: 2.105.0
@@ -170,17 +128,17 @@ jobs:
     outputs:
       deployment-url: ${{ steps.deploy.outputs.deployment-url }}
     env:
-      PRODUCT_VERSION: ${{ inputs.product_version }}
-      WEB_COMMIT: ${{ inputs.web_commit }}
-      DESKTOP_PROTOCOL_VERSION: ${{ inputs.desktop_protocol_version }}
-      RELEASE_ID: ${{ inputs.release_id }}
+      PRODUCT_VERSION: ${{ needs.validate.outputs.product-version }}
+      WEB_COMMIT: ${{ github.sha }}
+      DESKTOP_PROTOCOL_VERSION: ${{ needs.validate.outputs.desktop-protocol-version }}
+      RELEASE_ID: ${{ needs.validate.outputs.release-id }}
       VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
       VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
       VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: "${{ inputs.web_commit }}"
+          ref: "${{ github.sha }}"
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
@@ -192,7 +150,6 @@ jobs:
         run: npm install --global vercel@59.10.0
 
       - name: Sync production DeepSeek model IDs and endpoint
-        if: ${{ !inputs.dry_run }}
         env:
           DEEPSEEK_API_URL: ${{ secrets.DEEPSEEK_API_URL }}
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
@@ -213,7 +170,6 @@ jobs:
           done
 
       - name: Sync production MCP connection signing secret
-        if: ${{ !inputs.dry_run }}
         env:
           MCP_CONNECTION_ID_SIGNING_SECRET: ${{ secrets.MCP_CONNECTION_ID_SIGNING_SECRET }}
         run: |
@@ -221,7 +177,6 @@ jobs:
           printf '%s' "$MCP_CONNECTION_ID_SIGNING_SECRET" | vercel env add MCP_CONNECTION_ID_SIGNING_SECRET production --force --yes --token="$VERCEL_TOKEN"
 
       - name: Sync production MCP codec secret
-        if: ${{ !inputs.dry_run }}
         env:
           MCP_CODEC_SECRET: ${{ secrets.MCP_CODEC_SECRET }}
         run: |
@@ -229,7 +184,6 @@ jobs:
           printf '%s' "$MCP_CODEC_SECRET" | vercel env add MCP_CODEC_SECRET production --force --yes --token="$VERCEL_TOKEN"
 
       - name: Sync production PixelLab service role
-        if: ${{ !inputs.dry_run }}
         env:
           SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
@@ -237,7 +191,6 @@ jobs:
           printf '%s' "$SERVICE_ROLE_KEY" | vercel env add SUPABASE_SERVICE_ROLE_KEY production --force --yes --token="$VERCEL_TOKEN"
 
       - name: Sync production Game Design System worker secret
-        if: ${{ !inputs.dry_run }}
         env:
           GAME_DESIGN_SYSTEM_WORKER_SECRET: ${{ secrets.GAME_DESIGN_SYSTEM_WORKER_SECRET }}
         run: |
@@ -245,7 +198,6 @@ jobs:
           printf '%s' "$GAME_DESIGN_SYSTEM_WORKER_SECRET" | vercel env add CRON_SECRET production --force --yes --token="$VERCEL_TOKEN"
 
       - name: Sync production Stripe Checkout secrets
-        if: ${{ !inputs.dry_run }}
         env:
           STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
           STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
@@ -257,7 +209,6 @@ jobs:
           if [ -n "$NEXT_PUBLIC_SITE_URL" ]; then sync_vercel_env NEXT_PUBLIC_SITE_URL "$NEXT_PUBLIC_SITE_URL"; fi
 
       - name: Sync production Keco Admin user id
-        if: ${{ !inputs.dry_run }}
         env:
           KECO_ADMIN_USER_ID: ${{ secrets.KECO_ADMIN_USER_ID }}
         run: |
@@ -269,7 +220,7 @@ jobs:
 
       - name: Pull Vercel Environment Information
         run: |
-          if [[ "${{ inputs.dry_run }}" == "true" ]]; then TARGET_ENV=preview; else TARGET_ENV=production; fi
+          TARGET_ENV=production
           echo "TARGET_ENV=$TARGET_ENV" >> "$GITHUB_ENV"
           vercel pull --yes --environment="$TARGET_ENV" --token="$VERCEL_TOKEN"
 
@@ -281,17 +232,12 @@ jobs:
           if ! grep -Eq '^STRIPE_WEBHOOK_SECRET=("[^"]+"|[^"[:space:]]+)$' "$ENV_FILE"; then echo "::error::STRIPE_WEBHOOK_SECRET is missing from $ENV_FILE"; exit 1; fi
 
       - name: Build release artifacts
-        run: |
-          if [[ "${{ inputs.dry_run }}" == "true" ]]; then
-            vercel build --token="$VERCEL_TOKEN"
-          else
-            vercel build --prod --token="$VERCEL_TOKEN"
-          fi
+        run: vercel build --prod --token="$VERCEL_TOKEN"
         env:
-          KECO_PRODUCT_VERSION: ${{ inputs.product_version }}
-          KECO_WEB_COMMIT: ${{ inputs.web_commit }}
-          KECO_DESKTOP_PROTOCOL_VERSION: ${{ inputs.desktop_protocol_version }}
-          KECO_RELEASE_ID: ${{ inputs.release_id }}
+          KECO_PRODUCT_VERSION: ${{ needs.validate.outputs.product-version }}
+          KECO_WEB_COMMIT: ${{ github.sha }}
+          KECO_DESKTOP_PROTOCOL_VERSION: ${{ needs.validate.outputs.desktop-protocol-version }}
+          KECO_RELEASE_ID: ${{ needs.validate.outputs.release-id }}
 
       - id: deploy
         name: Deploy release artifacts
@@ -302,11 +248,7 @@ jobs:
             --env KECO_DESKTOP_PROTOCOL_VERSION="$DESKTOP_PROTOCOL_VERSION"
             --env KECO_RELEASE_ID="$RELEASE_ID"
           )
-          if [[ "${{ inputs.dry_run }}" == "true" ]]; then
-            DEPLOYMENT_URL=$(vercel deploy --prebuilt --archive=tgz --token="$VERCEL_TOKEN" "${IDENTITY_ARGS[@]}")
-          else
-            DEPLOYMENT_URL=$(vercel deploy --prebuilt --archive=tgz --prod --token="$VERCEL_TOKEN" "${IDENTITY_ARGS[@]}")
-          fi
+          DEPLOYMENT_URL=$(vercel deploy --prebuilt --archive=tgz --prod --token="$VERCEL_TOKEN" "${IDENTITY_ARGS[@]}")
           echo "deployment-url=$DEPLOYMENT_URL" >> "$GITHUB_OUTPUT"
 
       - name: Verify immutable build identity
@@ -320,13 +262,13 @@ jobs:
                 if BUILD_INFO="$BODY" node --input-type=module <<'NODE'
           const actual = JSON.parse(process.env.BUILD_INFO);
           const expected = {
-            schemaVersion: 1,
+            schemaVersion: 2,
             productVersion: process.env.PRODUCT_VERSION,
             webCommit: process.env.WEB_COMMIT,
-            desktopProtocolVersion: Number(process.env.DESKTOP_PROTOCOL_VERSION),
-            releaseId: process.env.RELEASE_ID,
+            desktopProtocolVersion: Number(process.env.DESKTOP_PROTOCOL_VERSION) || null,
+            releaseId: process.env.RELEASE_ID || null,
           };
-          if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error('build identity does not match release inputs');
+          if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error('build identity does not match production inputs');
           NODE
           then return 0; fi
               fi
@@ -335,16 +277,20 @@ jobs:
             return 1
           }
           verify_identity "$DEPLOYMENT_URL"
-          if [[ "${{ inputs.dry_run }}" != "true" ]]; then verify_identity https://keco-studio-main.vercel.app; fi
+          verify_identity https://keco-studio-main.vercel.app
 
   deploy-mcp-function:
     runs-on: ubuntu-24.04
     needs: [validate, migrate-production, deploy]
-    if: ${{ !inputs.dry_run && needs.deploy.result == 'success' }}
+    if: |
+      always() &&
+      needs.validate.result == 'success' &&
+      (needs.migrate-production.result == 'success' || needs.migrate-production.result == 'skipped') &&
+      needs.deploy.result == 'success'
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: "${{ inputs.web_commit }}"
+          ref: "${{ github.sha }}"
       - uses: supabase/setup-cli@v1
         with:
           version: 2.105.0

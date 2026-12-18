@@ -10,7 +10,7 @@ export type ProductVersion = Readonly<{
   value: string;
 }>;
 
-export const releaseStatuses = ['reserved', 'desktop_ready', 'web_deployed', 'published', 'failed'] as const;
+export const releaseStatuses = ['reserved', 'desktop_ready', 'published', 'failed'] as const;
 export type ReleaseStatus = (typeof releaseStatuses)[number];
 
 const manifestSchema = z.object({
@@ -48,11 +48,19 @@ export function parseStableVersion(value: string): ProductVersion {
   return { major, minor, patch, value };
 }
 
-export function incrementPatch(value: ProductVersion): ProductVersion {
-  if (value.patch === Number.MAX_SAFE_INTEGER) {
-    throw new Error('Product version patch component cannot be incremented safely');
+export function parseStableReleaseTag(tag: string): ProductVersion {
+  if (!tag.startsWith('v')) throw new Error(`Release tag must start with v: ${tag}`);
+  return parseStableVersion(tag.slice(1));
+}
+
+export function compareStableVersions(left: string, right: string): -1 | 0 | 1 {
+  const a = parseStableVersion(left);
+  const b = parseStableVersion(right);
+  for (const field of ['major', 'minor', 'patch'] as const) {
+    if (a[field] < b[field]) return -1;
+    if (a[field] > b[field]) return 1;
   }
-  return parseStableVersion(`${value.major}.${value.minor}.${value.patch + 1}`);
+  return 0;
 }
 
 export function parseProductReleaseManifest(value: unknown): ProductReleaseManifest {
@@ -61,8 +69,7 @@ export function parseProductReleaseManifest(value: unknown): ProductReleaseManif
 
 const allowedTransitions: Readonly<Record<ReleaseStatus, readonly ReleaseStatus[]>> = {
   reserved: ['desktop_ready', 'failed'],
-  desktop_ready: ['web_deployed', 'failed'],
-  web_deployed: ['published', 'failed'],
+  desktop_ready: ['published', 'failed'],
   published: [],
   failed: ['reserved'],
 };
@@ -81,12 +88,4 @@ export function transitionProductReleaseManifest(
     status: nextStatus,
     publishedAt: nextStatus === 'published' ? transitionedAt : null,
   });
-}
-
-export function selectPendingCommits(firstParentCommits: readonly string[], lastPublishedWebCommit: string): string[] {
-  const publishedIndex = firstParentCommits.indexOf(lastPublishedWebCommit);
-  if (publishedIndex === -1) {
-    throw new Error(`Last published web commit is absent from first-parent history: ${lastPublishedWebCommit}`);
-  }
-  return firstParentCommits.slice(publishedIndex + 1);
 }

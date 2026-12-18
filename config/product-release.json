@@ -1,7 +1,5 @@
 {
   "schemaVersion": 1,
-  "initialBaselineVersion": "0.5.0",
-  "initialBaselineTag": "v0.5.0",
   "desktopRepository": "Keco-Studio/keco-desktop",
   "webRepository": "Keco-Studio/keco-studio"
 }

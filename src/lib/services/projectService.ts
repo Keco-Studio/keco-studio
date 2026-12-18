@@ -182,11 +182,20 @@ export async function listProjects(
 
   // SECURITY FIX: Only return projects where user is in project_collaborators
   // Access is determined ONLY by collaborator records, not ownership
-  const { data: collaboratorRecords, error: collaboratorError } = await supabase
+  const fetchCollaboratorRecords = () => supabase
     .from('project_collaborators')
     .select('project_id')
     .eq('user_id', resolvedUserId)
     .not('accepted_at', 'is', null);
+  let collaboratorResult = await fetchCollaboratorRecords();
+
+  if (collaboratorResult.error
+    && ['PGRST301', 'PGRST303'].includes(collaboratorResult.error.code ?? '')) {
+    const { error: refreshError } = await supabase.auth.refreshSession();
+    if (!refreshError) collaboratorResult = await fetchCollaboratorRecords();
+  }
+
+  const { data: collaboratorRecords, error: collaboratorError } = collaboratorResult;
 
   if (collaboratorError) {
     console.error('Error fetching collaborator projects:', collaboratorError);

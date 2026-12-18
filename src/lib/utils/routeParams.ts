@@ -19,8 +19,11 @@ export const SPECIAL_ROUTE_SEGMENTS = [
   'economy-simulator',
   'simulation-system',
   'script-system',
+  'storyboard-system',
   'create-map',
   'game-design-systems',
+  'system-designer',
+  'level-design',
   'keco-101',
   'design-upload',
   'mcp',
@@ -58,7 +61,7 @@ export function parseRouteParams(
   }
 
   // Product workspaces are never Studio project routes.
-  if (parts[0] === 'create-map' || parts[0] === 'game-design-systems' || parts[0] === 'keco-101') {
+  if (parts[0] === 'create-map' || parts[0] === 'game-design-systems' || parts[0] === 'system-designer' || parts[0] === 'level-design' || parts[0] === 'keco-101') {
     return {
       projectId: null,
       libraryId: null,
@@ -143,6 +146,20 @@ export function parseRouteParams(
       folderId: null,
       assetId: null,
       documentId,
+      isPredefinePage: false,
+      isLibraryPage: false,
+    };
+  }
+
+  // Storyboard routes carry project context; the following segment is a
+  // Storyboard file id, never a Studio library id.
+  if (parts[0] === 'storyboard-system') {
+    return {
+      projectId: isUuid(parts[1]) ? parts[1] : null,
+      libraryId: null,
+      folderId: null,
+      assetId: null,
+      documentId: null,
       isPredefinePage: false,
       isLibraryPage: false,
     };

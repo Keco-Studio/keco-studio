@@ -32,6 +32,7 @@ const IDS = {
   assetId: '10000000-0000-4000-8000-000000000006',
   generationId: '10000000-0000-4000-8000-000000000007',
   requestId: '10000000-0000-4000-8000-000000000008',
+  planVersionId: '10000000-0000-4000-8000-000000000009',
 };
 const fingerprint = 'a'.repeat(64);
 const plan = makeValidMapPlanV3();
@@ -108,6 +109,10 @@ function backend(): jest.Mocked<CreateMapMcpBackend> {
     releaseDraft: jest.fn(async () => undefined),
     updateDraft: jest.fn(async () => 1),
     readRevision: jest.fn(async () => ({ saveVersion: 0, plan })),
+    savePlanSnapshot: jest.fn(async () => ({
+      planVersionId: IDS.planVersionId,
+      saveVersion: 0,
+    })),
     prepareAssetPlan: jest.fn(async () => ({
       publishedRevisionId: IDS.revisionId,
       nextDraftRevisionId: IDS.nextRevisionId,
@@ -328,6 +333,86 @@ describe('Create Map MCP service', () => {
       assetId: IDS.assetId,
       attemptCount: 0,
     }));
+    expect(domain.invokeProvider).not.toHaveBeenCalled();
+  });
+
+  it('binds the latest autosaved draft to an exact Plan snapshot before generation', async () => {
+    const domain = backend();
+    domain.readRevision.mockResolvedValueOnce({ saveVersion: 3, plan });
+    domain.savePlanSnapshot.mockResolvedValueOnce({
+      planVersionId: IDS.planVersionId,
+      saveVersion: 3,
+    });
+    domain.readGeneration.mockResolvedValueOnce(generation({ saveVersion: 3 }));
+    const service = createMapMcpService({ userId: IDS.userId, supabase: {} as never }, {
+      backend: domain,
+      fingerprintPlan: () => fingerprint,
+      randomUUID: () => IDS.generationId,
+    });
+
+    await expect(service.prepareGeneration({
+      projectId: IDS.projectId,
+      mapId: IDS.mapId,
+      revisionId: IDS.revisionId,
+      saveVersion: 3,
+    })).resolves.toMatchObject({
+      assetId: IDS.assetId,
+      saveVersion: 3,
+    });
+
+    expect(domain.savePlanSnapshot).toHaveBeenCalledWith({
+      projectId: IDS.projectId,
+      mapId: IDS.mapId,
+      revisionId: IDS.revisionId,
+      saveVersion: 3,
+    });
+    expect(domain.prepareAssetPlan).toHaveBeenCalledWith(expect.objectContaining({
+      planVersionId: IDS.planVersionId,
+      revisionId: IDS.revisionId,
+      saveVersion: 3,
+    }));
+    expect(domain.savePlanSnapshot.mock.invocationCallOrder[0])
+      .toBeLessThan(domain.prepareAssetPlan.mock.invocationCallOrder[0]);
+  });
+
+  it('stops before generation preparation when the Plan snapshot CAS is stale', async () => {
+    const domain = backend();
+    domain.readRevision.mockResolvedValueOnce({ saveVersion: 3, plan });
+    domain.savePlanSnapshot.mockRejectedValueOnce({ code: 'save_conflict' });
+    const service = createMapMcpService({ userId: IDS.userId, supabase: {} as never }, {
+      backend: domain,
+      fingerprintPlan: () => fingerprint,
+      randomUUID: () => IDS.generationId,
+    });
+
+    await expect(service.prepareGeneration({
+      projectId: IDS.projectId,
+      mapId: IDS.mapId,
+      revisionId: IDS.revisionId,
+      saveVersion: 3,
+    })).rejects.toMatchObject({ code: 'MAP_REVISION_STALE' });
+
+    expect(domain.prepareAssetPlan).not.toHaveBeenCalled();
+    expect(domain.invokeProvider).not.toHaveBeenCalled();
+  });
+
+  it('maps a prepare-time snapshot CAS race to a stale revision', async () => {
+    const domain = backend();
+    domain.prepareAssetPlan.mockRejectedValueOnce({ code: 'KM412' });
+    const service = createMapMcpService({ userId: IDS.userId, supabase: {} as never }, {
+      backend: domain,
+      fingerprintPlan: () => fingerprint,
+      randomUUID: () => IDS.generationId,
+    });
+
+    await expect(service.prepareGeneration({
+      projectId: IDS.projectId,
+      mapId: IDS.mapId,
+      revisionId: IDS.revisionId,
+      saveVersion: 0,
+    })).rejects.toMatchObject({ code: 'MAP_REVISION_STALE' });
+
+    expect(domain.readGeneration).not.toHaveBeenCalled();
     expect(domain.invokeProvider).not.toHaveBeenCalled();
   });
 

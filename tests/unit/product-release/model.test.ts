@@ -2,15 +2,14 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import {
-  incrementPatch,
+  compareStableVersions,
   parseProductReleaseManifest,
+  parseStableReleaseTag,
   parseStableVersion,
-  selectPendingCommits,
   transitionProductReleaseManifest,
 } from '../../../scripts/product-release/model';
 
 const commits = {
-  baseline: '0000000000000000000000000000000000000000',
   first: '1111111111111111111111111111111111111111',
   second: '2222222222222222222222222222222222222222',
 };
@@ -32,14 +31,18 @@ function reservedManifest() {
 }
 
 describe('stable product versions', () => {
-  test('increments only the patch component', () => {
-    expect(incrementPatch(parseStableVersion('0.5.0'))).toEqual({
-      major: 0,
-      minor: 5,
-      patch: 1,
-      value: '0.5.1',
-    });
-    expect(incrementPatch(parseStableVersion('12.34.99')).value).toBe('12.34.100');
+  test('parses a stable release tag without its v prefix', () => {
+    expect(parseStableReleaseTag('v0.5.1').value).toBe('0.5.1');
+  });
+
+  test.each(['0.5.1', 'v0.5.1-beta.1', 'v01.5.1', 'release-0.5.1'])('rejects non-stable release tag %s', tag => {
+    expect(() => parseStableReleaseTag(tag)).toThrow();
+  });
+
+  test('compares stable versions by numeric components', () => {
+    expect(compareStableVersions('0.5.10', '0.5.9')).toBe(1);
+    expect(compareStableVersions('0.5.0', '0.5.0')).toBe(0);
+    expect(compareStableVersions('1.0.0', '2.0.0')).toBe(-1);
   });
 
   test.each(['v0.5.1', '0.5.1-beta.1', '0.5.1+build.2', '01.5.1', '0.5'])('rejects non-stable version %s', value => {
@@ -70,8 +73,7 @@ describe('product release manifest', () => {
   test('allows the release state machine and stamps publication', () => {
     const reserved = reservedManifest();
     const desktopReady = transitionProductReleaseManifest(reserved, 'desktop_ready', '2026-12-08T01:00:00.000Z');
-    const webDeployed = transitionProductReleaseManifest(desktopReady, 'web_deployed', '2026-12-08T02:00:00.000Z');
-    const published = transitionProductReleaseManifest(webDeployed, 'published', '2026-12-08T03:00:00.000Z');
+    const published = transitionProductReleaseManifest(desktopReady, 'published', '2026-12-08T03:00:00.000Z');
 
     expect(published.status).toBe('published');
     expect(published.publishedAt).toBe('2026-12-08T03:00:00.000Z');
@@ -87,27 +89,10 @@ describe('product release manifest', () => {
 
   test('rejects skipped and backwards transitions', () => {
     const reserved = reservedManifest();
-    expect(() => transitionProductReleaseManifest(reserved, 'web_deployed', '2026-12-08T01:00:00.000Z')).toThrow('transition');
+    expect(() => transitionProductReleaseManifest(reserved, 'published', '2026-12-08T01:00:00.000Z')).toThrow('transition');
 
     const desktopReady = transitionProductReleaseManifest(reserved, 'desktop_ready', '2026-12-08T01:00:00.000Z');
     expect(() => transitionProductReleaseManifest(desktopReady, 'reserved', '2026-12-08T02:00:00.000Z')).toThrow('transition');
-  });
-});
-
-describe('first-parent release queue', () => {
-  test('returns pending commits oldest first', () => {
-    expect(selectPendingCommits([commits.baseline, commits.first, commits.second], commits.baseline)).toEqual([
-      commits.first,
-      commits.second,
-    ]);
-  });
-
-  test('returns no work when the latest commit is already published', () => {
-    expect(selectPendingCommits([commits.baseline, commits.first], commits.first)).toEqual([]);
-  });
-
-  test('fails closed when the published commit is absent from first-parent history', () => {
-    expect(() => selectPendingCommits([commits.first, commits.second], commits.baseline)).toThrow('first-parent history');
   });
 });
 

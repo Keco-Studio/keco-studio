@@ -1,0 +1,13 @@
+.page { min-height: 100%; display: grid; place-items: center; padding: 40px; background: radial-gradient(circle at 70% 22%, #eef8ff 0, transparent 32%), #f7f9fc; color: #17233a; }
+.stage { position: relative; width: min(760px, 100%); padding: 54px 60px 48px; overflow: hidden; border: 1px solid #dae5ef; border-radius: 22px; background: rgba(255, 255, 255, .92); box-shadow: 0 28px 65px rgba(29, 62, 91, .10); }
+.frameRail { position: absolute; inset: 0 auto 0 0; display: grid; width: 24px; grid-template-rows: repeat(4, 1fr); gap: 7px; padding: 12px 5px; background: #16325d; }
+.frameRail i { border-radius: 2px; background: #9dd6fb; opacity: .82; }
+.eyebrow { color: #0b82d5; font: 700 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .12em; text-transform: uppercase; }
+.stage h1 { max-width: 600px; margin: 14px 0; color: #16325d; font: 700 clamp(32px, 5vw, 50px)/1.05 Archivo, Roboto, sans-serif; letter-spacing: -.035em; }
+.stage > p { max-width: 610px; margin: 0; color: #61738a; font: 16px/1.65 Roboto, sans-serif; }
+.steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; margin-top: 34px; overflow: hidden; border: 1px solid #dce7f0; border-radius: 12px; background: #dce7f0; }
+.steps span { display: grid; gap: 6px; min-height: 102px; padding: 18px; background: #fbfdff; }
+.steps b { color: #24425f; font-size: 13px; }
+.steps small { color: #7b8999; font-size: 11px; line-height: 1.45; }
+.projectId { display: block; margin-top: 22px; color: #9aa8b8; font: 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace; }
+@media (max-width: 720px) { .page { padding: 18px; } .stage { padding: 36px 28px 32px 46px; } .steps { grid-template-columns: 1fr; } }

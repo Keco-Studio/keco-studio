@@ -468,6 +468,84 @@ describe('Create Map browser service', () => {
     });
   });
 
+  it('saves an exact V3 Plan snapshot for the current draft version', async () => {
+    const rpc = jest.fn(async () => ({
+      data: [{
+        status: 'saved',
+        plan_version_id: '20000000-0000-4000-8000-000000000001',
+        plan_version_number: 4,
+        draft_save_version: 3,
+      }],
+      error: null,
+    }));
+
+    await expect(createMapService({ rpc } as never).savePlanV3({
+      mapId: 'map-v3',
+      revisionId: 'revision-v3',
+      revisionNumber: 2,
+      saveVersion: 3,
+    })).resolves.toEqual({
+      planVersionId: '20000000-0000-4000-8000-000000000001',
+      saveVersion: 3,
+    });
+    expect(rpc).toHaveBeenCalledWith('save_map_plan_v3', {
+      p_map_id: 'map-v3',
+      p_draft_revision_id: 'revision-v3',
+      p_expected_save_version: 3,
+    });
+  });
+
+  it.each([
+    [{ status: 'conflict', plan_version_id: null, draft_save_version: null }, 'save_conflict'],
+    [{ status: 'saved', plan_version_id: null, draft_save_version: 3 }, 'invalid_response'],
+    [{ status: 'saved', plan_version_id: 123, draft_save_version: 3 }, 'invalid_response'],
+    [{ status: 'saved', plan_version_id: 'not-a-uuid', draft_save_version: 3 }, 'invalid_response'],
+    [{ status: 'saved', plan_version_id: '20000000-0000-4000-8000-000000000001', draft_save_version: 3.5 }, 'invalid_response'],
+    [{ status: 'saved', plan_version_id: '20000000-0000-4000-8000-000000000001', draft_save_version: 4 }, 'save_conflict'],
+  ])('rejects an unusable V3 Plan snapshot response %#', async (row, code) => {
+    const rpc = jest.fn(async () => ({ data: [row], error: null }));
+
+    await expect(createMapService({ rpc } as never).savePlanV3({
+      mapId: 'map-v3',
+      revisionId: 'revision-v3',
+      revisionNumber: 2,
+      saveVersion: 3,
+    })).rejects.toMatchObject({ code });
+  });
+
+  it('binds V3 generation preparation to the selected Plan snapshot', async () => {
+    const rpc = jest.fn(async () => ({
+      data: [{
+        published_revision_id: 'revision-v3',
+        next_draft_revision_id: 'revision-v4',
+        asset_id: 'asset-v3',
+        asset_status: 'planned',
+      }],
+      error: null,
+    }));
+    const generationId = '10000000-0000-4000-8000-000000000003';
+    const planVersionId = '20000000-0000-4000-8000-000000000001';
+    const fingerprint = 'b'.repeat(64);
+
+    await createMapService({ rpc } as never).prepareGenerationV3({
+      mapId: 'map-v3',
+      revisionId: 'revision-v3',
+      saveVersion: 3,
+      generationId,
+      planFingerprint: fingerprint,
+      planVersionId,
+    });
+
+    expect(rpc).toHaveBeenCalledWith('prepare_map_generation_v3', {
+      p_map_id: 'map-v3',
+      p_revision_id: 'revision-v3',
+      p_expected_save_version: 3,
+      p_generation_id: generationId,
+      p_plan_fingerprint: fingerprint,
+      p_plan_version_id: planVersionId,
+    });
+  });
+
   it('preserves a sanitized PixelLab Edge error code and message', async () => {
     const invoke = jest.fn(async () => ({
       data: null,

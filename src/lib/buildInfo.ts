@@ -5,26 +5,32 @@ import { z } from 'zod';
 import { parseStableVersion } from '../../scripts/product-release/model';
 
 export type BuildInfo = Readonly<{
-  schemaVersion: 1;
+  schemaVersion: 2;
   productVersion: string;
   webCommit: string;
-  desktopProtocolVersion: number;
-  releaseId: string;
+  desktopProtocolVersion: number | null;
+  releaseId: string | null;
 }>;
 
 const productionIdentitySchema = z.object({
   productVersion: z.string().min(1),
   webCommit: z.string().regex(/^[0-9a-f]{40}$/),
-  desktopProtocolVersion: z.string().regex(/^[1-9]\d*$/).transform(Number).refine(Number.isSafeInteger),
-  releaseId: z.string().uuid(),
+  desktopProtocolVersion: z.preprocess(
+    value => value === undefined || value === '' || value === '0' ? null : value,
+    z.string().regex(/^[1-9]\d*$/).transform(Number).refine(Number.isSafeInteger).nullable(),
+  ),
+  releaseId: z.preprocess(
+    value => value === undefined || value === '' ? null : value,
+    z.string().uuid().nullable(),
+  ),
 }).strict();
 
 const developmentIdentity: BuildInfo = {
-  schemaVersion: 1,
+  schemaVersion: 2,
   productVersion: 'development',
   webCommit: 'development',
-  desktopProtocolVersion: 0,
-  releaseId: 'development',
+  desktopProtocolVersion: null,
+  releaseId: null,
 };
 
 export function readBuildInfo(environment: NodeJS.ProcessEnv = process.env): BuildInfo {
@@ -38,7 +44,7 @@ export function readBuildInfo(environment: NodeJS.ProcessEnv = process.env): Bui
   });
   const productVersion = parseStableVersion(identity.productVersion).value;
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     productVersion,
     webCommit: identity.webCommit,
     desktopProtocolVersion: identity.desktopProtocolVersion,

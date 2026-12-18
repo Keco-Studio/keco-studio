@@ -712,7 +712,7 @@ test.describe('Agent chat', () => {
     await page.getByTestId('agent-panel').getByRole('button', { name: 'Close Keco Agent' }).click();
 
     await rail.getByRole('button', { name: 'Design' }).click();
-    await rail.getByRole('button', { name: 'System' }).click();
+    await rail.getByRole('button', { name: 'System', exact: true }).click();
     await expect(page).toHaveURL(/game-design-systems/);
   });
 

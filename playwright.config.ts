@@ -34,6 +34,7 @@ process.env.CRON_SECRET = playwrightCronSecret;
 const playwrightStripeSecretKey = process.env.STRIPE_SECRET_KEY ?? 'sk_test_keco_playwright';
 const playwrightStripeWebhookSecret = 'whsec_keco_playwright_20260922';
 const playwrightPort = process.env.PLAYWRIGHT_PORT ?? '3000';
+const reuseConfiguredServer = process.env.PLAYWRIGHT_REUSE_EXISTING_SERVER === 'true';
 const playwrightBaseUrl = `http://localhost:${playwrightPort}`;
 const playwrightDistDir = process.env.PLAYWRIGHT_PORT ? '.next-playwright' : '.next';
 const configuredSupabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -42,6 +43,7 @@ const localMcpUrl = configuredSupabaseUrl
   ? `${new URL(configuredSupabaseUrl).origin}/functions/v1/mcp`
   : null;
 const playwrightMcpReadyPort = process.env.PLAYWRIGHT_MCP_READY_PORT ?? '54319';
+const useSystemChrome = process.env.PLAYWRIGHT_USE_SYSTEM_CHROME === '1';
 
 export default defineConfig({
   testDir: './tests',
@@ -70,6 +72,7 @@ export default defineConfig({
   use: {
     /* Base URL to use in actions like `await page.goto('')`. */
     baseURL: playwrightBaseUrl,
+    channel: useSystemChrome ? 'chrome' : undefined,
 
     /* Collect trace when retrying the failed test. See https://playwright.dev/docs/trace-viewer */
     trace: 'retain-on-failure', // Only keep traces for failed tests to save resources
@@ -130,7 +133,8 @@ export default defineConfig({
     {
       command: `node scripts/run-playwright-dev-server.mjs ${playwrightPort}`,
       url: playwrightBaseUrl,
-      reuseExistingServer: !process.env.CI && !process.env.PLAYWRIGHT_PORT,
+      reuseExistingServer: reuseConfiguredServer
+        || (!process.env.CI && !process.env.PLAYWRIGHT_PORT),
       gracefulShutdown: { signal: 'SIGTERM', timeout: 5_000 },
       env: {
         ...process.env,
