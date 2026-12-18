@@ -207,6 +207,7 @@ export async function generateStoryboardAction(
     const image = await dependencies.generateCharacterReference(
       candidate,
       action.characterId,
+      { projectId: storyboard.project_id, actorUserId: scope.actorUserId },
       scope.signal,
     );
     const path = `${scope.actorUserId}/${storyboard.project_id}/storyboards/${storyboard.id}/characters/${safePathSegment(action.characterId)}/${randomUUID()}.png`;
@@ -225,6 +226,7 @@ export async function generateStoryboardAction(
       candidate,
       action.shotId,
       action.brief,
+      { projectId: storyboard.project_id, actorUserId: scope.actorUserId },
       scope.signal,
     );
     const path = `${scope.actorUserId}/${storyboard.project_id}/storyboards/${storyboard.id}/shots/${safePathSegment(action.shotId)}/${randomUUID()}.png`;

@@ -47,7 +47,9 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
     : null;
   const assistantVisible = assistantOpen && assistantOpenKey === assistantContextKey;
   const hideSidebarForSimulation = pathname?.startsWith('/simulation-system') ?? false;
-  const hideSidebarForGameDesignSystems = pathname?.startsWith('/game-design-systems') ?? false;
+  const hideSidebarForGameDesignSystems = pathname?.startsWith('/gdd')
+    || pathname?.startsWith('/game-design-systems')
+    || false;
   const onSystemDesigner = isSystemDesignerPath(pathname);
   const onScriptSystem = isScriptSystemPath(pathname);
   const onStoryboardSystem = isStoryboardPath(pathname);

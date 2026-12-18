@@ -462,7 +462,7 @@ async function loginWithMockBackend(page: Page, backend: GameArtStyleMockBackend
     page.getByRole('button', { name: 'Login', exact: true }).click(),
   ]);
   await expect(page.getByTestId('user-menu')).toBeVisible({ timeout: 15_000 });
-  await page.goto('/game-design-systems');
+  await page.goto('/gdd');
   await expect(page.getByRole('heading', { name: MOCK_TITLE, exact: true })).toBeVisible();
 }
 
@@ -860,8 +860,8 @@ test.describe('Game Design System real workflow', () => {
     await login.login(owner);
     await login.expectLoginSuccess();
 
-    await page.goto('/game-design-systems');
-    await expect(page.getByRole('button', { name: 'System', exact: true })).toHaveAttribute('aria-current', 'page');
+    await page.goto('/gdd');
+    await expect(page.getByRole('button', { name: 'GDD', exact: true })).toHaveAttribute('aria-current', 'page');
     await expect(page.getByRole('tab', { name: /My Systems/ })).toBeVisible();
     await page.getByRole('tab', { name: /Official/ }).click();
     // Local environments may contain official systems; this flow owns only its temporary user data.
@@ -875,11 +875,11 @@ test.describe('Game Design System real workflow', () => {
     await expectNoDocumentOverflow(page);
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(page.getByRole('button', { name: 'System', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'GDD', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Show system library' })).toBeVisible();
     await page.getByRole('button', { name: 'Show system library' }).click();
     await expect(page.getByRole('complementary', { name: 'Game Design System library' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'System', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'GDD', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Close system library' }).click({ position: { x: 320, y: 20 } });
     await expectNoDocumentOverflow(page);
   });
@@ -961,7 +961,7 @@ test.describe('Game Design System real workflow', () => {
     await login.login(owner);
     await login.expectLoginSuccess();
 
-    await page.goto('/game-design-systems');
+    await page.goto('/gdd');
     await expect(page.getByRole('heading', { name: 'Game Design System', exact: true })).toBeVisible();
     await page.getByRole('tab', { name: /Official/ }).click();
     await expect(page.getByRole('tab', { name: /Official/ })).toHaveAttribute('aria-selected', 'true');
@@ -1241,7 +1241,7 @@ test.describe('Game Design System real workflow', () => {
     expect(legacyResponse.ok(), await legacyResponse.text()).toBe(true);
     const legacyPayload = await legacyResponse.json() as { system: { id: string } };
     legacySystemId = legacyPayload.system.id;
-    await page.goto(`/game-design-systems?systemId=${encodeURIComponent(legacySystemId)}`);
+    await page.goto(`/gdd?systemId=${encodeURIComponent(legacySystemId)}`);
     await expect(page.getByRole('heading', { name: legacyTitle, exact: true })).toBeVisible();
     await page.getByRole('tab', { name: 'Art Style' }).click();
     await expect(page.getByText('No art style specified', { exact: true })).toBeVisible();
@@ -1308,7 +1308,7 @@ test.describe('Game Design System real workflow', () => {
       });
     });
 
-    await page.goto('/game-design-systems/create');
+    await page.goto('/gdd/create');
     await page.getByLabel('System name').fill('Retry state rules');
     await page.getByRole('button', { name: 'RPG', exact: true }).click();
     await page.getByRole('button', { name: 'Continue to art style' }).click();

@@ -33,8 +33,8 @@ describe('global assistant route coverage', () => {
     [`/script-system/${PROJECT}/script/${LIBRARY}`, 'script', PROJECT],
     ['/create-map', 'create-map', PROJECT],
     ['/create-map/history', 'create-map', PROJECT],
-    ['/game-design-systems', 'game-design-systems', undefined],
-    ['/game-design-systems/create', 'game-design-systems', undefined],
+    ['/gdd', 'game-design-systems', undefined],
+    ['/gdd/create', 'game-design-systems', undefined],
   ])('maps %s to %s workspace', (path, workspace, projectId) => {
     expect(deriveAgentWorkspaceContext(path, navigation, {
       projectId: PROJECT, projectName: 'Map hint',
@@ -51,7 +51,7 @@ describe('global assistant route coverage', () => {
     expect(deriveAgentWorkspaceContext('/create-map', navigation, null)).toEqual({
       workspace: 'create-map', projectId: undefined, projectName: undefined,
     });
-    expect(deriveAgentWorkspaceContext('/game-design-systems/create', navigation, null))
+    expect(deriveAgentWorkspaceContext('/gdd/create', navigation, null))
       .toEqual({ workspace: 'game-design-systems' });
   });
 

@@ -26,6 +26,44 @@ function mcpResponse(result: unknown): Response {
   });
 }
 
+Deno.test("generates a bounded Storyboard image through PixelLab PixFlux", async () => {
+  const requests: Array<{ url: string; init?: RequestInit }> = [];
+  const client = new PixelLabCharacterClient("token", async (url, init) => {
+    requests.push({ url: String(url), init });
+    return Response.json({ image: { base64: "iVBORw0KGgoAAA==" } });
+  });
+  const candidate = client as unknown as {
+    generateImage?: (input: {
+      description: string;
+      width: number;
+      height: number;
+      noBackground: boolean;
+    }) => Promise<{ base64: string }>;
+  };
+
+  assertEquals(typeof candidate.generateImage, "function");
+  const result = await candidate.generateImage!({
+    description: "A courier in a blue raincoat",
+    width: 48,
+    height: 80,
+    noBackground: true,
+  });
+
+  assertEquals(result, { base64: "iVBORw0KGgoAAA==" });
+  assertEquals(requests.length, 1);
+  assertEquals(requests[0].url, "https://api.pixellab.ai/v1/generate-image-pixflux");
+  assertEquals(requests[0].init?.method, "POST");
+  assertEquals(requests[0].init?.headers, {
+    authorization: "Bearer token",
+    "content-type": "application/json",
+  });
+  assertEquals(JSON.parse(String(requests[0].init?.body)), {
+    description: "A courier in a blue raincoat",
+    image_size: { width: 48, height: 80 },
+    no_background: true,
+  });
+});
+
 Deno.test("discovers exact character and V3 animation tools with get_character polling", async () => {
   const tools = [
     tool("create_character", {

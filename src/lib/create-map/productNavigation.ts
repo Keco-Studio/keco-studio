@@ -37,7 +37,8 @@ function isSimulationPath(pathname: string | null): boolean {
 }
 
 function isGameDesignSystemPath(pathname: string | null): boolean {
-  return (pathname ?? '').startsWith('/game-design-systems');
+  return (pathname ?? '').startsWith('/gdd')
+    || (pathname ?? '').startsWith('/game-design-systems');
 }
 
 function isKecoAdminPath(pathname: string | null): boolean {
@@ -154,7 +155,7 @@ export function getProductNavigationDestination(
     const projectId = activeProjectId ?? preferences.storyboardProjectId;
     return projectId ? `/storyboard-system/${projectId}` : '/storyboard-system';
   }
-  if (item === 'gameDesignSystem') return '/game-design-systems';
+  if (item === 'gameDesignSystem') return '/gdd';
   if (item === 'systemDesigner') return '/system-designer';
   if (item === 'keco101') return '/keco-101';
   if (item === 'kecoAdmin') return '/keco-admin';

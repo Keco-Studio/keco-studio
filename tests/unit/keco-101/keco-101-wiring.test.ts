@@ -56,7 +56,7 @@ describe('Keco 101 product navigation', () => {
     const keco101 = source.indexOf('aria-label="Keco 101"');
     const library = source.indexOf('aria-label="Library"');
     const design = source.indexOf('<DesignSection');
-    const gameDesignSystem = source.indexOf('aria-label="System"');
+    const gameDesignSystem = source.indexOf('aria-label="GDD"');
     expect(keco101).toBeGreaterThan(-1);
     expect(library).toBeGreaterThan(keco101);
     expect(design).toBeGreaterThan(library);

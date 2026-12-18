@@ -9,6 +9,15 @@ const nextConfig = {
   allowedDevOrigins: ['127.0.0.1'],
   transpilePackages: ['@keco/battle-core', '@keco/battle-engine'],
   reactStrictMode: true,
+  async redirects() {
+    return [
+      {
+        source: '/game-design-systems/:path*',
+        destination: '/gdd/:path*',
+        permanent: false,
+      },
+    ];
+  },
   // The headless codec loads these through the same native ESM dependency graph.
   serverExternalPackages: [
     '@mdxeditor/editor',

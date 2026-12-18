@@ -159,7 +159,7 @@ describe('ScriptSplitView plot selection', () => {
     expect(markup).toContain('VISIBLE_SCENE_CONTENT');
   });
 
-  it('preserves plot headings but discards edges absent from the current Script', () => {
+  it('prefers the persisted plot graph over row-derived branch edges', () => {
     const markup = renderToStaticMarkup(
       <ScriptSplitView
         libraryId="lib"
@@ -180,7 +180,7 @@ describe('ScriptSplitView plot selection', () => {
     expect(markup).not.toContain('FIRST_PLOT_CONTENT');
     expect(markup).toContain('Suspense intro');
     expect(markup).toContain('Careful route');
-    expect(markup).not.toContain('East guest room');
+    expect(markup).toContain('East guest room');
   });
 
   it('shows filled choices at the bottom of a plot node without a Restart toolbar', () => {
@@ -300,7 +300,7 @@ describe('ScriptSplitView plot selection', () => {
     expect(markup).not.toContain('Generate Animation');
   });
 
-  it('renders inline flow editing controls when a project context is available', () => {
+  it('keeps the branch structure read-only when a project context is available', () => {
     const markup = renderToStaticMarkup(
       <ScriptSplitView
         projectId="project-1"
@@ -316,7 +316,8 @@ describe('ScriptSplitView plot selection', () => {
       />,
     );
 
-    expect(markup).toContain('role="status"');
+    expect(markup).toContain('aria-label="Script flow chart"');
+    expect(markup).not.toContain('role="status"');
   });
 
 });

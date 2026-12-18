@@ -129,7 +129,7 @@ describe('Storyboard import service', () => {
             id: 'kept-shot',
             sourceRowId: 'a',
             dialogue: 'New line',
-            durationSeconds: 8,
+            durationSeconds: 3,
             artwork: { path: 'storyboards/old.png', mimeType: 'image/png' },
           },
           expect.objectContaining({ sourceRowId: 'b' }),

@@ -16,6 +16,14 @@ function safeFilename(name: string) {
   return name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').trim() || 'Storyboard';
 }
 
+function contentDisposition(name: string) {
+  const safe = safeFilename(name);
+  const fallback = /^[\x20-\x7e]+$/.test(safe) ? safe : 'Storyboard';
+  const encoded = encodeURIComponent(`${safe}.html`).replace(/[!'()*]/g, (character) =>
+    `%${character.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `attachment; filename="${fallback}.html"; filename*=UTF-8''${encoded}`;
+}
+
 export const GET = withAuth(async function GET(
   request: NextRequest,
   { params }: Context,
@@ -24,11 +32,37 @@ export const GET = withAuth(async function GET(
   try {
     const storyboardId = uuid.parse((await params).storyboardId);
     const storyboard = await getStoryboard(supabase, storyboardId);
+    const characterIdResult = z.string().min(1).max(200).optional().safeParse(
+      request.nextUrl.searchParams.get('characterId') ?? undefined,
+    );
     const shotIdResult = z.string().min(1).max(200).optional().safeParse(
       request.nextUrl.searchParams.get('shotId') ?? undefined,
     );
-    if (!shotIdResult.success) {
-      return NextResponse.json({ error: 'Invalid shot id' }, { status: 400 });
+    if (!shotIdResult.success || !characterIdResult.success
+      || (shotIdResult.data && characterIdResult.data)) {
+      return NextResponse.json({ error: 'Invalid media selection' }, { status: 400 });
+    }
+    const characterId = characterIdResult.data;
+    if (characterId) {
+      const character = storyboard.content.characters.find((item) => item.id === characterId);
+      if (!character?.reference) {
+        return NextResponse.json({ error: 'Character reference not found' }, { status: 404 });
+      }
+      const expectedPath = `/${storyboard.project_id}/storyboards/${storyboard.id}/`;
+      const path = character.reference.path;
+      if (path.includes('..') || !path.includes(expectedPath)) {
+        return NextResponse.json({ error: 'Storyboard contains an invalid media reference' }, { status: 422 });
+      }
+      const { data, error } = await supabase.storage.from('project-assets').download(path);
+      if (error || !data) {
+        return NextResponse.json({ error: 'The character reference is unavailable' }, { status: 502 });
+      }
+      return new NextResponse(new Uint8Array(await data.arrayBuffer()), {
+        headers: {
+          'content-type': character.reference.mimeType,
+          'cache-control': 'private, no-store',
+        },
+      });
     }
     const shotId = shotIdResult.data;
     const selectedShot = shotId
@@ -70,7 +104,7 @@ export const GET = withAuth(async function GET(
     return new NextResponse(html, {
       headers: {
         'content-type': 'text/html; charset=utf-8',
-        'content-disposition': `attachment; filename="${safeFilename(storyboard.name)}.html"`,
+        'content-disposition': contentDisposition(storyboard.name),
         'cache-control': 'private, no-store',
       },
     });

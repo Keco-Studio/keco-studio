@@ -4,6 +4,7 @@ import type { EdgeAiUsageAttempt, EdgeAiUsageContext, EdgeAiUsageRecorder } from
 
 const MCP_URL = "https://api.pixellab.ai/mcp";
 const API_URL = "https://api.pixellab.ai/v2";
+const PIXFLUX_URL = "https://api.pixellab.ai/v1/generate-image-pixflux";
 const CAPABILITY_DISCOVERY_ATTEMPTS = 3;
 const CAPABILITY_DISCOVERY_RETRY_MS = [150, 450];
 const BACKGROUND_JOB_ATTEMPTS = 3;
@@ -204,6 +205,45 @@ export class PixelLabCharacterClient {
     }, (payload) => payload.result && typeof payload.result === "object" && !Array.isArray(payload.result)
       ? payload.result as Record<string, unknown>
       : undefined);
+  }
+  async generateImage(input: {
+    description: string;
+    width: number;
+    height: number;
+    noBackground: boolean;
+  }): Promise<{ base64: string }> {
+    return this.tracked("storyboard_image", async () => {
+      let response: Response;
+      try {
+        response = await this.fetcher(PIXFLUX_URL, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${this.token}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({
+            description: input.description,
+            image_size: { width: input.width, height: input.height },
+            no_background: input.noBackground,
+          }),
+        });
+      } catch {
+        throw new PixelLabCharacterTransportError();
+      }
+      if (response.status === 401 || response.status === 403) {
+        throw new PixelLabCharacterError("pixellab_not_configured", "PixelLab authentication failed");
+      }
+      if (response.status === 402) throw new PixelLabCharacterError("pixellab_quota_exceeded");
+      if (response.status === 429) throw new PixelLabCharacterError("pixellab_rate_limited");
+      if (!response.ok) throw new PixelLabCharacterError("pixellab_upstream");
+      try {
+        const payload = await response.json() as { image?: { base64?: unknown } };
+        if (typeof payload.image?.base64 !== "string") throw new Error();
+        return { base64: payload.image.base64 };
+      } catch {
+        throw new PixelLabCharacterError("pixellab_invalid_response");
+      }
+    }, () => ({}));
   }
   async listTools(): Promise<Record<string, unknown>[]> {
     let payload: Record<string, unknown> | undefined;

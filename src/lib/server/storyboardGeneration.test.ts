@@ -184,7 +184,7 @@ describe('Storyboard-owned generation', () => {
     expect(content.shots[0].artwork).toEqual({ path: 'old/door.png', mimeType: 'image/png' });
   });
 
-  it('applies generated directions without changing dialogue or branch data', async () => {
+  it('normalizes legacy generated directions to the fixed presentation without changing dialogue or branch data', async () => {
     const dependencies = setup();
     dependencies.generateDirections.mockResolvedValue([
       { id: 'door', cameraMovement: 'push-in', durationSeconds: 6, effects: ['camera-shake'] },
@@ -204,9 +204,9 @@ describe('Storyboard-owned generation', () => {
     expect(dependencies.saveStoryboard.mock.calls[0][1].content.shots[0]).toMatchObject({
       dialogue: 'A letter for you.',
       branches: [],
-      cameraMovement: 'push-in',
-      durationSeconds: 6,
-      effects: ['camera-shake'],
+      cameraMovement: 'static',
+      durationSeconds: 3,
+      effects: ['fade-in'],
     });
   });
 });

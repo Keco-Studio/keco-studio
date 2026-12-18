@@ -2,7 +2,7 @@ import { createTemplateSnapshot } from './templates';
 import { parseStoryboardContent } from './schema';
 
 describe('Storyboard template snapshots', () => {
-  it('removes source identity and generated media while preserving shot direction', () => {
+  it('removes source identity and generated media while applying fixed shot presentation', () => {
     const content = parseStoryboardContent({
       version: 1,
       name: 'Original',
@@ -18,7 +18,7 @@ describe('Storyboard template snapshots', () => {
       }],
       shots: [{
         id: 'shot', sourceRowId: 'row', scene: 'Hall', speaker: 'A', dialogue: 'Hi',
-        durationSeconds: 6, cameraMovement: 'pan-left', effects: ['fade-in'], branches: [],
+        durationSeconds: 3, cameraMovement: 'static', effects: ['fade-in'], branches: [],
         artwork: { path: 'shot.png', mimeType: 'image/png' },
       }],
     });
@@ -29,7 +29,7 @@ describe('Storyboard template snapshots', () => {
       name: 'Door template',
       source: null,
       characters: [{ id: 'a', name: 'A', appearance: 'Blue coat' }],
-      shots: [{ durationSeconds: 6, cameraMovement: 'pan-left', effects: ['fade-in'] }],
+      shots: [{ durationSeconds: 3, cameraMovement: 'static', effects: ['fade-in'] }],
     });
     expect(snapshot.characters[0].reference).toBeUndefined();
     expect(snapshot.shots[0].artwork).toBeUndefined();

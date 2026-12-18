@@ -136,18 +136,13 @@ test.describe('independent Storyboard workspace', () => {
     await loginAs(page, fixture.owner);
     await page.goto(`/storyboard-system/${fixture.projectId}`, { waitUntil: 'domcontentloaded' });
 
-    await page.getByRole('button', { name: 'New storyboard' }).click();
+    await page.getByLabel('Saved Script').selectOption({ label: fixture.libraryName });
+    await expect(page.getByText('Welcome to the city.')).toBeVisible();
     await page.getByLabel('Storyboard name').fill('Opening board');
     await page.getByLabel('Storyboard folder').selectOption(fixture.folderId);
-    await page.getByRole('button', { name: 'Create storyboard' }).click();
+    await page.getByRole('button', { name: 'Import Script' }).click();
     await expect(page.getByRole('heading', { name: 'Opening board' })).toBeVisible();
     await expect(page.getByRole('tab')).toHaveCount(3);
-
-    await page.getByRole('button', { name: 'Choose Script source' }).click();
-    await page.getByLabel('Saved Script').selectOption({ label: fixture.libraryName });
-    await page.getByRole('button', { name: 'Import saved Script' }).click();
-    await expect(page.getByRole('dialog', { name: 'Confirm Storyboard update' })).toBeVisible();
-    await page.getByRole('button', { name: 'Update Storyboard' }).click();
     await expect(page.getByText('Welcome to the city.')).toBeVisible();
 
     await page.getByRole('tab', { name: 'Shot Script' }).click();

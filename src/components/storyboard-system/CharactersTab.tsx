@@ -10,6 +10,9 @@ export function CharactersTab({
   onGenerate,
   onGenerateMissing,
   busyKey,
+  storyboardId,
+  revision,
+  generationError,
   onContinue,
 }: {
   content: StoryboardContent;
@@ -17,6 +20,9 @@ export function CharactersTab({
   onGenerate: (characterId: string) => void;
   onGenerateMissing: (characterIds: string[]) => void;
   busyKey: string;
+  storyboardId: string;
+  revision: number;
+  generationError: string;
   onContinue: () => void;
 }) {
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -57,12 +63,13 @@ export function CharactersTab({
     <section className={styles.tabPanel} role="tabpanel" aria-label="Characters panel">
       <header className={styles.sectionHeader}>
         <div><span className={styles.kicker}>Shared visual cast</span><h2>Characters</h2></div>
-        <p>Every scene in this Storyboard reuses these character references.</p>
+        <p>Character names and available descriptions are brought in automatically from the parsed Script. Add art or refine the profiles here.</p>
       </header>
       <div className={styles.actionBar}>
         <button type="button" onClick={() => { setAdding(true); setEditingId(null); setName(''); setAppearance(''); }}>Add character</button>
         <button type="button" disabled={!missing.length || Boolean(busyKey)} onClick={() => onGenerateMissing(missing.map((character) => character.id))}>Generate missing references ({missing.length})</button>
       </div>
+      {generationError ? <p className={styles.generationError} role="alert">{generationError}</p> : null}
       {adding ? (
         <div className={styles.profileEditor}>
           <label>Name<input value={name} onChange={(event) => setName(event.target.value)} /></label>
@@ -76,7 +83,14 @@ export function CharactersTab({
           return (
             <article key={character.id}>
               <div className={styles.portrait}>
-                {character.reference ? <span className={styles.ready}>Reference ready</span> : <span>No reference art yet</span>}
+                {character.reference ? (
+                  // Private Storyboard media is served by the authenticated export endpoint.
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={`/api/storyboards/${storyboardId}/export?characterId=${encodeURIComponent(character.id)}&revision=${revision}`}
+                    alt={`${character.name} reference`}
+                  />
+                ) : <span>No reference art yet</span>}
               </div>
               {editing ? (
                 <div className={styles.profileEditor}>

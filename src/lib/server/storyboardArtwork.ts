@@ -2,7 +2,7 @@ import 'server-only';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { completeLlm } from '@/lib/agent/llm-client';
-import { outboundFetch } from '@/lib/agent/outbound-http';
+import { getSupabaseServiceRoleClient } from '@/lib/server/supabaseServiceRole';
 import {
   storyboardCharacterProfileInput,
   storyboardCharacterProfilePrompt,
@@ -40,29 +40,26 @@ function stableCharacterId(name: string) {
 async function pixelImage(
   description: string,
   size: { width: number; height: number },
+  scope: { projectId: string; actorUserId: string },
   signal: AbortSignal,
 ): Promise<GeneratedStoryboardImage> {
-  const token = process.env.PIXELLAB_API_TOKEN ?? process.env.PIXELLAB_API_KEY;
-  if (!token) throw new Error('Configure PixelLab to generate Storyboard artwork');
-  const response = await outboundFetch('https://api.pixellab.ai/v1/generate-image-pixflux', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
+  if (signal.aborted) throw new DOMException('Generation aborted', 'AbortError');
+  const { data, error } = await getSupabaseServiceRoleClient().functions.invoke('pixellab-character', {
+    body: {
+      operation: 'storyboard_image',
+      projectId: scope.projectId,
+      actorUserId: scope.actorUserId,
       description,
-      image_size: size,
-      no_background: size.width < 100,
-    }),
-    signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)]),
+      width: size.width,
+      height: size.height,
+      noBackground: size.width < 100,
+    },
   });
-  if (!response.ok) {
-    await response.body?.cancel();
-    throw new Error(`PixelLab returned HTTP ${response.status}`);
-  }
-  const payload = await response.json() as { image?: { base64?: string } };
-  const base64 = payload.image?.base64?.replace(/^data:image\/png;base64,/, '');
+  if (error) throw new Error('PixelLab image generation is temporarily unavailable');
+  const payload = data as { image?: { base64?: unknown } } | null;
+  const base64 = typeof payload?.image?.base64 === 'string'
+    ? payload.image.base64.replace(/^data:image\/png;base64,/, '')
+    : '';
   if (!base64?.startsWith('iVBORw0KGgo') || base64.length > 1_499_900) {
     throw new Error('PixelLab returned an invalid PNG');
   }
@@ -103,11 +100,13 @@ export async function generateCharacterProfiles(
 export async function generateCharacterReference(
   content: StoryboardContent,
   characterId: string,
+  scope: { projectId: string; actorUserId: string },
   signal: AbortSignal,
 ) {
   return pixelImage(
     storyboardCharacterReferencePrompt(content, characterId),
     { width: 48, height: 80 },
+    scope,
     signal,
   );
 }
@@ -116,6 +115,7 @@ export async function generateShotArtwork(
   content: StoryboardContent,
   shotId: string,
   brief: string,
+  scope: { projectId: string; actorUserId: string },
   signal: AbortSignal,
 ) {
   const shot = content.shots.find((item) => item.id === shotId);
@@ -127,6 +127,7 @@ export async function generateShotArtwork(
     image: await pixelImage(
       storyboardShotArtworkPrompt(content, shot, brief),
       { width: 192, height: 112 },
+      scope,
       signal,
     ),
     visibleCharacterIds,

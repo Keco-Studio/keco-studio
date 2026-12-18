@@ -142,7 +142,7 @@ describe('LeftNav wiring', () => {
       'Level Design',
       'Storyboard',
       'Map',
-      'System',
+      'GDD',
       'System Designer',
     ]);
     expect(markup).toContain('aria-label="Map" aria-current="page"');

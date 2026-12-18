@@ -57,7 +57,7 @@ describe('Level Design product navigation', () => {
       'Level Design',
       'Storyboard',
       'Map',
-      'System',
+      'GDD',
       'System Designer',
     ]);
   });

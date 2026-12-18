@@ -45,7 +45,7 @@ it('keeps closed mounts, existing-history restoration and route changes at zero 
     />
   </QueryClientProvider>;
   const view = render(tree());
-  for (const pathname of ['/projects', '/create-map', '/game-design-systems', '/script-system', '/11111111-1111-4111-8111-111111111111', '/projects']) {
+  for (const pathname of ['/projects', '/create-map', '/gdd', '/script-system', '/11111111-1111-4111-8111-111111111111', '/projects']) {
     mockPathname = pathname;
     await act(async () => { view.rerender(tree()); });
     expect(view.queryAllByTestId('agent-launcher')).toHaveLength(0);
