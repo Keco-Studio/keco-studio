@@ -33,7 +33,7 @@ test.describe('Script flow tree on local Supabase', () => {
     await page.goto(`/script-system/${fx.projectId}/script/${fx.libraryId}`);
     const branchStructure = page.getByRole('complementary', { name: 'Branch Structure' });
     await expect(branchStructure).toBeVisible();
-    await expect(branchStructure.getByText('Opening', { exact: true })).toBeVisible();
+    await expect(branchStructure.locator('[data-flow-node-id="Opening"]')).toBeVisible();
     const endpoint = `/api/script-flow/${fx.projectId}/${fx.libraryId}`;
     const loaded = await page.request.get(endpoint);
     expect(loaded.status()).toBe(200);

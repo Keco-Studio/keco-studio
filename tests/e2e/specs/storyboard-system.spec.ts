@@ -151,6 +151,8 @@ test.describe('independent Storyboard workspace', () => {
     await expect(page.getByRole('textbox', { name: 'Scene', exact: true })).toHaveValue('Rainy station');
 
     await page.getByRole('button', { name: 'Full preview' }).click();
+    await expect(page.getByRole('alertdialog', { name: 'Character artwork needed' })).toBeVisible();
+    await page.getByRole('button', { name: 'Continue anyway' }).click();
     const player = page.frameLocator('iframe[title="Playable Storyboard"]');
     await expect(player.getByText('Welcome to the city.')).toBeVisible();
     await expect(player.getByRole('button', { name: 'Continue' })).toBeVisible({ timeout: 10_000 });
