@@ -266,7 +266,7 @@ describe('official Skill packaging contracts', () => {
       expect(() => invokeContract('validateRegistry', registry)).not.toThrow();
       expect(registry.sequence).toBe(7);
       expect(registry.generatedAt).toBe('2026-12-15T22:40:00.000Z');
-      expect(registry.skills).toHaveLength(14);
+      expect(registry.skills).toHaveLength(16);
       expect(registry.skills.map(({ id }) => id)).toEqual(metadata.skills.map(({ id }) => id).sort());
 
       for (const entry of registry.skills) {
@@ -714,7 +714,7 @@ describe('official Skill packaging contracts', () => {
           const stagingName = readdirSync(root).find((name) => name.startsWith('.output.tmp-'));
           if (!stagingName) return;
           const staging = path.join(root, stagingName);
-          if (readdirSync(staging).length !== 30
+          if (readdirSync(staging).length !== 34
             || !/renameat2\(/u.test(readFileSync(trace, 'utf8'))) return;
           renameSync(staging, displacedStaging);
           mkdirSync(staging, { mode: 0o700 });

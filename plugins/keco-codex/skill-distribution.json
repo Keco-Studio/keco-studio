@@ -10,6 +10,14 @@
       "sharedReferences": [{ "source": "references/interaction-contract.md", "destination": "references/shared/interaction-contract.md", "replace": { "from": "../../references/interaction-contract.md", "to": "references/shared/interaction-contract.md" } }]
     },
     {
+      "id": "keco-convert-document-to-script",
+      "version": "1.0.0",
+      "description": "Convert Keco project documents into Script text for Dialogue and Flow Chart editing.",
+      "requiredMcp": ["keco"],
+      "permissions": ["prompt:inject", "mcp:keco:read", "mcp:keco:write"],
+      "sharedReferences": [{ "source": "references/interaction-contract.md", "destination": "references/shared/interaction-contract.md", "replace": { "from": "../../references/interaction-contract.md", "to": "references/shared/interaction-contract.md" } }]
+    },
+    {
       "id": "keco-create-character-animation",
       "version": "1.0.0",
       "description": "Create Keco PixelLab character and animation assets.",
@@ -116,6 +124,14 @@
         { "source": "references/gds-map-mcp-contract.md", "destination": "references/shared/gds-map-mcp-contract.md", "replace": { "from": "../../references/gds-map-mcp-contract.md", "to": "references/shared/gds-map-mcp-contract.md" } },
         { "source": "references/interaction-contract.md", "destination": "references/shared/interaction-contract.md", "replace": { "from": "../../references/interaction-contract.md", "to": "references/shared/interaction-contract.md" } }
       ]
+    },
+    {
+      "id": "keco-stage-script-scene",
+      "version": "1.0.0",
+      "description": "Create character references and generate branch-aware Keco Conversation shots.",
+      "requiredMcp": ["keco"],
+      "permissions": ["prompt:inject", "mcp:keco:read", "mcp:keco:write"],
+      "sharedReferences": []
     },
     {
       "id": "pixellab-map-assets",

@@ -16,7 +16,7 @@ const FLAGS = new Set(['--sequence', '--base-url', '--key-file', '--output']);
 const MAX_KEY_BYTES = 64 * 1024;
 const MAX_REGISTRY_BYTES = 4 * 1024 * 1024;
 const MAX_REGISTRY_ENTRIES = 1000;
-const OFFICIAL_SKILL_COUNT = 14;
+const OFFICIAL_SKILL_COUNT = 16;
 const TRUSTED_MV = '/usr/bin/mv';
 const repositoryRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 

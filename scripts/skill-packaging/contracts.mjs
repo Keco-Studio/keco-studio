@@ -4,11 +4,12 @@ export const KNOWN_PERMISSIONS = Object.freeze([
 export const KNOWN_MCP_SERVERS = Object.freeze(['keco']);
 export const SKILL_ID = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
 const OFFICIAL_SKILL_IDS = new Set([
-  'keco-build-tables-from-document', 'keco-create-character-animation', 'keco-create-map',
+  'keco-build-tables-from-document', 'keco-convert-document-to-script',
+  'keco-create-character-animation', 'keco-create-map',
   'keco-develop-godot-slice-v2', 'keco-evaluate-game', 'keco-evaluate-gdd',
   'keco-godot-slice-assets', 'keco-godot-slice-delivery', 'keco-godot-slice-implementation',
   'keco-godot-slice-preflight', 'keco-godot-slice-verification', 'keco-import-local-assets',
-  'keco-manage-game-design-system', 'pixellab-map-assets',
+  'keco-manage-game-design-system', 'keco-stage-script-scene', 'pixellab-map-assets',
 ]);
 
 const STABLE_SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
