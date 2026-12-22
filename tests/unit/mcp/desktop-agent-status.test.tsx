@@ -8,6 +8,10 @@ jest.mock('@/lib/desktopRuntime', () => ({
   getDesktopBridge: () => typeof window !== 'undefined' ? window.zero : undefined,
   getDesktopAgentStatus: jest.fn(),
   getDesktopRuntimeInfo: jest.fn(),
+  installSkill: jest.fn(),
+  refreshSkillCatalog: jest.fn(),
+  setSkillEnabled: jest.fn(),
+  uninstallSkill: jest.fn(),
 }));
 
 const runtime = {
@@ -73,6 +77,21 @@ describe('DesktopAgentStatus', () => {
     expect(screen.getByText('Skills Runtime available')).toBeTruthy();
     expect(screen.getByText('No local Skills installed.')).toBeTruthy();
     expect(screen.getByText('Installed Skills · 0')).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Official Skills' })).toBeNull();
+  });
+
+  it('shows Skill management only when the desktop declares the capability', async () => {
+    installDesktopBridge();
+    jest.mocked(getDesktopRuntimeInfo).mockResolvedValue({
+      ...runtime,
+      protocolVersion: 3,
+      capabilities: ['desktop.skills.v1'],
+    });
+    jest.mocked(getDesktopAgentStatus).mockResolvedValue(connected());
+
+    render(<DesktopAgentStatus />);
+    expect(await screen.findByRole('heading', { name: 'Official Skills' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Install Keco Create Map' })).toBeTruthy();
   });
 
   it('shows each installed Skill and its version, enabled state, and status', async () => {

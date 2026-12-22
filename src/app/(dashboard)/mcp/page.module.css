@@ -147,6 +147,114 @@
   overflow-wrap: anywhere;
 }
 
+.skillManager {
+  margin-top: 24px;
+  padding-top: 22px;
+  border-top: 1px solid #e2e8f0;
+}
+
+.skillManagerHeading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.skillManagerHeading h3 {
+  margin: 0 0 4px;
+  color: #1e293b;
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 600;
+}
+
+.skillManagerHeading p,
+.skillNotice,
+.skillError {
+  margin: 0;
+  color: #64748b;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.skillNotice,
+.skillError {
+  margin-top: 12px;
+}
+
+.skillError {
+  color: #a8071a;
+}
+
+.officialSkillList {
+  margin: 16px 0 0;
+  padding: 0;
+  border-top: 1px solid #e2e8f0;
+  list-style: none;
+}
+
+.officialSkillRow,
+.installedSkillActionRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 62px;
+  gap: 20px;
+  border-bottom: 1px solid #edf0f2;
+}
+
+.officialSkillRow > div:first-child {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.officialSkillName {
+  color: #1e293b;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.officialSkillDescription {
+  color: #64748b;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.skillActionButton,
+.skillDangerButton {
+  min-height: 30px;
+  padding: 0 11px;
+  border: 1px solid #d9d9d9;
+  border-radius: 6px;
+  background: #fff;
+  color: #334155;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.skillActionButton:disabled,
+.skillDangerButton:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.skillDangerButton {
+  margin-left: 8px;
+  color: #a8071a;
+}
+
+.installedSkillActions {
+  margin-top: 20px;
+}
+
+.installedSkillActionRow {
+  min-height: 48px;
+  color: #334155;
+  font-size: 13px;
+}
+
 .segmented {
   display: inline-grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
