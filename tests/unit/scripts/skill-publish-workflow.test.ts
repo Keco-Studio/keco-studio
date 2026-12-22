@@ -31,6 +31,7 @@ describe('official Skill catalog publication workflow', () => {
     const jobEnvironment = workflow.match(/    env:\n([\s\S]*?)\n\n    steps:/)?.[1];
     expect(jobEnvironment).toBeDefined();
     expect(jobEnvironment).not.toContain('KECO_SKILL_ED25519_PRIVATE_KEY_PEM');
+    expect(jobEnvironment).not.toContain('runner.temp');
     const immutableUpload = workflow.match(
       /- name: Upload immutable versioned Skill archives[\s\S]*?(?=\n      - name:)/,
     )?.[0];

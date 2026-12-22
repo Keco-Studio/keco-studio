@@ -24,13 +24,18 @@ jobs:
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       SKILL_CATALOG_BASE_URL: https://github.com/Keco-Studio/keco-studio/releases/download/skills-catalog
-      SKILL_CATALOG_OUTPUT: ${{ runner.temp }}/official-skill-catalog
       SKILL_CATALOG_SEQUENCE: ${{ inputs.sequence }}
-      SKILL_SIGNING_KEY_FILE: ${{ runner.temp }}/keco-skill-signing-key.pem
 
     steps:
       - name: Checkout production merge
         uses: actions/checkout@v4
+
+      - name: Configure temporary catalog paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf 'SKILL_CATALOG_OUTPUT=%s\n' "$RUNNER_TEMP/official-skill-catalog" >> "$GITHUB_ENV"
+          printf 'SKILL_SIGNING_KEY_FILE=%s\n' "$RUNNER_TEMP/keco-skill-signing-key.pem" >> "$GITHUB_ENV"
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
