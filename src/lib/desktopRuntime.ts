@@ -10,7 +10,8 @@ const PRODUCT_VERSION_PATTERN = /^\d+\.\d+\.\d+$/;
 export type DesktopCapability =
   | 'desktop.begin_google_oauth'
   | 'desktop.open_external_url'
-  | 'desktop.save_file.v1';
+  | 'desktop.save_file.v1'
+  | 'desktop.skills.v1';
 
 export type DesktopRuntimeState =
   | { kind: 'browser' }
@@ -53,7 +54,13 @@ export type DesktopCommand =
   | 'desktop.save_file_begin'
   | 'desktop.save_file_chunk'
   | 'desktop.save_file_finish'
-  | 'desktop.save_file_cancel';
+  | 'desktop.save_file_cancel'
+  | 'desktop.skills_list'
+  | 'desktop.skills_refresh_catalog'
+  | 'desktop.skills_install'
+  | 'desktop.skills_upgrade'
+  | 'desktop.skills_set_enabled'
+  | 'desktop.skills_uninstall';
 
 export type DesktopBridge = {
   invoke<T = unknown>(command: DesktopCommand, payload: Record<string, unknown>): Promise<T>;
@@ -70,7 +77,10 @@ type BeginResult =
   | { status: 'ready'; transferId: string };
 
 const knownCapabilities = new Set<DesktopCapability>(
-  desktopRequirements.capabilities as DesktopCapability[],
+  [
+    ...desktopRequirements.capabilities,
+    ...desktopRequirements.optionalCapabilities,
+  ] as DesktopCapability[],
 );
 
 export class DesktopRuntimeContractError extends Error {
@@ -86,6 +96,37 @@ export class DesktopAgentStatusContractError extends Error {
     this.name = 'DesktopAgentStatusContractError';
   }
 }
+
+export type DesktopSkillErrorCode =
+  | 'desktop_required'
+  | 'invalid_request'
+  | 'catalog_unavailable'
+  | 'catalog_replayed'
+  | 'unknown_skill'
+  | 'invalid_signature'
+  | 'hash_mismatch'
+  | 'invalid_package'
+  | 'incompatible_runtime'
+  | 'missing_dependency'
+  | 'permission_denied'
+  | 'disk_full'
+  | 'operation_busy'
+  | 'cancelled'
+  | 'recovery_required'
+  | 'agent_unavailable'
+  | 'invalid_agent_response';
+
+export class DesktopSkillError extends Error {
+  constructor(public readonly code: DesktopSkillErrorCode) {
+    super(skillErrorMessage(code));
+    this.name = 'DesktopSkillError';
+  }
+}
+
+export type DesktopSkillOperationResult = {
+  status: 'completed' | 'cancelled';
+  operationId: string;
+};
 
 export function getDesktopBridge(): DesktopBridge | undefined {
   if (typeof window === 'undefined' || typeof window.zero?.invoke !== 'function') return undefined;
@@ -120,6 +161,140 @@ export async function getDesktopAgentStatus(): Promise<DesktopAgentStatus> {
   }
 
   return parseDesktopAgentStatus(value);
+}
+
+export async function refreshSkillCatalog(): Promise<{ status: 'refreshed' }> {
+  const value = await invokeSkillCommand('desktop.skills_refresh_catalog', {});
+  if (!isRecord(value) || !hasExactKeys(value, ['status']) || value.status !== 'refreshed') {
+    throw new DesktopSkillError('invalid_agent_response');
+  }
+  return { status: 'refreshed' };
+}
+
+export async function installSkill(skillId: string): Promise<DesktopSkillOperationResult> {
+  return invokePreparedSkillCommand('desktop.skills_install', skillId);
+}
+
+export async function upgradeSkill(skillId: string): Promise<DesktopSkillOperationResult> {
+  return invokePreparedSkillCommand('desktop.skills_upgrade', skillId);
+}
+
+export async function setSkillEnabled(
+  skillId: string,
+  enabled: boolean,
+): Promise<{ status: 'completed' }> {
+  validateSkillId(skillId);
+  const value = await invokeSkillCommand('desktop.skills_set_enabled', { skillId, enabled });
+  if (!isRecord(value) || !hasExactKeys(value, ['status']) || value.status !== 'completed') {
+    throw new DesktopSkillError('invalid_agent_response');
+  }
+  return { status: 'completed' };
+}
+
+export async function uninstallSkill(
+  skillId: string,
+): Promise<{ status: 'completed' | 'cancelled'; skillId: string }> {
+  validateSkillId(skillId);
+  const value = await invokeSkillCommand('desktop.skills_uninstall', { skillId });
+  if (!isRecord(value)
+    || !hasExactKeys(value, ['status', 'skillId'])
+    || (value.status !== 'completed' && value.status !== 'cancelled')
+    || value.skillId !== skillId) {
+    throw new DesktopSkillError('invalid_agent_response');
+  }
+  return { status: value.status, skillId };
+}
+
+async function invokePreparedSkillCommand(
+  command: 'desktop.skills_install' | 'desktop.skills_upgrade',
+  skillId: string,
+): Promise<DesktopSkillOperationResult> {
+  validateSkillId(skillId);
+  const value = await invokeSkillCommand(command, { skillId });
+  if (!isRecord(value)
+    || !hasExactKeys(value, ['status', 'operationId'])
+    || (value.status !== 'completed' && value.status !== 'cancelled')
+    || typeof value.operationId !== 'string'
+    || !/^[0-9a-f]{32}$/.test(value.operationId)) {
+    throw new DesktopSkillError('invalid_agent_response');
+  }
+  return { status: value.status, operationId: value.operationId };
+}
+
+async function invokeSkillCommand(
+  command: Extract<DesktopCommand, `desktop.skills_${string}`>,
+  payload: Record<string, unknown>,
+): Promise<unknown> {
+  const bridge = getDesktopBridge();
+  if (!bridge) throw new DesktopSkillError('desktop_required');
+  try {
+    return await bridge.invoke(command, payload);
+  } catch (error) {
+    throw nativeSkillError(error);
+  }
+}
+
+function validateSkillId(skillId: string): void {
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(skillId) || skillId.length > 64) {
+    throw new DesktopSkillError('invalid_request');
+  }
+}
+
+function nativeSkillError(error: unknown): DesktopSkillError {
+  if (isRecord(error)) {
+    const candidates = [error.message, error.detail];
+    for (const candidate of candidates) {
+      if (typeof candidate === 'string' && stableSkillErrors.has(candidate as DesktopSkillErrorCode)) {
+        return new DesktopSkillError(candidate as DesktopSkillErrorCode);
+      }
+    }
+  }
+  if (error instanceof Error && stableSkillErrors.has(error.message as DesktopSkillErrorCode)) {
+    return new DesktopSkillError(error.message as DesktopSkillErrorCode);
+  }
+  return new DesktopSkillError('agent_unavailable');
+}
+
+const stableSkillErrors = new Set<DesktopSkillErrorCode>([
+  'invalid_request',
+  'catalog_unavailable',
+  'catalog_replayed',
+  'unknown_skill',
+  'invalid_signature',
+  'hash_mismatch',
+  'invalid_package',
+  'incompatible_runtime',
+  'missing_dependency',
+  'permission_denied',
+  'disk_full',
+  'operation_busy',
+  'cancelled',
+  'recovery_required',
+  'agent_unavailable',
+  'invalid_agent_response',
+]);
+
+function skillErrorMessage(code: DesktopSkillErrorCode): string {
+  const messages: Record<DesktopSkillErrorCode, string> = {
+    desktop_required: 'Use Keco Desktop to manage local Skills.',
+    invalid_request: 'The Skill request is invalid.',
+    catalog_unavailable: 'The official Skills catalog is not available yet.',
+    catalog_replayed: 'The official Skills catalog is older than the trusted catalog.',
+    unknown_skill: 'This Skill is not available.',
+    invalid_signature: 'The Skill signature could not be verified.',
+    hash_mismatch: 'The downloaded Skill did not match its signed catalog entry.',
+    invalid_package: 'The Skill package is invalid.',
+    incompatible_runtime: 'This Skill requires a newer Agent runtime.',
+    missing_dependency: 'A required MCP connection is missing.',
+    permission_denied: 'The Skill operation was not approved.',
+    disk_full: 'There is not enough disk space to complete this operation.',
+    operation_busy: 'Another Skill operation is already running.',
+    cancelled: 'The Skill operation was cancelled.',
+    recovery_required: 'The Agent must recover an interrupted Skill operation.',
+    agent_unavailable: 'The local Agent is unavailable.',
+    invalid_agent_response: 'Keco Desktop returned an invalid Skill response.',
+  };
+  return messages[code];
 }
 
 export function hasDesktopCapability(

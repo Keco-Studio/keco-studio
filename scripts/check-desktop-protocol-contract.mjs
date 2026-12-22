@@ -35,6 +35,9 @@ function validateRequirements(value) {
     fail('Invalid web minimumProtocolVersion');
   }
   validateCapabilities(value.capabilities, 'web capabilities');
+  validateCapabilities(value.optionalCapabilities, 'web optional capabilities', true);
+  const overlap = value.optionalCapabilities.filter((capability) => value.capabilities.includes(capability));
+  if (overlap.length > 0) fail(`Duplicate required and optional capabilities: ${overlap.join(', ')}`);
 }
 
 function validateDesktop(value) {
@@ -45,10 +48,10 @@ function validateDesktop(value) {
   validateCapabilities(value.capabilities, 'desktop capabilities');
 }
 
-function validateCapabilities(value, label) {
+function validateCapabilities(value, label, allowEmpty = false) {
   if (
     !Array.isArray(value)
-    || value.length === 0
+    || (!allowEmpty && value.length === 0)
     || value.some((capability) => typeof capability !== 'string' || capability.length === 0)
     || new Set(value).size !== value.length
   ) fail(`Invalid ${label}`);

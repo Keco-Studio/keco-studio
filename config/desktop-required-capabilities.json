@@ -5,5 +5,8 @@
     "desktop.begin_google_oauth",
     "desktop.open_external_url",
     "desktop.save_file.v1"
+  ],
+  "optionalCapabilities": [
+    "desktop.skills.v1"
   ]
 }

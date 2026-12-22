@@ -9,6 +9,7 @@ import {
   type DesktopRuntimeState,
 } from '@/lib/desktopRuntime';
 import styles from '@/app/(dashboard)/mcp/page.module.css';
+import DesktopSkillsManager from './DesktopSkillsManager';
 
 type AgentCheckState = AgentStatus | { kind: 'loading' } | { kind: 'failed' };
 
@@ -93,7 +94,13 @@ export default function DesktopAgentStatus() {
       </div>
 
       {state.kind === 'loading' && <p className={styles.agentMessage}>Checking local Agent…</p>}
-      {state.kind === 'connected' && <ConnectedStatus status={state} />}
+      {state.kind === 'connected' && (
+        <ConnectedStatus
+          status={state}
+          managementAvailable={Boolean(desktopRuntime?.capabilities.includes('desktop.skills.v1'))}
+          onChanged={checkAgent}
+        />
+      )}
       {state.kind === 'unavailable' && (
         <div className={styles.agentUnavailable} role="status">
           <span>Local Agent unavailable</span>
@@ -114,7 +121,15 @@ export default function DesktopAgentStatus() {
   );
 }
 
-function ConnectedStatus({ status }: { status: Extract<AgentStatus, { kind: 'connected' }> }) {
+function ConnectedStatus({
+  status,
+  managementAvailable,
+  onChanged,
+}: {
+  status: Extract<AgentStatus, { kind: 'connected' }>;
+  managementAvailable: boolean;
+  onChanged: () => Promise<void>;
+}) {
   return (
     <>
       <div className={styles.agentConnected} role="status">
@@ -136,6 +151,7 @@ function ConnectedStatus({ status }: { status: Extract<AgentStatus, { kind: 'con
           ))}
         </ul>
       )}
+      {managementAvailable && <DesktopSkillsManager skills={status.skills} onChanged={onChanged} />}
     </>
   );
 }
