@@ -12,19 +12,84 @@ import styles from '@/app/(dashboard)/mcp/page.module.css';
 
 const officialSkills = [
   {
-    id: 'keco-create-map',
-    name: 'Keco Create Map',
-    description: 'Create and revise complete Keco maps.',
+    id: 'keco-build-tables-from-document',
+    name: 'Keco Build Tables From Document',
+    description: 'Build Keco tables from a project document.',
   },
   {
-    id: 'keco-build-tables-from-document',
-    name: 'Build Tables from Document',
-    description: 'Turn a Keco project document into structured tables.',
+    id: 'keco-convert-document-to-script',
+    name: 'Keco Convert Document To Script',
+    description: 'Convert Keco project documents into Script text for Dialogue and Flow Chart editing.',
   },
   {
     id: 'keco-create-character-animation',
-    name: 'Create Character Animation',
-    description: 'Create verified pixel-character animation spritesheets.',
+    name: 'Keco Create Character Animation',
+    description: 'Create Keco PixelLab character and animation assets.',
+  },
+  {
+    id: 'keco-create-map',
+    name: 'Keco Create Map',
+    description: 'Create and revise complete saved Keco maps.',
+  },
+  {
+    id: 'keco-develop-godot-slice-v2',
+    name: 'Keco Develop Godot Slice V2',
+    description: 'Develop Keco-driven Godot slices.',
+  },
+  {
+    id: 'keco-evaluate-game',
+    name: 'Keco Evaluate Game',
+    description: 'Evaluate Keco-driven Godot games with EDD evidence.',
+  },
+  {
+    id: 'keco-evaluate-gdd',
+    name: 'Keco Evaluate Gdd',
+    description: 'Score Keco GDD documents with EDD.',
+  },
+  {
+    id: 'keco-godot-slice-assets',
+    name: 'Keco Godot Slice Assets',
+    description: 'Resolve and validate Keco Godot slice assets.',
+  },
+  {
+    id: 'keco-godot-slice-delivery',
+    name: 'Keco Godot Slice Delivery',
+    description: 'Finalize Keco Godot slice delivery.',
+  },
+  {
+    id: 'keco-godot-slice-implementation',
+    name: 'Keco Godot Slice Implementation',
+    description: 'Execute Keco Godot slice implementation tasks.',
+  },
+  {
+    id: 'keco-godot-slice-preflight',
+    name: 'Keco Godot Slice Preflight',
+    description: 'Run Keco Godot slice preflight validation.',
+  },
+  {
+    id: 'keco-godot-slice-verification',
+    name: 'Keco Godot Slice Verification',
+    description: 'Verify Keco Godot slice runtime evidence.',
+  },
+  {
+    id: 'keco-import-local-assets',
+    name: 'Keco Import Local Assets',
+    description: 'Import local images into Keco assets.',
+  },
+  {
+    id: 'keco-manage-game-design-system',
+    name: 'Keco Manage Game Design System',
+    description: 'Manage Keco game design systems.',
+  },
+  {
+    id: 'keco-stage-script-scene',
+    name: 'Keco Stage Script Scene',
+    description: 'Create character references and generate branch-aware Keco Conversation shots.',
+  },
+  {
+    id: 'pixellab-map-assets',
+    name: 'Pixellab Map Assets',
+    description: 'Create and integrate PixelLab map assets for Godot.',
   },
 ] as const;
 

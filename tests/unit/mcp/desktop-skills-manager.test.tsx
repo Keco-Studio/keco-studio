@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import DesktopSkillsManager from '@/components/mcp/DesktopSkillsManager';
 import {
   installSkill,
@@ -48,6 +48,24 @@ describe('DesktopSkillsManager', () => {
 
     await waitFor(() => expect(installSkill).toHaveBeenCalledWith('keco-create-map'));
     expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the complete fixed catalog of 16 official Skills', () => {
+    render(<DesktopSkillsManager skills={[]} onChanged={jest.fn()} />);
+
+    const catalog = screen.getByRole('list', { name: 'Official Skills' });
+    expect(within(catalog).getAllByRole('listitem')).toHaveLength(16);
+    expect(within(catalog).getByText('Keco Convert Document To Script')).toBeTruthy();
+    expect(within(catalog).getByText('Keco Stage Script Scene')).toBeTruthy();
+    expect(within(catalog).getByText('Pixellab Map Assets')).toBeTruthy();
+  });
+
+  it('installs a newly cataloged official Skill by stable id', async () => {
+    render(<DesktopSkillsManager skills={[]} onChanged={jest.fn()} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Install Pixellab Map Assets' }));
+
+    await waitFor(() => expect(installSkill).toHaveBeenCalledWith('pixellab-map-assets'));
   });
 
   it('refreshes only the fixed official catalog', async () => {
