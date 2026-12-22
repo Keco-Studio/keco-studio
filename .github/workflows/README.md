@@ -14,6 +14,7 @@ sync with the actual `.yml` files in this directory.
 | Playwright Tests | `playwright.yml` | Pull requests and pushes to `main`, `master`, and `release/**` | Starts local Supabase and runs Playwright E2E tests in a 4-way shard matrix. |
 | MCP Account Connections Production Acceptance | `mcp-account-connections-production.yml` | Manual dispatch from `main` | Creates isolated temporary production fixtures; verifies OAuth account isolation/revocation, responsive UI, local-image writeback, and table/document reference insertion with authoritative read-back; then removes the fixtures. |
 | Game Design System Worker | `game-design-system-worker.yml` | Every five minutes; manual dispatch | Recovers queued, leased, and retryable Game Design System generation jobs through the protected production worker endpoint. |
+| Publish Official Skill Catalog | `publish-skills.yml` | Protected manual dispatch from `main` | Builds, signs, and publishes the rolling official Skill catalog and immutable versioned archives. |
 
 ## Playwright Sharding
 
@@ -79,6 +80,22 @@ the installer is published. A failed desktop build is retried from the
 the original web commit, desktop commit, protocol version, and release ID.
 The manual bootstrap is restricted to the already-published Studio `v0.5.0`
 release and creates only the missing Desktop `v0.5.0` release.
+
+## Official Skill Catalog Publication
+
+Configure the `skill-catalog-production` GitHub environment with required
+reviewers, the `KECO_SKILL_ED25519_PRIVATE_KEY_PEM` environment secret, and a
+`KECO_SKILL_ED25519_PUBLIC_KEY_PEM` environment variable containing the
+matching trusted public key. The job verifies the prior rolling catalog with
+that independently configured public key before it materializes the signing
+private key. Run
+`Publish Official Skill Catalog` manually from `main` with a sequence greater
+than the currently signed `skills-catalog` registry sequence. The job verifies
+the current registry with the protected key before publishing, uploads
+version-named archives without replacement, and replaces only
+`registry-v1.json` and `registry-v1.json.sig` on the rolling release. It always
+removes the temporary private-key file and never uploads that file as an
+artifact.
 
 ## Account MCP Rollout
 
