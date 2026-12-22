@@ -1,0 +1,161 @@
+name: Publish Official Skill Catalog
+
+on:
+  workflow_dispatch:
+    inputs:
+      sequence:
+        description: Monotonically increasing signed catalog sequence
+        required: true
+        type: number
+
+permissions:
+  contents: write
+
+concurrency:
+  group: official-skill-catalog-publication
+  cancel-in-progress: false
+
+jobs:
+  publish-skills:
+    if: github.repository == 'Keco-Studio/keco-studio' && github.ref == 'refs/heads/main'
+    environment: skill-catalog-production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      SKILL_CATALOG_BASE_URL: https://github.com/Keco-Studio/keco-studio/releases/download/skills-catalog
+      SKILL_CATALOG_OUTPUT: ${{ runner.temp }}/official-skill-catalog
+      SKILL_CATALOG_SEQUENCE: ${{ inputs.sequence }}
+      SKILL_SIGNING_KEY_FILE: ${{ runner.temp }}/keco-skill-signing-key.pem
+
+    steps:
+      - name: Checkout production merge
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Run official Skill packaging tests
+        run: npx jest --runInBand tests/unit/scripts/skill-packaging.test.ts tests/unit/scripts/skill-publish-workflow.test.ts
+
+      - name: Verify catalog sequence advances
+        shell: bash
+        env:
+          KECO_SKILL_ED25519_PUBLIC_KEY_PEM: ${{ vars.KECO_SKILL_ED25519_PUBLIC_KEY_PEM }}
+        run: |
+          set -euo pipefail
+          current_dir="$RUNNER_TEMP/current-skill-catalog"
+          release_error="$RUNNER_TEMP/current-skill-catalog-release-error"
+          mkdir -m 700 "$current_dir"
+
+          if gh release view skills-catalog >/dev/null 2>"$release_error"; then
+            gh release download skills-catalog \
+              --pattern registry-v1.json \
+              --pattern registry-v1.json.sig \
+              --dir "$current_dir"
+            CURRENT_CATALOG_DIR="$current_dir" node --input-type=module <<'NODE'
+          import { createPublicKey, verify } from 'node:crypto';
+          import { readFileSync } from 'node:fs';
+          import path from 'node:path';
+
+          const requestedText = process.env.SKILL_CATALOG_SEQUENCE ?? '';
+          if (!/^[1-9]\d*$/u.test(requestedText)) throw new Error('invalid_catalog_sequence');
+          const requested = Number(requestedText);
+          if (!Number.isSafeInteger(requested)) throw new Error('invalid_catalog_sequence');
+
+          const directory = process.env.CURRENT_CATALOG_DIR ?? '';
+          const registryBytes = readFileSync(path.join(directory, 'registry-v1.json'));
+          const signature = readFileSync(path.join(directory, 'registry-v1.json.sig'));
+          const publicKey = createPublicKey(process.env.KECO_SKILL_ED25519_PUBLIC_KEY_PEM ?? '');
+          if (publicKey.asymmetricKeyType !== 'ed25519'
+            || signature.length !== 64
+            || !verify(null, registryBytes, publicKey, signature)) {
+            throw new Error('invalid_current_catalog_signature');
+          }
+
+          const current = JSON.parse(registryBytes.toString('utf8'));
+          if (!Number.isSafeInteger(current.sequence) || current.sequence < 1
+            || requested <= current.sequence) {
+            throw new Error('catalog_sequence_must_increase');
+          }
+          NODE
+          elif grep -q 'release not found' "$release_error"; then
+            test "$SKILL_CATALOG_SEQUENCE" -ge 1
+          else
+            exit 1
+          fi
+
+      - name: Materialize protected signing key
+        shell: bash
+        env:
+          KECO_SKILL_ED25519_PRIVATE_KEY_PEM: ${{ secrets.KECO_SKILL_ED25519_PRIVATE_KEY_PEM }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$KECO_SKILL_ED25519_PRIVATE_KEY_PEM"
+          printf '%s' "$KECO_SKILL_ED25519_PRIVATE_KEY_PEM" > "$SKILL_SIGNING_KEY_FILE"
+
+      - name: Build signed Skill catalog
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm run skills:package -- \
+            --sequence "$SKILL_CATALOG_SEQUENCE" \
+            --base-url "$SKILL_CATALOG_BASE_URL" \
+            --key-file "$SKILL_SIGNING_KEY_FILE" \
+            --output "$SKILL_CATALOG_OUTPUT"
+
+      - name: Ensure rolling release exists
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! gh release view skills-catalog >/dev/null 2>&1; then
+            gh release create skills-catalog \
+              --target "$GITHUB_SHA" \
+              --title 'Keco Official Skill Catalog' \
+              --notes 'Signed official Skill catalog for the Keco desktop runtime.' \
+              --latest=false
+          fi
+
+      - name: Upload immutable versioned Skill archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          remote_assets="$RUNNER_TEMP/official-skill-catalog-remote-assets"
+          asset_names="$RUNNER_TEMP/official-skill-catalog-asset-names"
+          mkdir -m 700 "$remote_assets"
+          gh release view skills-catalog --json assets --jq '.assets[].name' > "$asset_names"
+
+          for artifact in "$SKILL_CATALOG_OUTPUT"/*.zip "$SKILL_CATALOG_OUTPUT"/*.zip.sig; do
+            artifact_name="${artifact##*/}"
+            if grep -Fxq -- "$artifact_name" "$asset_names"; then
+              gh release download skills-catalog \
+                --pattern "$artifact_name" \
+                --dir "$remote_assets"
+              cmp -- "$artifact" "$remote_assets/$artifact_name"
+            else
+              gh release upload skills-catalog "$artifact"
+            fi
+          done
+
+      - name: Update signed rolling registry
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release upload skills-catalog \
+            "$SKILL_CATALOG_OUTPUT/registry-v1.json" \
+            "$SKILL_CATALOG_OUTPUT/registry-v1.json.sig" \
+            --clobber
+
+      - name: Remove protected signing key
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -f -- "$SKILL_SIGNING_KEY_FILE"
