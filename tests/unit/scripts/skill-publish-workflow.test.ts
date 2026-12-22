@@ -6,6 +6,11 @@ describe('official Skill catalog publication workflow', () => {
 
     expect(workflow).toContain('workflow_dispatch:');
     expect(workflow).toContain('sequence:');
+    const sequenceInput = workflow.match(
+      /sequence:\n([\s\S]*?)(?=\n\n)/,
+    )?.[0];
+    expect(sequenceInput).toBeDefined();
+    expect(sequenceInput).toContain('type: string');
     expect(workflow).toContain('permissions:');
     expect(workflow).toContain('contents: write');
     expect(workflow).toContain('environment: skill-catalog-production');
