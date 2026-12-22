@@ -77,7 +77,10 @@ type BeginResult =
   | { status: 'ready'; transferId: string };
 
 const knownCapabilities = new Set<DesktopCapability>(
-  desktopRequirements.capabilities as DesktopCapability[],
+  [
+    ...desktopRequirements.capabilities,
+    ...desktopRequirements.optionalCapabilities,
+  ] as DesktopCapability[],
 );
 
 export class DesktopRuntimeContractError extends Error {

@@ -53,6 +53,27 @@ describe('desktop runtime adapter', () => {
     expect(invoke).toHaveBeenCalledWith('desktop.get_runtime_info', {});
   });
 
+  it('accepts supported optional capabilities without requiring them from older desktops', async () => {
+    const invoke = jest.fn().mockResolvedValue({
+      productVersion: '0.5.0',
+      protocolVersion: 3,
+      platform: 'windows',
+      arch: 'x64',
+      capabilities: [
+        'desktop.begin_google_oauth',
+        'desktop.open_external_url',
+        'desktop.save_file.v1',
+        'desktop.skills.v1',
+      ],
+    });
+    installBridge(invoke);
+
+    await expect(getDesktopRuntimeInfo()).resolves.toMatchObject({
+      kind: 'desktop',
+      capabilities: expect.arrayContaining(['desktop.skills.v1']),
+    });
+  });
+
   it('distinguishes browsers from legacy desktop clients', async () => {
     await expect(getDesktopRuntimeInfo()).resolves.toEqual({ kind: 'browser' });
 
