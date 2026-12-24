@@ -6,6 +6,7 @@ export type ScriptCreationTemplate = {
 };
 
 export const MAX_SCRIPT_CREATION_SOURCE_SIZE = 10 * 1024 * 1024;
+const utf8Encoder = new TextEncoder();
 
 export const SCRIPT_CREATION_TEMPLATES = [
   {
@@ -70,7 +71,7 @@ export function resolveScriptCreationTemplateSource(templateId: string): string 
   if (!template) {
     throw new Error(`Unknown Script template: ${templateId}`);
   }
-  if (template.sourceText.length > MAX_SCRIPT_CREATION_SOURCE_SIZE) {
+  if (utf8Encoder.encode(template.sourceText).byteLength > MAX_SCRIPT_CREATION_SOURCE_SIZE) {
     throw new Error('Script template exceeds the 10 MB limit');
   }
   return template.sourceText;

@@ -160,3 +160,40 @@ Result: exit 0.
 npx eslint 'src/app/api/script-workspace/[projectId]/create/route.ts' 'src/app/api/script-workspace/[projectId]/create/route.test.ts' src/components/script-system/ScriptCreateDialog.tsx src/components/script-system/ScriptCreateDialog.test.tsx src/lib/script-system/scriptCreation.ts src/lib/script-system/scriptCreationTemplates.ts src/lib/server/scriptWorkspaceCreationService.ts src/lib/server/scriptWorkspaceCreationService.test.ts
 Result: exit 0; no findings.
 ```
+
+## Fix round 2: UTF-8 template size enforcement
+
+### Root-cause analysis
+
+The shared catalog guard compared `template.sourceText.length` with the 10 MiB limit. JavaScript string length counts UTF-16 code units, not encoded bytes, while the existing file-import contract uses `File.size` and therefore enforces bytes. A multibyte source could consequently remain below 10,485,760 code units while exceeding 10,485,760 UTF-8 bytes.
+
+The focused fixture makes the unit mismatch observable without relying on the production size helper: an exact-limit source (`3,495,253` U+754C characters plus one ASCII byte) and an over-limit source (`3,495,254` U+754C characters) both contain `3,495,254` JavaScript code units, but encode to 10,485,760 and 10,485,762 UTF-8 bytes. `TextEncoder` is already used by shared client/server modules in this repository and is available in both Next server and supported browser runtimes, so the catalog resolver now compares `encode(source).byteLength` while retaining the existing strict-greater-than boundary.
+
+### Strict TDD command record
+
+```text
+npm run test:unit -- --runInBand src/lib/script-system/scriptCreationTemplates.test.ts
+RED result: exit 1; 1 suite failed, 1 test failed. The 10,485,762-byte multibyte source did not throw because its code-unit length was below the limit.
+
+npm run test:unit -- --runInBand src/lib/script-system/scriptCreationTemplates.test.ts
+GREEN result: exit 0; 1 suite passed, 1 test passed. The exact 10 MiB source was accepted and the over-limit multibyte source was rejected.
+```
+
+### Fix-round verification
+
+```text
+npm run test:unit -- --runInBand src/lib/script-system/scriptCreationTemplates.test.ts src/lib/script-system/scriptCreation.test.ts src/lib/server/scriptWorkspaceCreationService.test.ts
+Result: exit 0; 3 suites passed, 15 tests passed.
+
+npm run test:unit -- --runInBand --runTestsByPath 'src/app/api/script-workspace/[projectId]/create/route.test.ts'
+Result: exit 0; 1 suite passed, 12 tests passed.
+
+npm run typecheck
+Result: exit 0.
+
+npm run typecheck:api
+Result: exit 0.
+
+npx eslint src/lib/script-system/scriptCreationTemplates.ts src/lib/script-system/scriptCreationTemplates.test.ts
+Result: exit 0; no findings.
+```
