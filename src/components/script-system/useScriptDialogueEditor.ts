@@ -81,7 +81,31 @@ type HistoryEntry =
   | {
       type: 'speaker-side';
       updates: DialogueSpeakerUpdate[];
+    }
+  | {
+      type: 'source-insert';
+      blockId: string;
+      sourceText: string;
+      afterText?: string;
     };
+
+function createClientUuid(): string {
+  if (typeof globalThis.crypto?.randomUUID === 'function') {
+    return globalThis.crypto.randomUUID();
+  }
+  const bytes = new Uint8Array(16);
+  if (typeof globalThis.crypto?.getRandomValues === 'function') {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    for (let index = 0; index < bytes.length; index += 1) {
+      bytes[index] = Math.floor(Math.random() * 256);
+    }
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const value = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return `${value.slice(0, 8)}-${value.slice(8, 12)}-${value.slice(12, 16)}-${value.slice(16, 20)}-${value.slice(20)}`;
+}
 
 export function createSerializedCommandQueue(
   onPendingChange: (pending: number) => void,
@@ -313,9 +337,20 @@ export function useScriptDialogueEditor({
     });
   }, [allDialogueBlocks, syncSource]);
 
-  const insertAfterBlock = useCallback(async (blockId: string | null, speaker: string) => {
+  const insertAfterBlock = useCallback(async (
+    blockId: string | null,
+    speaker: string,
+    draft?: { action: string; dialogue: string },
+  ) => {
     if (!supabase || !fields || busyRef.current) return false;
     busyRef.current = true;
+    const rowsBeforeInsert = queryClient.getQueryData<AssetRow[]>(
+      queryKeys.libraryAssets(libraryId),
+    ) ?? rows;
+    let inserted:
+      | Awaited<ReturnType<typeof insertScriptDialogueBlock>>
+      | Awaited<ReturnType<typeof insertDialogueThreadAfter>>
+      | undefined;
     try {
       const block = blockId ? allDialogueBlocks.find((item) => item.id === blockId) : null;
       const afterRowId = block
@@ -323,10 +358,9 @@ export function useScriptDialogueEditor({
         : (selectedRows[selectedRows.length - 1]?.id ?? null);
 
       const speechType = resolveSpeechTypeForSpeaker(speaker, rows, fields);
-      let inserted;
       let usedLegacyMutation = false;
       try {
-        inserted = await insertScriptDialogueBlock({
+        const rpcInserted = await insertScriptDialogueBlock({
           supabase,
           libraryId,
           afterRowId,
@@ -334,9 +368,10 @@ export function useScriptDialogueEditor({
           speechType,
           fields,
         });
+        inserted = rpcInserted;
         queryClient.setQueryData<AssetRow[]>(
           queryKeys.libraryAssets(libraryId),
-          (current = rows) => applyInsertedDialogueRows(current, inserted),
+          (current = rows) => applyInsertedDialogueRows(current, rpcInserted),
         );
       } catch (error) {
         if (!isMissingScriptDialogueRpcError(error)) throw error;
@@ -350,6 +385,54 @@ export function useScriptDialogueEditor({
           speaker,
         });
       }
+      if (draft && (draft.action.trim() || draft.dialogue.trim())) {
+        const blockIndex = blockId
+          ? allDialogueBlocks.findIndex((candidate) => candidate.id === blockId)
+          : allDialogueBlocks.length - 1;
+        const previous = blockIndex >= 0 ? allDialogueBlocks[blockIndex] : undefined;
+        const next = blockIndex >= 0 ? allDialogueBlocks[blockIndex + 1] : allDialogueBlocks[0];
+        const sourceText = draft.action.trim()
+          ? `${speaker}（${draft.action.trim()}）：${draft.dialogue.trim()}`
+          : `${speaker}：${draft.dialogue.trim()}`;
+        await syncSource({
+          type: 'insert',
+          blockId: inserted.speechRowId,
+          text: sourceText,
+          ...(previous ? { afterText: sourceTextForDialogueBlock(previous, 'last') } : {}),
+          ...(next ? { beforeText: sourceTextForDialogueBlock(next, 'first') } : {}),
+        });
+        const { updateAsset } = await import('@/lib/services/libraryAssetsService');
+        await Promise.all([
+          updateAsset(supabase, inserted.actionRowId, speaker, {
+            [fields.typeKey]: '3',
+            [fields.nameKey]: speaker,
+            [fields.contentKey]: draft.action,
+          }),
+          updateAsset(supabase, inserted.speechRowId, speaker, {
+            [fields.typeKey]: speechType,
+            [fields.nameKey]: speaker,
+            [fields.contentKey]: draft.dialogue,
+          }),
+        ]);
+        queryClient.setQueryData<AssetRow[]>(
+          queryKeys.libraryAssets(libraryId),
+          (current = rows) => current.map((row) => {
+            if (row.id === inserted.actionRowId) {
+              return {
+                ...row,
+                propertyValues: { ...row.propertyValues, [fields.contentKey]: draft.action },
+              };
+            }
+            if (row.id === inserted.speechRowId) {
+              return {
+                ...row,
+                propertyValues: { ...row.propertyValues, [fields.contentKey]: draft.dialogue },
+              };
+            }
+            return row;
+          }),
+        );
+      }
       pushHistory({
         type: 'insert',
         actionRowId: inserted.actionRowId,
@@ -362,6 +445,27 @@ export function useScriptDialogueEditor({
       else void refresh();
       return true;
     } catch (error) {
+      if (inserted) {
+        const insertedIds = [inserted.actionRowId, inserted.speechRowId];
+        try {
+          await deleteScriptDialogueBlock({
+            supabase,
+            libraryId,
+            actionRowId: inserted.actionRowId,
+            speechRowId: inserted.speechRowId,
+          });
+        } catch (rollbackError) {
+          try {
+            await deleteAssets(supabase, insertedIds);
+          } catch (fallbackError) {
+            console.error('Failed to roll back inserted dialogue rows', rollbackError, fallbackError);
+          }
+        }
+        queryClient.setQueryData<AssetRow[]>(
+          queryKeys.libraryAssets(libraryId),
+          removeDeletedDialogueRows(rowsBeforeInsert, insertedIds),
+        );
+      }
       console.error(error);
       showErrorToast('Failed to add dialogue');
       await refresh();
@@ -369,7 +473,43 @@ export function useScriptDialogueEditor({
     } finally {
       busyRef.current = false;
     }
-  }, [allDialogueBlocks, fields, libraryId, pushHistory, queryClient, refresh, rows, selectedRows, supabase]);
+  }, [allDialogueBlocks, fields, libraryId, pushHistory, queryClient, refresh, rows, selectedRows, supabase, syncSource]);
+
+  const insertSourceBlock = useCallback(async (input: {
+    kind: 'scene' | 'narration';
+    text: string;
+    afterText?: string;
+  }) => {
+    if (!isDerivedScript || !input.text.trim() || busyRef.current) return false;
+    busyRef.current = true;
+    const blockId = createClientUuid();
+    const sourceText = input.kind === 'scene'
+      ? `**${input.text.trim()}**`
+      : `*${input.text.trim()}*`;
+    try {
+      await syncSource({
+        type: 'insert',
+        blockId,
+        text: sourceText,
+        ...(input.afterText ? { afterText: input.afterText } : {}),
+      });
+      pushHistory({
+        type: 'source-insert',
+        blockId,
+        sourceText,
+        ...(input.afterText ? { afterText: input.afterText } : {}),
+      });
+      await refresh();
+      return true;
+    } catch (error) {
+      console.error(error);
+      showErrorToast(`Failed to add ${input.kind}`);
+      await refresh();
+      return false;
+    } finally {
+      busyRef.current = false;
+    }
+  }, [isDerivedScript, pushHistory, refresh, syncSource]);
 
   const saveBlock = useCallback(async (
     blockId: string,
@@ -835,6 +975,14 @@ export function useScriptDialogueEditor({
         await applySpeakerSideHistory(entry.updates, 'undo');
         setHistoryPast((prev) => prev.slice(0, -1));
         setHistoryFuture((prev) => [entry, ...prev]);
+      } else if (entry.type === 'source-insert') {
+        await syncSource({
+          type: 'delete',
+          blockId: entry.blockId,
+          previousTexts: [entry.sourceText],
+        });
+        setHistoryPast((prev) => prev.slice(0, -1));
+        setHistoryFuture((prev) => [entry, ...prev]);
       }
       await refresh();
       return true;
@@ -845,7 +993,7 @@ export function useScriptDialogueEditor({
     } finally {
       busyRef.current = false;
     }
-  }, [applySpeakerSideHistory, fields, historyPast, libraryId, queryClient, refresh, rows, supabase]);
+  }, [applySpeakerSideHistory, fields, historyPast, libraryId, queryClient, refresh, rows, supabase, syncSource]);
 
   const redo = useCallback(async () => {
     if (!supabase || !fields || busyRef.current || historyFuture.length === 0) return false;
@@ -901,6 +1049,13 @@ export function useScriptDialogueEditor({
         )));
       } else if (entry.type === 'speaker-side') {
         await applySpeakerSideHistory(entry.updates, 'redo');
+      } else if (entry.type === 'source-insert') {
+        await syncSource({
+          type: 'insert',
+          blockId: entry.blockId,
+          text: entry.sourceText,
+          ...(entry.afterText ? { afterText: entry.afterText } : {}),
+        });
       }
       setHistoryFuture((prev) => prev.slice(1));
       setHistoryPast((prev) => [...prev, nextEntry]);
@@ -913,11 +1068,11 @@ export function useScriptDialogueEditor({
     } finally {
       busyRef.current = false;
     }
-  }, [applySpeakerSideHistory, fields, historyFuture, libraryId, queryClient, refresh, rows, supabase]);
+  }, [applySpeakerSideHistory, fields, historyFuture, libraryId, queryClient, refresh, rows, supabase, syncSource]);
 
   const queuedInsertAfterBlock = useCallback(
-    (blockId: string | null, speaker: string) => enqueueCommand(
-      () => insertAfterBlock(blockId, speaker),
+    (blockId: string | null, speaker: string, draft?: { action: string; dialogue: string }) => enqueueCommand(
+      () => insertAfterBlock(blockId, speaker, draft),
     ),
     [enqueueCommand, insertAfterBlock],
   );
@@ -926,6 +1081,12 @@ export function useScriptDialogueEditor({
       () => saveBlock(blockId, values),
     ),
     [enqueueCommand, saveBlock],
+  );
+  const queuedInsertSourceBlock = useCallback(
+    (input: { kind: 'scene' | 'narration'; text: string; afterText?: string }) => (
+      enqueueCommand(() => insertSourceBlock(input))
+    ),
+    [enqueueCommand, insertSourceBlock],
   );
   const queuedDeleteBlock = useCallback(
     (blockId: string) => enqueueCommand(() => deleteBlock(blockId)),
@@ -983,6 +1144,7 @@ export function useScriptDialogueEditor({
     canUndo: !isBusy && historyPast.length > 0,
     canRedo: !isBusy && historyFuture.length > 0,
     insertAfterBlock: queuedInsertAfterBlock,
+    insertSourceBlock: queuedInsertSourceBlock,
     changeBlockSpeaker: queuedChangeBlockSpeaker,
     changeSpeakerSide: queuedChangeSpeakerSide,
     saveBlock: queuedSaveBlock,

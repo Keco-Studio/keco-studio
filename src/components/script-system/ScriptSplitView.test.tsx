@@ -2,11 +2,12 @@
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AssetRow } from '@/lib/types/libraryAssets';
 
 const replace = jest.fn();
+const waitForIdle = jest.fn(async () => true);
 let mockSearchParams = new URLSearchParams();
 
 jest.mock('next/navigation', () => ({
@@ -28,6 +29,9 @@ jest.mock('./useScriptDialogueEditor', () => ({
     isBusy: false,
     canUndo: false,
     canRedo: false,
+    waitForIdle,
+    refreshAfterFlow: async () => {},
+    insertSourceBlock: async () => true,
     insertAfterBlock: async () => {},
     saveBlock: async () => {},
     deleteBlock: async () => {},
@@ -52,6 +56,8 @@ beforeAll(() => {
 beforeEach(() => {
   mockSearchParams = new URLSearchParams();
   replace.mockReset();
+  waitForIdle.mockClear();
+  waitForIdle.mockResolvedValue(true);
 });
 
 afterEach(cleanup);
@@ -158,7 +164,7 @@ describe('ScriptSplitView plot selection', () => {
     expect(flowMarkup).not.toContain('FIRST_PLOT_CONTENT');
   });
 
-  it('keeps content-bearing Speaker rows visible in plot-node mode', () => {
+  it('projects content-bearing scene rows through the production conversation model', () => {
     const markup = renderToStaticMarkup(
       <ScriptSplitView
         libraryId="lib"
@@ -189,7 +195,7 @@ describe('ScriptSplitView plot selection', () => {
       />
     );
 
-    expect(markup).toContain('VISIBLE_SCENE_CONTENT');
+    expect(markup).toContain('Scene Start');
   });
 
   it('prefers the persisted plot graph over row-derived branch edges', () => {
@@ -274,7 +280,7 @@ describe('ScriptSplitView plot selection', () => {
     );
 
     expect(markup).toContain('Open the door');
-    expect(markup).toContain('choicePanel');
+    expect(markup).toContain('aria-label="Player choice"');
     expect(markup).toContain('Take the stairs');
     expect(markup).not.toContain('Hidden');
     expect(markup).not.toContain('Restart');
@@ -403,15 +409,17 @@ describe('Script workspace views', () => {
     expect(markup).not.toContain('aria-label="Script flow chart"');
   });
 
-  it('replaces the route with the canonical selected-view URL', () => {
+  it('replaces the route with the canonical selected-view URL', async () => {
     const { rerender } = render(workspace());
 
     fireEvent.click(screen.getByRole('button', { name: 'Flow Chart' }));
-    expect(replace).toHaveBeenCalledWith('/script-system/project-1/script/lib?view=flow');
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/script-system/project-1/script/lib?view=flow'));
+    expect(waitForIdle).toHaveBeenCalledTimes(1);
+    expect(waitForIdle.mock.invocationCallOrder[0]).toBeLessThan(replace.mock.invocationCallOrder[0]);
     mockSearchParams = new URLSearchParams('view=flow');
     rerender(workspace());
     fireEvent.click(screen.getByRole('button', { name: 'Dialogue' }));
-    expect(replace).toHaveBeenCalledWith('/script-system/project-1/script/lib');
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/script-system/project-1/script/lib'));
   });
 
   it('keeps the selected graph node when switching back to Dialogue', () => {

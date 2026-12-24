@@ -17,6 +17,13 @@ jest.mock('@/lib/services/libraryAssetsService', () => ({
 jest.mock('@/lib/utils/toast', () => ({
   showErrorToast: jest.fn(),
 }));
+jest.mock('@/lib/script-system/scriptDialogueDocumentSyncClient', () => ({
+  syncScriptDialogueDocumentWithConflictRetry: jest.fn(async (input: unknown) => ({
+    state: { markdown: '', token: { epoch: 1, revision: 2 } },
+    updatedLibraryIds: ['current-script'],
+    input,
+  })),
+}));
 
 import {
   createSerializedCommandQueue,
@@ -26,6 +33,7 @@ import {
   useScriptDialogueEditor,
 } from './useScriptDialogueEditor';
 import { queryKeys } from '@/lib/utils/queryKeys';
+import { syncScriptDialogueDocumentWithConflictRetry } from '@/lib/script-system/scriptDialogueDocumentSyncClient';
 
 function row(id: string, type: string, speaker: string): AssetRow {
   return {
@@ -246,6 +254,112 @@ describe('useScriptDialogueEditor character side', () => {
       name: 'Rival',
       type: '1',
     }));
+  });
+});
+
+describe('useScriptDialogueEditor source-backed insertion', () => {
+  it('inserts scene and narration source blocks through document synchronization', async () => {
+    const rows = [row('11111111-1111-4111-8111-111111111111', '2', 'Hero')];
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(queryKeys.libraryAssets('current-script'), rows);
+    const { result } = renderHook(() => useScriptDialogueEditor({
+      supabase: {} as SupabaseClient,
+      libraryId: 'current-script',
+      rows,
+      selectedRows: rows,
+      fields: { typeKey: 'type', nameKey: 'name', contentKey: 'content' },
+      projectId: 'project-1',
+      sourceDocumentId: 'document-1',
+      sourceToken: { epoch: 1, revision: 1 },
+    }), { wrapper: queryWrapper(queryClient) });
+
+    await act(async () => {
+      await expect(result.current.insertSourceBlock({
+        kind: 'scene', text: 'Upper hall', afterText: 'Hero：11111111-1111-4111-8111-111111111111',
+      })).resolves.toBe(true);
+      await expect(result.current.insertSourceBlock({
+        kind: 'narration', text: 'A bell rings.',
+      })).resolves.toBe(true);
+    });
+
+    expect(syncScriptDialogueDocumentWithConflictRetry).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        command: expect.objectContaining({
+          type: 'insert', text: '**Upper hall**',
+          afterText: 'Hero：11111111-1111-4111-8111-111111111111',
+        }),
+      }),
+      expect.any(Function),
+    );
+    expect(syncScriptDialogueDocumentWithConflictRetry).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        command: expect.objectContaining({ type: 'insert', text: '*A bell rings.*' }),
+      }),
+      expect.any(Function),
+    );
+  });
+
+  it('removes newly inserted dialogue rows when source synchronization fails', async () => {
+    const rows = [row('11111111-1111-4111-8111-111111111111', '2', 'Hero')];
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(queryKeys.libraryAssets('current-script'), rows);
+    const rpc = jest.fn(async (name: string, _params: Record<string, unknown>) => name === 'insert_script_dialogue_block'
+      ? {
+        data: {
+          action_row: {
+            id: '22222222-2222-4222-8222-222222222222',
+            library_id: 'current-script',
+            name: 'Hero',
+            row_index: 2,
+            property_values: { type: '3', name: 'Hero' },
+          },
+          speech_row: {
+            id: '33333333-3333-4333-8333-333333333333',
+            library_id: 'current-script',
+            name: 'Hero',
+            row_index: 3,
+            property_values: { type: '2', name: 'Hero' },
+          },
+          action_row_index: 2,
+        },
+        error: null,
+      }
+      : { data: { deleted_ids: [
+        '22222222-2222-4222-8222-222222222222',
+        '33333333-3333-4333-8333-333333333333',
+      ] }, error: null });
+    (syncScriptDialogueDocumentWithConflictRetry as jest.MockedFunction<
+      typeof syncScriptDialogueDocumentWithConflictRetry
+    >)
+      .mockRejectedValueOnce(new Error('source failed'));
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { result } = renderHook(() => useScriptDialogueEditor({
+      supabase: { rpc } as unknown as SupabaseClient,
+      libraryId: 'current-script',
+      rows,
+      selectedRows: rows,
+      fields: { typeKey: 'type', nameKey: 'name', contentKey: 'content' },
+      projectId: 'project-1',
+      sourceDocumentId: 'document-1',
+      sourceToken: { epoch: 1, revision: 1 },
+    }), { wrapper: queryWrapper(queryClient) });
+
+    await act(async () => {
+      await expect(result.current.insertAfterBlock(null, 'Hero', {
+        action: '', dialogue: 'Meet me at dawn.',
+      })).resolves.toBe(false);
+    });
+
+    expect(rpc).toHaveBeenNthCalledWith(2, 'delete_script_dialogue_block', {
+      p_library_id: 'current-script',
+      p_action_row_id: '22222222-2222-4222-8222-222222222222',
+      p_speech_row_id: '33333333-3333-4333-8333-333333333333',
+    });
+    expect(queryClient.getQueryData<AssetRow[]>(queryKeys.libraryAssets('current-script')))
+      .toEqual(rows);
+    consoleError.mockRestore();
   });
 });
 

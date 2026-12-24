@@ -11,7 +11,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AssetRow } from '@/lib/types/libraryAssets';
 import type { DocumentStateToken } from '@/lib/documents/documentStateTypes';
 import type { ScriptColumns } from '@/components/libraries/components/VisualNovelScriptView';
-import { VisualNovelScriptView } from '@/components/libraries/components/VisualNovelScriptView';
+import type { ScriptDialogueCharacter } from '@/lib/script-system/scriptDialogueBlocks';
 import {
   SCRIPT_FLOW_CHART_TOGGLE_EVENT,
   broadcastScriptFlowChartState,
@@ -29,12 +29,15 @@ import {
   type FlowGraph,
 } from '@/lib/script-system/buildScriptFlowGraph';
 import { reconcileScriptFlowGraph } from '@/lib/script-system/reconcileScriptFlowGraph';
+import { buildScriptConversationItems } from '@/lib/script-system/scriptConversationModel';
 import {
   parseScriptWorkspaceView,
   scriptWorkspaceHref,
   type ScriptWorkspaceView,
 } from '@/lib/script-system/scriptWorkspaceView';
 import { useScriptDialogueEditor } from './useScriptDialogueEditor';
+import { useScriptConversationEditor } from './useScriptConversationEditor';
+import { ScriptDialogueView } from './ScriptDialogueView';
 import { FlowChartPanel } from './FlowChartPanel';
 import { ScriptWorkspaceTabs } from './ScriptWorkspaceTabs';
 import { ScriptWorkspaceToolbar } from './ScriptWorkspaceToolbar';
@@ -52,6 +55,7 @@ export type ScriptSplitViewProps = {
   supabase?: SupabaseClient;
   sourceDocumentId?: string | null;
   sourceToken?: DocumentStateToken | null;
+  onOpenCharacter?: (character: ScriptDialogueCharacter) => void;
 };
 
 export function resolveOptionTargetPlotNodeId(
@@ -116,6 +120,7 @@ export function ScriptSplitView({
   supabase,
   sourceDocumentId,
   sourceToken,
+  onOpenCharacter,
 }: ScriptSplitViewProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -193,43 +198,22 @@ export function ScriptSplitView({
     sourceDocumentId,
     sourceToken,
   });
+  const conversationItems = useMemo(
+    () => buildScriptConversationItems(selectedRows, scriptColumns),
+    [scriptColumns, selectedRows],
+  );
+  const conversationEditor = useScriptConversationEditor({
+    projectId,
+    libraryId,
+    items: conversationItems,
+    dialogueEditor,
+  });
 
-  const editingProps = dialogueEditor.enabled
-    ? {
-        characters: dialogueEditor.characters,
-        blocks: dialogueEditor.blocks,
-        editingBlockId: dialogueEditor.editingBlockId,
-        setEditingBlockId: dialogueEditor.setEditingBlockId,
-        finishEditingBlock: dialogueEditor.finishEditingBlock,
-        isBusy: dialogueEditor.isBusy,
-        canUndo: dialogueEditor.canUndo,
-        canRedo: dialogueEditor.canRedo,
-        onUndo: () => dialogueEditor.undo(),
-        onRedo: () => dialogueEditor.redo(),
-        onInsertAfterBlock: (blockId: string, speaker: string) => (
-          dialogueEditor.insertAfterBlock(blockId, speaker)
-        ),
-        onChangeBlockSpeaker: (blockId: string, speaker: string) => (
-          dialogueEditor.changeBlockSpeaker(blockId, speaker)
-        ),
-        onChangeSpeakerSide: (speaker: string, side: 'left' | 'right') => (
-          dialogueEditor.changeSpeakerSide(speaker, side)
-        ),
-        onSaveBlock: (
-          blockId: string,
-          values: { action: string; dialogue: string },
-        ) => dialogueEditor.saveBlock(blockId, values),
-        onDeleteBlock: (blockId: string) => dialogueEditor.deleteBlock(blockId),
-        onReorderBlock: (fromIndex: number, toIndex: number) => (
-          dialogueEditor.reorderBlock(fromIndex, toIndex)
-        ),
-      }
-    : undefined;
-
-  const changeView = useCallback((nextView: ScriptWorkspaceView) => {
-    if (!projectId || dialogueEditor.isBusy || nextView === view) return;
+  const changeView = useCallback(async (nextView: ScriptWorkspaceView) => {
+    if (!projectId || conversationEditor.busy || nextView === view) return;
+    if (!await conversationEditor.flush()) return;
     router.replace(scriptWorkspaceHref({ projectId, libraryId, view: nextView }));
-  }, [dialogueEditor.isBusy, libraryId, projectId, router, view]);
+  }, [conversationEditor, libraryId, projectId, router, view]);
 
   useEffect(() => {
     broadcastScriptFlowChartState({ libraryId, collapsed: view !== 'flow' });
@@ -237,7 +221,7 @@ export function ScriptSplitView({
 
   useEffect(() => {
     const onToggle = () => {
-      changeView(view === 'flow' ? 'dialogue' : 'flow');
+      void changeView(view === 'flow' ? 'dialogue' : 'flow');
     };
     window.addEventListener(SCRIPT_FLOW_CHART_TOGGLE_EVENT, onToggle);
     return () => {
@@ -274,42 +258,24 @@ export function ScriptSplitView({
     });
   }, [graph.nodes, libraryId, rows]);
 
-  const selectOptionTarget = useCallback((targetLabel: string) => {
-    const nodeId = resolveOptionTargetPlotNodeId(
-      targetLabel,
-      rows,
-      scriptColumns.labelKey,
-      graph,
-    );
-    if (nodeId) selectPlotNode(nodeId);
-  }, [graph, rows, scriptColumns.labelKey, selectPlotNode]);
-
   return (
     <div className={styles.root}>
       <ScriptWorkspaceToolbar libraryName={libraryName} />
       <ScriptWorkspaceTabs
         value={view}
-        onChange={changeView}
-        disabled={dialogueEditor.isBusy}
+        onChange={(nextView) => void changeView(nextView)}
+        disabled={conversationEditor.busy}
       />
       <div data-script-copy-scope className={styles.body}>
         {view === 'dialogue' ? (
           <section className={`${styles.surface} ${styles.dialogueSurface}`} aria-label="Dialogue">
-            <div className={styles.leftBody} tabIndex={0} onKeyDown={e=>{
-              if ((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==='z' && !e.altKey && !(e.target as Element).closest('textarea,input,[contenteditable=true]')) {
-                e.preventDefault(); if(e.shiftKey)void dialogueEditor.redo();else void dialogueEditor.undo();
-              }
-            }}>
-                <VisualNovelScriptView
-                  rows={selectedRows}
-                  scriptColumns={scriptColumns}
-                  mode="plot-node"
-                  branchName={selectedBranchName || undefined}
-                  branchKey={plotSelection.anchorRowId ?? selectedPlotNodeId}
-                  onSelectOptionTarget={selectOptionTarget}
-                  editing={editingProps}
-                />
-            </div>
+            <ScriptDialogueView
+              items={conversationItems}
+              characters={dialogueEditor.characters}
+              editor={conversationEditor}
+              branchName={selectedBranchName || undefined}
+              onOpenCharacter={onOpenCharacter}
+            />
           </section>
         ) : null}
         {view === 'flow' ? (

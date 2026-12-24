@@ -1,0 +1,462 @@
+'use client';
+
+import {
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from 'react';
+import type { ScriptDialogueCharacter } from '@/lib/script-system/scriptDialogueBlocks';
+import type {
+  ScriptChoiceOption,
+  ScriptConversationItem,
+} from '@/lib/script-system/scriptConversationModel';
+import type {
+  ConversationInsert,
+  ScriptConversationEditor,
+} from './useScriptConversationEditor';
+import styles from './ScriptDialogueView.module.css';
+
+export type ScriptDialogueViewProps = {
+  items: ScriptConversationItem[];
+  characters: ScriptDialogueCharacter[];
+  editor: ScriptConversationEditor;
+  branchName?: string;
+  onOpenCharacter?: (character: ScriptDialogueCharacter) => void;
+};
+
+type ComposerKind = ConversationInsert['kind'];
+
+function isComposition(event: KeyboardEvent<HTMLElement>): boolean {
+  return event.nativeEvent.isComposing || event.keyCode === 229;
+}
+
+function itemText(item: ScriptConversationItem): string {
+  if (item.kind === 'dialogue') return item.dialogue;
+  if (item.kind === 'narration') return item.text;
+  if (item.kind === 'scene') return item.title;
+  return '';
+}
+
+function Avatar({ character, speaker }: {
+  character?: ScriptDialogueCharacter;
+  speaker: string;
+}) {
+  return (
+    <span className={`${styles.avatar} ${styles[`accent_${character?.color ?? 'gray'}`] ?? ''}`} aria-hidden="true">
+      {character?.letter || speaker.charAt(0) || '?'}
+    </span>
+  );
+}
+
+export function ScriptDialogueView({
+  items,
+  characters,
+  editor,
+  branchName,
+  onOpenCharacter,
+}: ScriptDialogueViewProps) {
+  const defaultSpeaker = characters[0]?.name
+    ?? items.find((item): item is Extract<ScriptConversationItem, { kind: 'dialogue' }> => (
+      item.kind === 'dialogue'
+    ))?.speaker
+    ?? '';
+  const [speaker, setSpeaker] = useState(defaultSpeaker);
+  const [composerKind, setComposerKind] = useState<ComposerKind>('dialogue');
+  const [composerText, setComposerText] = useState('');
+  const [speakerMenu, setSpeakerMenu] = useState(false);
+  const [addMenu, setAddMenu] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingText, setEditingText] = useState('');
+  const [localText, setLocalText] = useState<Record<string, string>>({});
+  const [newOptionFor, setNewOptionFor] = useState<string | null>(null);
+  const [newOptionText, setNewOptionText] = useState('');
+  const [insertAfterId, setInsertAfterId] = useState<string | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+
+  const characterByName = useMemo(
+    () => new Map(characters.map((character) => [character.name, character])),
+    [characters],
+  );
+  const movable = useMemo(
+    () => items.filter((item) => item.kind === 'dialogue' || item.kind === 'narration'),
+    [items],
+  );
+
+  const submitComposer = async () => {
+    const text = composerText.trim();
+    if (!text || editor.busy) return;
+    const position = insertAfterId ? { afterItemId: insertAfterId } : {};
+    const input: ConversationInsert = composerKind === 'dialogue'
+      ? { kind: 'dialogue', speaker, text, ...position }
+      : composerKind === 'scene'
+        ? { kind: 'scene', title: text, ...position }
+        : composerKind === 'choice'
+          ? { kind: 'choice', text, ...position }
+          : { kind: 'narration', text, ...position };
+    if (await editor.insert(input)) {
+      setComposerText('');
+      setComposerKind('dialogue');
+      setInsertAfterId(null);
+    }
+  };
+
+  const composerKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key !== 'Enter' || event.shiftKey || isComposition(event)) return;
+    event.preventDefault();
+    void submitComposer();
+  };
+
+  const saveInline = async (item: ScriptConversationItem) => {
+    const text = editingText;
+    const saved = item.kind === 'dialogue'
+      ? await editor.save(item.id, {
+        kind: 'dialogue',
+        speaker: item.speaker,
+        action: item.action,
+        text,
+      })
+      : item.kind === 'narration'
+        ? await editor.save(item.id, { kind: 'narration', text })
+        : false;
+    if (saved) {
+      setLocalText((current) => ({ ...current, [item.id]: text }));
+      setEditingId(null);
+    }
+  };
+
+  const inlineKeyDown = (
+    event: KeyboardEvent<HTMLTextAreaElement>,
+    item: ScriptConversationItem,
+  ) => {
+    if (isComposition(event)) return;
+    if (event.key === 'Backspace' && !editingText) {
+      event.preventDefault();
+      void editor.remove(item.id).then((removed) => {
+        if (removed) setEditingId(null);
+      });
+      return;
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      setEditingId(null);
+      return;
+    }
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      void saveInline(item);
+    }
+  };
+
+  const addChoiceOption = async (item: Extract<ScriptConversationItem, { kind: 'choice' }>) => {
+    const text = newOptionText.trim();
+    if (!text) return;
+    const nextIndex = item.options.length
+      ? Math.max(...item.options.map((option) => option.index)) + 1
+      : 0;
+    if (await editor.saveChoice(item.rowIds[0], { index: nextIndex, text, commands: '' })) {
+      setNewOptionFor(null);
+      setNewOptionText('');
+    }
+  };
+
+  const chooseComposerKind = (kind: ComposerKind) => {
+    setComposerKind(kind);
+    setAddMenu(false);
+    requestAnimationFrame(() => composerRef.current?.focus());
+  };
+
+  return (
+    <div className={styles.root} onKeyDown={(event) => {
+      const target = event.target as Element;
+      if (
+        (event.ctrlKey || event.metaKey)
+        && event.key.toLowerCase() === 'z'
+        && !event.altKey
+        && !target.closest('textarea,input,[contenteditable=true]')
+      ) {
+        event.preventDefault();
+        if (event.shiftKey) void editor.redo();
+        else void editor.undo();
+      }
+    }}>
+      <header className={styles.header}>
+        <div className={styles.cast} aria-label="Characters">
+          <span className={styles.castLabel}>Cast</span>
+          {characters.map((character) => (
+            <button
+              key={character.name}
+              type="button"
+              className={`${styles.castMember} ${speaker === character.name ? styles.castMemberSelected : ''}`}
+              aria-pressed={speaker === character.name}
+              onClick={() => {
+                setSpeaker(character.name);
+                onOpenCharacter?.(character);
+              }}
+            >
+              <Avatar character={character} speaker={character.name} />
+              <span>{character.name}</span>
+            </button>
+          ))}
+        </div>
+        <div className={styles.historyActions}>
+          <button type="button" aria-label="Undo" disabled={!editor.canUndo || editor.busy} onClick={() => void editor.undo()}>↶</button>
+          <button type="button" aria-label="Redo" disabled={!editor.canRedo || editor.busy} onClick={() => void editor.redo()}>↷</button>
+        </div>
+      </header>
+
+      <main className={styles.canvas}>
+        <div className={styles.conversation}>
+          {branchName ? <p className={styles.branchName} data-testid="script-branch-name">{branchName}</p> : null}
+          {items.length === 0 ? (
+            <div className={styles.emptyState}>
+              <p>No conversation yet.</p>
+              <span>Write the first line below.</span>
+            </div>
+          ) : null}
+          {items.map((item) => {
+            if (item.kind === 'scene') {
+              return (
+                <section key={item.id} className={styles.sceneCard} aria-label={`Scene ${item.title}`}>
+                  <span>Scene</span>
+                  <h2>{item.title}</h2>
+                </section>
+              );
+            }
+            if (item.kind === 'choice') {
+              return (
+                <section key={item.id} className={styles.choiceCard} aria-label="Player choice">
+                  <div className={styles.cardHeading}>
+                    <span>Player choice</span>
+                    <button type="button" onClick={() => setNewOptionFor(item.id)}>Add option</button>
+                  </div>
+                  <div className={styles.choiceOptions}>
+                    {item.options.map((option) => (
+                      <div key={option.index} className={styles.choiceOption}>
+                        <span>{option.text}</span>
+                        {option.targetLabel ? <small>→ {option.targetLabel}</small> : <small>→ End</small>}
+                        <button
+                          type="button"
+                          aria-label={`Remove option ${option.text}`}
+                          disabled={editor.busy}
+                          onClick={() => void editor.saveChoice(item.rowIds[0], { ...option, text: '' })}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ))}
+                    {newOptionFor === item.id ? (
+                      <input
+                        autoFocus
+                        aria-label="New option"
+                        value={newOptionText}
+                        onChange={(event) => setNewOptionText(event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Escape') setNewOptionFor(null);
+                          if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                            event.preventDefault();
+                            void addChoiceOption(item);
+                          }
+                        }}
+                      />
+                    ) : null}
+                  </div>
+                </section>
+              );
+            }
+
+            const index = movable.findIndex((candidate) => candidate.id === item.id);
+            const displayText = localText[item.id] ?? itemText(item);
+            const isEditing = editingId === item.id;
+            const label = item.kind === 'dialogue' ? `${item.speaker} dialogue` : 'narration';
+            if (item.kind === 'narration') {
+              return (
+                <section key={item.id} className={styles.narrationCard}>
+                  <div className={styles.narrationRule}><span>Narration</span></div>
+                  {isEditing ? (
+                    <textarea
+                      autoFocus
+                      aria-label="Edit narration"
+                      value={editingText}
+                      onChange={(event) => setEditingText(event.target.value)}
+                      onKeyDown={(event) => inlineKeyDown(event, item)}
+                      onBlur={() => void saveInline(item)}
+                    />
+                  ) : (
+                    <p onDoubleClick={() => { setEditingId(item.id); setEditingText(displayText); }}>{displayText}</p>
+                  )}
+                  <RowActions
+                    label={label}
+                    disabled={editor.busy}
+                    canMoveUp={index > 0}
+                    canMoveDown={index < movable.length - 1}
+                    onMove={(direction) => void editor.move(item.id, direction)}
+                    onInsert={() => {
+                      setInsertAfterId(item.id);
+                      composerRef.current?.focus();
+                    }}
+                  />
+                </section>
+              );
+            }
+
+            const character = characterByName.get(item.speaker);
+            return (
+              <section
+                key={item.id}
+                className={`${styles.dialogueRow} ${item.speechType === '1' ? styles.dialogueRight : ''}`}
+              >
+                <button
+                  type="button"
+                  className={styles.portrait}
+                  aria-label={`Open ${item.speaker} character`}
+                  onClick={() => character && onOpenCharacter?.(character)}
+                >
+                  <Avatar character={character} speaker={item.speaker} />
+                </button>
+                <div className={styles.dialogueContent}>
+                  <div className={styles.speakerLine}>
+                    <select
+                      className={styles.speakerSelect}
+                      aria-label={`Change speaker for ${item.speaker} dialogue`}
+                      value={item.speaker}
+                      disabled={editor.busy}
+                      onChange={(event) => void editor.changeSpeaker(item.id, event.target.value)}
+                    >
+                      {characters.map((candidate) => (
+                        <option key={candidate.name} value={candidate.name}>{candidate.name}</option>
+                      ))}
+                      {!character ? <option value={item.speaker}>{item.speaker}</option> : null}
+                    </select>
+                    {item.action ? <em>{item.action}</em> : null}
+                  </div>
+                  <div className={styles.bubble}>
+                    {isEditing ? (
+                      <textarea
+                        autoFocus
+                        aria-label={`Edit ${item.speaker} dialogue`}
+                        value={editingText}
+                        onChange={(event) => setEditingText(event.target.value)}
+                        onKeyDown={(event) => inlineKeyDown(event, item)}
+                        onBlur={() => void saveInline(item)}
+                      />
+                    ) : (
+                      <p onDoubleClick={() => { setEditingId(item.id); setEditingText(displayText); }}>{displayText}</p>
+                    )}
+                  </div>
+                  <RowActions
+                    label={label}
+                    disabled={editor.busy}
+                    canMoveUp={index > 0}
+                    canMoveDown={index < movable.length - 1}
+                    onMove={(direction) => void editor.move(item.id, direction)}
+                    onInsert={() => {
+                      setInsertAfterId(item.id);
+                      composerRef.current?.focus();
+                    }}
+                  />
+                </div>
+              </section>
+            );
+          })}
+        </div>
+      </main>
+
+      <footer className={styles.composerShell}>
+        {editor.error ? (
+          <p className={styles.error} role="alert">
+            {editor.error}{editor.retryable ? ' Review the latest Script and try again.' : ''}
+          </p>
+        ) : null}
+        <div className={styles.composer}>
+          <div className={styles.composerMenus}>
+            <button
+              type="button"
+              className={styles.speakerButton}
+              aria-label={`Current speaker ${speaker || 'none'}`}
+              onClick={() => setSpeakerMenu((open) => !open)}
+            >
+              <Avatar character={characterByName.get(speaker)} speaker={speaker} />
+              <span>{speaker || 'Speaker'}</span>
+            </button>
+            {speakerMenu ? (
+              <div className={styles.popover} role="listbox" aria-label="Choose speaker">
+                {characters.map((character) => (
+                  <button
+                    key={character.name}
+                    type="button"
+                    role="option"
+                    aria-selected={speaker === character.name}
+                    onClick={() => {
+                      setSpeaker(character.name);
+                      setSpeakerMenu(false);
+                      setComposerText((value) => value.startsWith('@') ? '' : value);
+                      composerRef.current?.focus();
+                    }}
+                  >
+                    {character.name}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+            <button type="button" className={styles.kindBadge} onClick={() => setAddMenu((open) => !open)}>
+              {composerKind === 'dialogue' ? 'Dialogue' : composerKind}
+            </button>
+          </div>
+          <textarea
+            ref={composerRef}
+            aria-label="Write the next line"
+            value={composerText}
+            rows={2}
+            placeholder={composerKind === 'dialogue' ? 'Write the next line…' : `Add ${composerKind}…`}
+            disabled={editor.busy}
+            onChange={(event) => {
+              const value = event.target.value;
+              setComposerText(value);
+              setSpeakerMenu(value.startsWith('@') && !value.slice(1).includes('@'));
+            }}
+            onKeyDown={composerKeyDown}
+          />
+          <div className={styles.addWrap}>
+            <button type="button" aria-label="Add block" onClick={() => setAddMenu((open) => !open)}>＋</button>
+            {addMenu ? (
+              <div className={`${styles.popover} ${styles.addMenu}`} role="menu" aria-label="Add block type">
+                {(['dialogue', 'narration', 'choice', 'scene'] as const).map((kind) => (
+                  <button key={kind} type="button" role="menuitem" onClick={() => chooseComposerKind(kind)}>
+                    {kind.charAt(0).toUpperCase() + kind.slice(1)}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </div>
+          <button type="button" className={styles.sendButton} aria-label="Add line" disabled={!composerText.trim() || editor.busy} onClick={() => void submitComposer()}>↑</button>
+        </div>
+        <p className={styles.composerHint}>Enter to add · Shift+Enter for a new line · @ to change speaker</p>
+      </footer>
+    </div>
+  );
+}
+
+function RowActions({
+  label,
+  disabled,
+  canMoveUp,
+  canMoveDown,
+  onMove,
+  onInsert,
+}: {
+  label: string;
+  disabled: boolean;
+  canMoveUp: boolean;
+  canMoveDown: boolean;
+  onMove: (direction: -1 | 1) => void;
+  onInsert: () => void;
+}) {
+  return (
+    <div className={styles.rowActions} aria-label={`${label} actions`}>
+      <button type="button" aria-label={`Move ${label} up`} disabled={disabled || !canMoveUp} onClick={() => onMove(-1)}>↑</button>
+      <button type="button" aria-label={`Move ${label} down`} disabled={disabled || !canMoveDown} onClick={() => onMove(1)}>↓</button>
+      <button type="button" aria-label={`Insert below ${label}`} disabled={disabled} onClick={onInsert}>＋</button>
+    </div>
+  );
+}
