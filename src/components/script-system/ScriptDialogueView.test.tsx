@@ -53,6 +53,68 @@ function editor(overrides: Partial<ScriptConversationEditor> = {}): ScriptConver
 afterEach(cleanup);
 
 describe('ScriptDialogueView', () => {
+  it('renders existing rows as semantic presentation until edit is activated', () => {
+    render(<ScriptDialogueView items={items} characters={characters} editor={editor()} />);
+
+    const scene = document.querySelector('[data-block-kind="scene"]');
+    const dialogue = document.querySelector('[data-block-kind="dialogue"]');
+    const narration = document.querySelector('[data-block-kind="narration"]');
+    expect(scene?.getAttribute('data-presentation')).toBe('divider');
+    expect(scene?.querySelector('h2')?.textContent).toBe('Moonlit dock');
+    expect(dialogue?.querySelector('p')?.textContent).toBe('Wait here.');
+    expect(narration?.querySelector('p')?.textContent).toBe('The tide turns.');
+    expect(within(scene as HTMLElement).queryByRole('textbox')).toBeNull();
+    expect(within(dialogue as HTMLElement).queryByRole('textbox')).toBeNull();
+    expect(within(dialogue as HTMLElement).queryByRole('combobox')).toBeNull();
+    expect(within(narration as HTMLElement).queryByRole('textbox')).toBeNull();
+    expect(screen.queryByText('Narration')).toBeNull();
+  });
+
+  it('activates row editing with pointer or keyboard without exposing controls by default', () => {
+    render(<ScriptDialogueView items={items} characters={characters} editor={editor()} />);
+
+    expect(screen.queryByLabelText('Edit narration')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit narration text' }));
+    expect(screen.getByLabelText('Edit narration')).not.toBeNull();
+
+    fireEvent.keyDown(screen.getByLabelText('Edit narration'), { key: 'Escape' });
+    const dialogue = screen.getByRole('button', { name: 'Edit Mara dialogue' });
+    fireEvent.keyDown(dialogue, { key: ' ' });
+    expect(screen.getByLabelText('Edit Mara dialogue')).not.toBeNull();
+  });
+
+  it('shows every cast member as a pill with a default pixel avatar', () => {
+    render(<ScriptDialogueView items={items} characters={characters} editor={editor()} />);
+
+    for (const character of characters) {
+      const pill = screen.getByRole('button', { name: `Cast character ${character.name}` });
+      expect(pill.textContent).toContain(character.name);
+      expect(pill.querySelector('[data-script-pixel-avatar="true"]')).not.toBeNull();
+    }
+    expect(screen.getByRole('button', { name: 'Add or select character' })).not.toBeNull();
+  });
+
+  it('opens the existing-row speaker picker only after explicit activation', async () => {
+    const api = editor();
+    render(<ScriptDialogueView items={items} characters={characters} editor={api} />);
+
+    expect(screen.queryByRole('combobox', { name: 'Choose speaker for Mara dialogue' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Change speaker for Mara dialogue' }));
+    const picker = screen.getByRole('combobox', { name: 'Choose speaker for Mara dialogue' });
+    fireEvent.change(picker, { target: { value: 'Ivo' } });
+    await waitFor(() => expect(api.changeSpeaker).toHaveBeenCalledWith('line-1', 'Ivo'));
+    expect(screen.queryByRole('combobox', { name: 'Choose speaker for Mara dialogue' })).toBeNull();
+  });
+
+  it('renders choices as compact cards with destinations and an inline add action', () => {
+    render(<ScriptDialogueView items={items} characters={characters} editor={editor()} />);
+
+    const option = document.querySelector('[data-choice-option-card="true"]');
+    expect(option?.textContent).toContain('Stay');
+    expect(option?.textContent).toContain('Dock');
+    expect(screen.getByRole('button', { name: 'Add option' }).textContent).toContain('+');
+  });
+
   it('focuses and flashes the conversation item owning a stable source row', () => {
     const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
     const scrollIntoView = jest.fn();
@@ -84,7 +146,7 @@ describe('ScriptDialogueView', () => {
       onOpenCharacter={onOpenCharacter}
     />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Choose character' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add or select character' }));
     fireEvent.click(within(screen.getByRole('listbox', { name: 'Characters' })).getByRole('option', { name: 'Ivo' }));
 
     expect(onOpenCharacter).toHaveBeenCalledWith(characters[1]);
@@ -121,6 +183,7 @@ describe('ScriptDialogueView', () => {
     expect(screen.queryByRole('listbox', { name: 'Choose speaker' })).toBeNull();
     fireEvent.change(composer, { target: { value: '@' } });
     const picker = screen.getByRole('listbox', { name: 'Choose speaker' });
+    expect(picker.closest('[data-picker-placement="top"]')).not.toBeNull();
     fireEvent.click(within(picker).getByRole('option', { name: 'Ivo' }));
     expect(screen.getByRole('button', { name: /current speaker ivo/i })).not.toBeNull();
   });
@@ -254,7 +317,8 @@ describe('ScriptDialogueView', () => {
     const api = editor();
     render(<ScriptDialogueView items={items} characters={characters} editor={api} />);
 
-    fireEvent.change(screen.getByLabelText('Change speaker for Mara dialogue'), {
+    fireEvent.click(screen.getByRole('button', { name: 'Change speaker for Mara dialogue' }));
+    fireEvent.change(screen.getByLabelText('Choose speaker for Mara dialogue'), {
       target: { value: 'Ivo' },
     });
 

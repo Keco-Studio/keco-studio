@@ -26,15 +26,9 @@
   color: var(--picker-navy);
   text-align: left;
 }
-.trigger > span {
-  display: grid;
+.trigger > .pixelAvatar {
   width: 25px;
   height: 25px;
-  place-items: center;
-  border-radius: 7px;
-  background: #e8f5fd;
-  color: #167bbd;
-  font-weight: 800;
 }
 .trigger strong { overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .trigger i { color: #8493a3; font-style: normal; }
@@ -52,6 +46,12 @@
   filter: drop-shadow(0 18px 36px rgba(22, 50, 93, .16));
 }
 .attached[data-floating='true'] { position: absolute; top: 100%; left: 0; }
+.attached[data-floating='true'][data-picker-placement='top'] {
+  top: auto;
+  bottom: 100%;
+  margin-top: 0;
+  margin-bottom: 8px;
+}
 .popover, .panel { border: 1px solid var(--picker-line); background: #fff; }
 .popover { width: min(310px, calc(100vw - 32px)); border-radius: 12px; }
 .popoverHeader { display: flex; align-items: center; justify-content: space-between; padding: 10px 11px; border-bottom: 1px solid var(--picker-line); }
@@ -131,8 +131,135 @@
 .fileInput { position: absolute; inset: 0; width: 100% !important; height: 100%; min-height: 0 !important; opacity: 0; cursor: inherit; }
 .error { margin: 9px 0 0; padding: 8px 9px; border: 1px solid #efc4bd; border-radius: 7px; background: #fff4f2; color: #963d32; font-size: 11px; }
 
+.stripRoot {
+  min-width: 0;
+}
+
+.strip {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.castPill {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 11px 4px 5px;
+  border: 1px solid #d5dee8;
+  border-radius: 12px;
+  background: #fff;
+  color: #17263b;
+  white-space: nowrap;
+}
+
+.castPill[aria-pressed='true'] {
+  border-color: #b8d9f7;
+  background: #f4faff;
+  color: #086dba;
+}
+
+.castPill strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.castPill .pixelAvatar {
+  width: 34px;
+  height: 34px;
+}
+
+.addCharacter {
+  display: grid;
+  width: 38px;
+  height: 38px;
+  flex: 0 0 38px;
+  place-items: center;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: #43516a;
+  font-size: 23px;
+}
+
+.addCharacter:hover,
+.addCharacter:focus-visible {
+  background: #edf6ff;
+  color: #0877cb;
+}
+
+.pixelAvatar {
+  --pixel-hair: #315477;
+  --pixel-skin: #f4c58f;
+  --pixel-shirt: #2895df;
+  position: relative;
+  display: block;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 auto;
+  overflow: hidden;
+  border: 2px solid #e4e9ef;
+  border-radius: 50%;
+  background: #dff1ff;
+  image-rendering: pixelated;
+}
+
+.pixelAvatar[data-tone='1'] { --pixel-hair: #9a4a22; --pixel-shirt: #ed8a28; background: #ffebbd; }
+.pixelAvatar[data-tone='2'] { --pixel-hair: #384937; --pixel-shirt: #4da76b; background: #dff2d9; }
+.pixelAvatar[data-tone='3'] { --pixel-hair: #60427c; --pixel-shirt: #8b69c7; background: #eee4fb; }
+.pixelAvatar[data-tone='4'] { --pixel-hair: #714731; --pixel-shirt: #de5a75; background: #fbe1e8; }
+.pixelAvatar[data-tone='5'] { --pixel-hair: #263b46; --pixel-shirt: #338e93; background: #d9f0ef; }
+
+.pixelHair {
+  position: absolute;
+  z-index: 2;
+  top: 6px;
+  left: 8px;
+  width: 16px;
+  height: 8px;
+  border-radius: 3px 3px 0 0;
+  background: var(--pixel-hair);
+  box-shadow: -3px 4px 0 var(--pixel-hair), 13px 4px 0 var(--pixel-hair);
+}
+
+.pixelFace {
+  position: absolute;
+  z-index: 1;
+  top: 10px;
+  left: 9px;
+  display: flex;
+  width: 14px;
+  height: 13px;
+  align-items: center;
+  justify-content: space-around;
+  padding-top: 3px;
+  background: var(--pixel-skin);
+}
+
+.pixelFace i {
+  width: 2px;
+  height: 3px;
+  background: #26354b;
+}
+
+.pixelBody {
+  position: absolute;
+  bottom: -2px;
+  left: 5px;
+  width: 22px;
+  height: 13px;
+  border-radius: 6px 6px 0 0;
+  background: var(--pixel-shirt);
+}
+
 @media (max-width: 680px) {
   .attached { display: grid; }
   .popover, .panel { width: min(360px, calc(100vw - 32px)); }
   .panel { margin: -1px 0 0; border-radius: 0 0 12px 12px; }
+  .castPill strong { display: none; }
+  .castPill { min-height: 40px; padding: 3px; border-radius: 50%; }
+  .castPill .pixelAvatar { width: 32px; height: 32px; }
+  .trigger { min-width: 118px; }
 }

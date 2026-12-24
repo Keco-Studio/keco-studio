@@ -19,7 +19,7 @@ import type {
   ConversationInsert,
   ScriptConversationEditor,
 } from './useScriptConversationEditor';
-import { ScriptCharacterPicker } from './ScriptCharacterPicker';
+import { ScriptCharacterPicker, ScriptPixelAvatar } from './ScriptCharacterPicker';
 import styles from './ScriptDialogueView.module.css';
 
 export type ScriptDialogueViewProps = {
@@ -48,15 +48,8 @@ function itemText(item: ScriptConversationItem): string {
   return '';
 }
 
-function Avatar({ character, speaker }: {
-  character?: ScriptDialogueCharacter;
-  speaker: string;
-}) {
-  return (
-    <span className={`${styles.avatar} ${styles[`accent_${character?.color ?? 'gray'}`] ?? ''}`} aria-hidden="true">
-      {character?.letter || speaker.charAt(0) || '?'}
-    </span>
-  );
+function avatarTone(character?: ScriptDialogueCharacter): number | undefined {
+  return character ? ['blue', 'orange', 'green', 'purple', 'pink', 'teal', 'gray'].indexOf(character.color) : undefined;
 }
 
 export const ScriptDialogueView = forwardRef<ScriptDialogueViewHandle, ScriptDialogueViewProps>(function ScriptDialogueView({
@@ -77,6 +70,7 @@ export const ScriptDialogueView = forwardRef<ScriptDialogueViewHandle, ScriptDia
   const [speakerMenu, setSpeakerMenu] = useState(false);
   const [addMenu, setAddMenu] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [speakerPickerFor, setSpeakerPickerFor] = useState<string | null>(null);
   const [editingText, setEditingText] = useState('');
   const [localText, setLocalText] = useState<Record<string, string>>({});
   const [newOptionFor, setNewOptionFor] = useState<string | null>(null);
@@ -296,11 +290,11 @@ export const ScriptDialogueView = forwardRef<ScriptDialogueViewHandle, ScriptDia
     }}>
       <header className={styles.header}>
         <div className={styles.cast} aria-label="Characters">
-          <span className={styles.castLabel}>Cast</span>
           <ScriptCharacterPicker
             characters={pickerCharacters}
             selectedName={speaker}
-            allowNarrator
+            variant="strip"
+            triggerLabel="Add or select character"
             onSelect={(nextSpeaker) => {
               setSpeaker(nextSpeaker);
               const character = characterByName.get(nextSpeaker);
@@ -336,11 +330,12 @@ export const ScriptDialogueView = forwardRef<ScriptDialogueViewHandle, ScriptDia
                   }}
                   className={`${styles.sceneCard} ${sourceFlashId === item.id ? styles.sourceFlash : ''}`}
                   aria-label={`Scene ${displayText}`}
+                  data-block-kind="scene"
+                  data-presentation="divider"
                   data-source-row-ids={item.rowIds.join(' ')}
                   data-source-flash={sourceFlashId === item.id || undefined}
                   tabIndex={-1}
                 >
-                  <span>Scene</span>
                   {isEditing ? (
                     <textarea
                       autoFocus
@@ -353,6 +348,7 @@ export const ScriptDialogueView = forwardRef<ScriptDialogueViewHandle, ScriptDia
                   ) : (
                     <button
                       type="button"
+                      className={styles.sceneDisplay}
                       aria-label={`Edit scene ${displayText}`}
                       ref={(node) => {
                         if (node) editEntryRefs.current.set(item.id, node);
@@ -398,13 +394,9 @@ export const ScriptDialogueView = forwardRef<ScriptDialogueViewHandle, ScriptDia
                   data-source-flash={sourceFlashId === item.id || undefined}
                   tabIndex={-1}
                 >
-                  <div className={styles.cardHeading}>
-                    <span>Player choice</span>
-                    <button type="button" onClick={() => setNewOptionFor(item.id)}>Add option</button>
-                  </div>
                   <div className={styles.choiceOptions}>
                     {item.options.map((option) => (
-                      <div key={option.index} className={styles.choiceOption}>
+                      <div key={option.index} className={styles.choiceOption} data-choice-option-card="true">
                         {choiceDraft?.itemId === item.id && choiceDraft.index === option.index ? (
                           <>
                             <input
@@ -430,10 +422,9 @@ export const ScriptDialogueView = forwardRef<ScriptDialogueViewHandle, ScriptDia
                           </>
                         ) : (
                           <>
-                            <span>{option.text}</span>
-                            {option.targetLabel ? <small>→ {option.targetLabel}</small> : <small>→ End</small>}
                             <button
                               type="button"
+                              className={styles.choiceDisplay}
                               aria-label={`Edit option ${option.text}`}
                               disabled={editor.busy}
                               onClick={() => setChoiceDraft({
@@ -445,9 +436,13 @@ export const ScriptDialogueView = forwardRef<ScriptDialogueViewHandle, ScriptDia
                                 targetLabel: option.targetLabel ?? '',
                                 commands: option.commands,
                               })}
-                            >Edit</button>
+                            >
+                              <strong>{option.text}</strong>
+                              {option.targetLabel ? <small>Enter “{option.targetLabel}”</small> : <small>End conversation</small>}
+                            </button>
                             <button
                               type="button"
+                              className={styles.choiceRemove}
                               aria-label={`Remove option ${option.text}`}
                               disabled={editor.busy}
                               onClick={() => void editor.saveChoice(item.rowIds[0], { ...option, text: '' })}
@@ -471,6 +466,12 @@ export const ScriptDialogueView = forwardRef<ScriptDialogueViewHandle, ScriptDia
                         }}
                       />
                     ) : null}
+                    <button
+                      type="button"
+                      className={styles.addOption}
+                      aria-label="Add option"
+                      onClick={() => setNewOptionFor(item.id)}
+                    >+ Add option</button>
                   </div>
                 </section>
               );
@@ -489,11 +490,11 @@ export const ScriptDialogueView = forwardRef<ScriptDialogueViewHandle, ScriptDia
                     else itemRootRefs.current.delete(item.id);
                   }}
                   className={`${styles.narrationCard} ${sourceFlashId === item.id ? styles.sourceFlash : ''}`}
+                  data-block-kind="narration"
                   data-source-row-ids={item.rowIds.join(' ')}
                   data-source-flash={sourceFlashId === item.id || undefined}
                   tabIndex={-1}
                 >
-                  <div className={styles.narrationRule}><span>Narration</span></div>
                   {isEditing ? (
                     <textarea
                       autoFocus
@@ -506,7 +507,8 @@ export const ScriptDialogueView = forwardRef<ScriptDialogueViewHandle, ScriptDia
                   ) : (
                     <button
                       type="button"
-                      aria-label="Edit narration"
+                      className={styles.narrationDisplay}
+                      aria-label="Edit narration text"
                       ref={(node) => {
                         if (node) editEntryRefs.current.set(item.id, node);
                         else editEntryRefs.current.delete(item.id);
@@ -518,7 +520,7 @@ export const ScriptDialogueView = forwardRef<ScriptDialogueViewHandle, ScriptDia
                         if (event.key === 'ArrowUp') focusAdjacentEntry(item.id, -1);
                         if (event.key === 'ArrowDown') focusAdjacentEntry(item.id, 1);
                       }}
-                    >{displayText}</button>
+                    ><p>{displayText}</p></button>
                   )}
                   <RowActions
                     label={label}
@@ -548,6 +550,7 @@ export const ScriptDialogueView = forwardRef<ScriptDialogueViewHandle, ScriptDia
                   else itemRootRefs.current.delete(item.id);
                 }}
                 className={`${styles.dialogueRow} ${item.speechType === '1' ? styles.dialogueRight : ''} ${sourceFlashId === item.id ? styles.sourceFlash : ''}`}
+                data-block-kind="dialogue"
                 data-source-row-ids={item.rowIds.join(' ')}
                 data-source-flash={sourceFlashId === item.id || undefined}
                 tabIndex={-1}
@@ -558,22 +561,40 @@ export const ScriptDialogueView = forwardRef<ScriptDialogueViewHandle, ScriptDia
                   aria-label={`Open ${item.speaker} character`}
                   onClick={() => character && onOpenCharacter?.(character)}
                 >
-                  <Avatar character={character} speaker={item.speaker} />
+                  <ScriptPixelAvatar name={item.speaker} tone={avatarTone(character)} />
                 </button>
                 <div className={styles.dialogueContent}>
                   <div className={styles.speakerLine}>
-                    <select
-                      className={styles.speakerSelect}
-                      aria-label={`Change speaker for ${item.speaker} dialogue`}
-                      value={item.speaker}
-                      disabled={editor.busy}
-                      onChange={(event) => void editor.changeSpeaker(item.id, event.target.value)}
-                    >
-                      {characters.map((candidate) => (
-                        <option key={candidate.name} value={candidate.name}>{candidate.name}</option>
-                      ))}
-                      {!character ? <option value={item.speaker}>{item.speaker}</option> : null}
-                    </select>
+                    {speakerPickerFor === item.id ? (
+                      <select
+                        autoFocus
+                        className={styles.speakerSelect}
+                        aria-label={`Choose speaker for ${item.speaker} dialogue`}
+                        defaultValue={item.speaker}
+                        disabled={editor.busy}
+                        onBlur={() => setSpeakerPickerFor(null)}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Escape') setSpeakerPickerFor(null);
+                        }}
+                        onChange={(event) => {
+                          void editor.changeSpeaker(item.id, event.target.value);
+                          setSpeakerPickerFor(null);
+                        }}
+                      >
+                        {characters.map((candidate) => (
+                          <option key={candidate.name} value={candidate.name}>{candidate.name}</option>
+                        ))}
+                        {!character ? <option value={item.speaker}>{item.speaker}</option> : null}
+                      </select>
+                    ) : (
+                      <button
+                        type="button"
+                        className={styles.speakerName}
+                        aria-label={`Change speaker for ${item.speaker} dialogue`}
+                        disabled={editor.busy}
+                        onClick={() => setSpeakerPickerFor(item.id)}
+                      >{item.speaker}</button>
+                    )}
                     {item.action ? <em>{item.action}</em> : null}
                   </div>
                   <div className={styles.bubble}>
@@ -589,6 +610,7 @@ export const ScriptDialogueView = forwardRef<ScriptDialogueViewHandle, ScriptDia
                     ) : (
                       <button
                         type="button"
+                        className={styles.dialogueDisplay}
                         aria-label={`Edit ${item.speaker} dialogue`}
                         ref={(node) => {
                           if (node) editEntryRefs.current.set(item.id, node);
@@ -601,7 +623,7 @@ export const ScriptDialogueView = forwardRef<ScriptDialogueViewHandle, ScriptDia
                           if (event.key === 'ArrowUp') focusAdjacentEntry(item.id, -1);
                           if (event.key === 'ArrowDown') focusAdjacentEntry(item.id, 1);
                         }}
-                      >{displayText}</button>
+                      ><p>{displayText}</p></button>
                     )}
                   </div>
                   <RowActions
@@ -648,16 +670,19 @@ export const ScriptDialogueView = forwardRef<ScriptDialogueViewHandle, ScriptDia
               onOpenChange={setSpeakerMenu}
               listLabel="Choose speaker"
               triggerLabel={`Current speaker ${speaker || 'none'}`}
+              placement="top"
             />
-            <button type="button" className={styles.kindBadge} onClick={() => setAddMenu((open) => !open)}>
-              {composerKind === 'dialogue' ? 'Dialogue' : composerKind}
-            </button>
+            {composerKind !== 'dialogue' ? (
+              <button type="button" className={styles.kindBadge} onClick={() => setAddMenu((open) => !open)}>
+                {composerKind}
+              </button>
+            ) : null}
           </div>
           <textarea
             ref={composerRef}
             aria-label="Write the next line"
             value={composerText}
-            rows={2}
+            rows={1}
             placeholder={composerKind === 'dialogue' ? 'Write the next line…' : `Add ${composerKind}…`}
             disabled={editor.busy}
             onChange={(event) => {

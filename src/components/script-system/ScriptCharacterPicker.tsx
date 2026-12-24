@@ -26,7 +26,32 @@ export type ScriptCharacterPickerProps = {
   onOpenChange?: (open: boolean) => void;
   listLabel?: string;
   triggerLabel?: string;
+  variant?: 'trigger' | 'strip';
+  placement?: 'top' | 'bottom';
 };
+
+function avatarTone(name: string): number {
+  let value = 0;
+  for (let index = 0; index < name.length; index += 1) {
+    value = (value * 31 + name.charCodeAt(index)) >>> 0;
+  }
+  return value % 6;
+}
+
+export function ScriptPixelAvatar({ name, tone }: { name: string; tone?: number }) {
+  return (
+    <span
+      className={styles.pixelAvatar}
+      data-script-pixel-avatar="true"
+      data-tone={tone ?? avatarTone(name)}
+      aria-hidden="true"
+    >
+      <span className={styles.pixelHair} />
+      <span className={styles.pixelFace}><i /><i /></span>
+      <span className={styles.pixelBody} />
+    </span>
+  );
+}
 
 function newCharacterId(): string {
   const randomId = typeof crypto !== 'undefined' && 'randomUUID' in crypto
@@ -55,6 +80,8 @@ export function ScriptCharacterPicker({
   onOpenChange,
   listLabel = 'Characters',
   triggerLabel = 'Choose character',
+  variant = 'trigger',
+  placement = 'bottom',
 }: ScriptCharacterPickerProps) {
   const [internalOpen, setInternalOpen] = useState(openByDefault);
   const open = controlledOpen ?? internalOpen;
@@ -165,21 +192,50 @@ export function ScriptCharacterPicker({
   );
 
   return (
-    <div className={styles.root}>
-      <button
-        type="button"
-        className={styles.trigger}
-        aria-label={triggerLabel}
-        aria-expanded={open}
-        onClick={openPicker}
-      >
-        <span aria-hidden>{selectedName?.charAt(0) || '＋'}</span>
-        <strong>{selectedName || 'Choose character'}</strong>
-        <i aria-hidden>⌄</i>
-      </button>
+    <div className={`${styles.root} ${variant === 'strip' ? styles.stripRoot : ''}`}>
+      {variant === 'strip' ? (
+        <div className={styles.strip} aria-label="Character cast">
+          {characters.map((character, index) => (
+            <button
+              key={character.id}
+              type="button"
+              className={styles.castPill}
+              aria-label={`Cast character ${character.name}`}
+              aria-pressed={character.name === selectedName}
+              onClick={() => choose(character.name)}
+            >
+              <ScriptPixelAvatar name={character.name} tone={index} />
+              <strong>{character.name}</strong>
+            </button>
+          ))}
+          <button
+            type="button"
+            className={styles.addCharacter}
+            aria-label={triggerLabel}
+            aria-expanded={open}
+            onClick={openPicker}
+          >＋</button>
+        </div>
+      ) : (
+        <button
+          type="button"
+          className={styles.trigger}
+          aria-label={triggerLabel}
+          aria-expanded={open}
+          onClick={openPicker}
+        >
+          <ScriptPixelAvatar name={selectedName || 'Character'} />
+          <strong>{selectedName || 'Choose character'}</strong>
+          <i aria-hidden>⌄</i>
+        </button>
+      )}
 
       {open ? (
-        <div className={styles.attached} data-floating={!openByDefault || undefined}>
+        <div
+          className={styles.attached}
+          data-floating={!openByDefault || undefined}
+          data-picker-placement={placement}
+        >
           <div className={styles.popover}>
             <div className={styles.popoverHeader}>
               <span>Cast</span>
@@ -219,7 +275,7 @@ export function ScriptCharacterPicker({
                           src={`/api/storyboards/${storyboardId}/export?characterId=${encodeURIComponent(character.id)}&revision=${revision ?? 0}`}
                           alt={`${character.name} reference`}
                         />
-                      ) : <span aria-hidden>{option.name.charAt(0) || '?'}</span>}
+                      ) : <ScriptPixelAvatar name={option.name} />}
                       <h3>{option.name}</h3>
                       {character ? <small>{character.appearance || 'Add appearance notes'}</small> : <small>Scene direction</small>}
                     </button>

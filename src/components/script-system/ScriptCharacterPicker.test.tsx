@@ -14,6 +14,26 @@ const characters = [
 ];
 
 describe('ScriptCharacterPicker', () => {
+  it('renders the complete cast as a strip and opens the shared picker from its add control', () => {
+    const onSelect = jest.fn();
+    render(<ScriptCharacterPicker
+      characters={characters}
+      selectedName="Mara"
+      onSelect={onSelect}
+      variant="strip"
+      triggerLabel="Add or select character"
+    />);
+
+    expect(screen.getByRole('button', { name: 'Cast character Mara' })
+      .querySelector('[data-script-pixel-avatar="true"]')).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Cast character Ivo' })
+      .querySelector('[data-script-pixel-avatar="true"]')).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Cast character Ivo' }));
+    expect(onSelect).toHaveBeenCalledWith('Ivo');
+    fireEvent.click(screen.getByRole('button', { name: 'Add or select character' }));
+    expect(screen.getByRole('listbox', { name: 'Characters' })).not.toBeNull();
+  });
+
   it('selects characters and Narrator with the keyboard', () => {
     const onSelect = jest.fn();
     render(<ScriptCharacterPicker
