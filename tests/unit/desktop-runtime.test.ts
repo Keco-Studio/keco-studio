@@ -3,9 +3,13 @@
 import { Blob as NodeBlob } from 'node:buffer';
 import {
   DesktopAgentStatusContractError,
+  DesktopMcpStatusContractError,
   DesktopRuntimeContractError,
   MAX_DESKTOP_FILE_BYTES,
+  connectDesktopMcp,
+  disconnectDesktopMcp,
   getDesktopAgentStatus,
+  getDesktopMcpStatus,
   getDesktopRuntimeInfo,
   hasDesktopCapability,
   openExternalUrl,
@@ -64,14 +68,58 @@ describe('desktop runtime adapter', () => {
         'desktop.open_external_url',
         'desktop.save_file.v1',
         'desktop.skills.v1',
+        'desktop.mcp.v1',
       ],
     });
     installBridge(invoke);
 
     await expect(getDesktopRuntimeInfo()).resolves.toMatchObject({
       kind: 'desktop',
-      capabilities: expect.arrayContaining(['desktop.skills.v1']),
+      capabilities: expect.arrayContaining(['desktop.skills.v1', 'desktop.mcp.v1']),
     });
+  });
+
+  it.each([
+    [{ status: 'disconnected' }, { status: 'disconnected' }],
+    [{ status: 'connecting' }, { status: 'connecting' }],
+    [{ status: 'connected', toolCount: 7 }, { status: 'connected', toolCount: 7 }],
+    [{ status: 'error', reason: 'login_required' }, { status: 'error', reason: 'login_required' }],
+  ])('returns a strictly validated Keco MCP status', async (nativeStatus, expected) => {
+    const invoke = jest.fn().mockResolvedValue(nativeStatus);
+    installBridge(invoke);
+
+    await expect(getDesktopMcpStatus()).resolves.toEqual(expected);
+    expect(invoke).toHaveBeenCalledWith('desktop.mcp_status', {});
+  });
+
+  it.each([
+    {},
+    { status: 'connected', toolCount: -1 },
+    { status: 'connected', toolCount: 1.5 },
+    { status: 'connected', toolCount: 7, accessToken: 'must-not-pass' },
+    { status: 'error', reason: 'native_secret_detail' },
+    { status: 'disconnected', detail: 'internal' },
+  ])('rejects malformed or over-permissive Keco MCP status data', async (value) => {
+    installBridge(jest.fn().mockResolvedValue(value));
+
+    await expect(getDesktopMcpStatus()).rejects.toBeInstanceOf(DesktopMcpStatusContractError);
+  });
+
+  it('starts and disconnects Keco MCP through the fixed empty-payload commands', async () => {
+    const invoke = jest.fn()
+      .mockResolvedValueOnce({ status: 'started' })
+      .mockResolvedValueOnce({ status: 'cancelled' })
+      .mockResolvedValueOnce({ status: 'disconnected' });
+    installBridge(invoke);
+
+    await expect(connectDesktopMcp()).resolves.toEqual({ status: 'started' });
+    await expect(disconnectDesktopMcp()).resolves.toEqual({ status: 'cancelled' });
+    await expect(disconnectDesktopMcp()).resolves.toEqual({ status: 'disconnected' });
+    expect(invoke.mock.calls).toEqual([
+      ['desktop.mcp_connect', {}],
+      ['desktop.mcp_disconnect', {}],
+      ['desktop.mcp_disconnect', {}],
+    ]);
   });
 
   it('distinguishes browsers from legacy desktop clients', async () => {

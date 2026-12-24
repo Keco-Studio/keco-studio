@@ -2,12 +2,19 @@
 
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import DesktopAgentStatus from '@/components/mcp/DesktopAgentStatus';
-import { getDesktopAgentStatus, getDesktopRuntimeInfo } from '@/lib/desktopRuntime';
+import {
+  getDesktopAgentStatus,
+  getDesktopMcpStatus,
+  getDesktopRuntimeInfo,
+} from '@/lib/desktopRuntime';
 
 jest.mock('@/lib/desktopRuntime', () => ({
   getDesktopBridge: () => typeof window !== 'undefined' ? window.zero : undefined,
   getDesktopAgentStatus: jest.fn(),
+  getDesktopMcpStatus: jest.fn(),
   getDesktopRuntimeInfo: jest.fn(),
+  connectDesktopMcp: jest.fn(),
+  disconnectDesktopMcp: jest.fn(),
   installSkill: jest.fn(),
   refreshSkillCatalog: jest.fn(),
   setSkillEnabled: jest.fn(),
@@ -34,6 +41,8 @@ describe('DesktopAgentStatus', () => {
   beforeEach(() => {
     jest.mocked(getDesktopRuntimeInfo).mockReset();
     jest.mocked(getDesktopAgentStatus).mockReset();
+    jest.mocked(getDesktopMcpStatus).mockReset();
+    jest.mocked(getDesktopMcpStatus).mockResolvedValue({ status: 'disconnected' });
   });
 
   afterEach(() => {
@@ -55,6 +64,7 @@ describe('DesktopAgentStatus', () => {
     await waitFor(() => expect(container.innerHTML).toBe(''));
     expect(container.innerHTML).toBe('');
     expect(getDesktopAgentStatus).not.toHaveBeenCalled();
+    expect(screen.queryByText('Keco MCP')).toBeNull();
   });
 
   it('shows Desktop identity while the Agent check is in progress', async () => {
@@ -92,6 +102,20 @@ describe('DesktopAgentStatus', () => {
     render(<DesktopAgentStatus />);
     expect(await screen.findByRole('heading', { name: 'Official Skills' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Install Keco Create Map' })).toBeTruthy();
+  });
+
+  it('shows Keco MCP controls only when the desktop declares the MCP capability', async () => {
+    installDesktopBridge();
+    jest.mocked(getDesktopRuntimeInfo).mockResolvedValue({
+      ...runtime,
+      protocolVersion: 3,
+      capabilities: ['desktop.mcp.v1'],
+    });
+    jest.mocked(getDesktopAgentStatus).mockResolvedValue(connected());
+
+    render(<DesktopAgentStatus />);
+    expect(await screen.findByRole('heading', { name: 'Keco MCP' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Connect Keco MCP' })).toBeTruthy();
   });
 
   it('shows each installed Skill and its version, enabled state, and status', async () => {
