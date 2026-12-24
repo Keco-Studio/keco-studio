@@ -74,6 +74,48 @@ import {
 const PROJECT_ID = '11111111-1111-4111-8111-111111111111';
 const STORYBOARD_ID = '22222222-2222-4222-8222-222222222222';
 const USER_ID = '33333333-3333-4333-8333-333333333333';
+const MEDIA_ROOT = `${USER_ID}/${PROJECT_ID}/storyboards/${STORYBOARD_ID}`;
+const mediaContent = {
+  version: 1 as const,
+  name: 'Opening',
+  directorNotes: '',
+  dialogue: [],
+  source: null,
+  characters: [
+    {
+      id: 'visitor', name: 'Visitor', appearance: 'Blue raincoat',
+      reference: {
+        path: `${MEDIA_ROOT}/characters/visitor/44444444-4444-4444-8444-444444444444.png`,
+        mimeType: 'image/png' as const,
+      },
+    },
+    {
+      id: 'host', name: 'Host', appearance: 'Black coat',
+      reference: {
+        path: `${MEDIA_ROOT}/characters/host/55555555-5555-4555-8555-555555555555.png`,
+        mimeType: 'image/png' as const,
+      },
+    },
+  ],
+  shots: [
+    {
+      id: 'door', sourceRowId: null, scene: 'Door', speaker: '', dialogue: '',
+      durationSeconds: 3, cameraMovement: 'static' as const, effects: [], branches: [],
+      artwork: {
+        path: `${MEDIA_ROOT}/shots/door/66666666-6666-4666-8666-666666666666.png`,
+        mimeType: 'image/png' as const,
+      },
+      backdrop: {
+        path: `${MEDIA_ROOT}/shots/door/backdrops/77777777-7777-4777-8777-777777777777.webp`,
+        mimeType: 'image/webp' as const,
+      },
+    },
+    {
+      id: 'hall', sourceRowId: null, scene: 'Hall', speaker: '', dialogue: '',
+      durationSeconds: 3, cameraMovement: 'static' as const, effects: [], branches: [],
+    },
+  ],
+};
 const params = { params: Promise.resolve({ storyboardId: STORYBOARD_ID }) };
 const row = {
   id: STORYBOARD_ID,
@@ -323,6 +365,126 @@ describe('Storyboard file API', () => {
     expect(response.status).toBe(409);
     await expect(response.json()).resolves.toEqual({
       error: 'Storyboard was changed elsewhere. Reload before saving again.',
+    });
+  });
+
+  it('returns 409 before media validation when a stale client retains its formerly valid reference', async () => {
+    const oldReference = mediaContent.characters[0].reference;
+    const current = {
+      ...row,
+      revision: 2,
+      content: {
+        ...mediaContent,
+        characters: [{
+          ...mediaContent.characters[0],
+          reference: {
+            path: `${MEDIA_ROOT}/characters/visitor/88888888-8888-4888-8888-888888888888.png`,
+            mimeType: 'image/png' as const,
+          },
+        }, mediaContent.characters[1]],
+      },
+    };
+    getStoryboard.mockResolvedValue(current);
+
+    const response = await PATCH(
+      new NextRequest(`https://example.test/api/storyboards/${STORYBOARD_ID}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          revision: 1,
+          content: {
+            ...mediaContent,
+            characters: [{ ...mediaContent.characters[0], reference: oldReference }, mediaContent.characters[1]],
+          },
+        }),
+      }),
+      params,
+    );
+
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toEqual({
+      error: 'Storyboard was changed elsewhere. Reload before saving again.',
+    });
+    expect(saveStoryboard).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['character reference', (content: typeof mediaContent) => ({
+      ...content,
+      characters: [{
+        ...content.characters[0],
+        reference: { ...content.characters[0].reference, path: `${MEDIA_ROOT}/characters/visitor/99999999-9999-4999-8999-999999999999.png` },
+      }, content.characters[1]],
+    })],
+    ['shot artwork', (content: typeof mediaContent) => ({
+      ...content,
+      shots: [{
+        ...content.shots[0],
+        artwork: { ...content.shots[0].artwork, path: `${MEDIA_ROOT}/shots/door/99999999-9999-4999-8999-999999999999.png` },
+      }, content.shots[1]],
+    })],
+    ['shot backdrop', (content: typeof mediaContent) => ({
+      ...content,
+      shots: [{
+        ...content.shots[0],
+        backdrop: { ...content.shots[0].backdrop, path: `${MEDIA_ROOT}/shots/door/backdrops/99999999-9999-4999-8999-999999999999.webp` },
+      }, content.shots[1]],
+    })],
+    ['cross-entity move', (content: typeof mediaContent) => ({
+      ...content,
+      characters: [
+        { ...content.characters[0], reference: content.characters[1].reference },
+        { ...content.characters[1], reference: undefined },
+      ],
+    })],
+  ])('returns 422 for a current-revision client-authored %s', async (_label, mutate) => {
+    const current = { ...row, revision: 2, content: mediaContent };
+    getStoryboard.mockResolvedValue(current);
+
+    const response = await PATCH(
+      new NextRequest(`https://example.test/api/storyboards/${STORYBOARD_ID}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ revision: 2, content: mutate(mediaContent) }),
+      }),
+      params,
+    );
+
+    expect(response.status).toBe(422);
+    await expect(response.json()).resolves.toEqual({ error: 'Invalid Storyboard media reference' });
+    expect(saveStoryboard).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['retains exact references', mediaContent],
+    ['removes references', {
+      ...mediaContent,
+      characters: mediaContent.characters.map((character) => ({
+        id: character.id, name: character.name, appearance: character.appearance,
+      })),
+      shots: mediaContent.shots.map((shot) => ({
+        id: shot.id, sourceRowId: shot.sourceRowId, scene: shot.scene, speaker: shot.speaker,
+        dialogue: shot.dialogue, durationSeconds: shot.durationSeconds,
+        cameraMovement: shot.cameraMovement, effects: shot.effects, branches: shot.branches,
+      })),
+    }],
+  ])('allows a current-revision PATCH that %s', async (_label, content) => {
+    getStoryboard.mockResolvedValue({ ...row, revision: 2, content: mediaContent });
+
+    const response = await PATCH(
+      new NextRequest(`https://example.test/api/storyboards/${STORYBOARD_ID}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ revision: 2, content }),
+      }),
+      params,
+    );
+
+    expect(response.status).toBe(200);
+    expect(saveStoryboard).toHaveBeenCalledWith(mockSupabase, {
+      storyboardId: STORYBOARD_ID,
+      revision: 2,
+      content,
     });
   });
 

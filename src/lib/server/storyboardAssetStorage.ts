@@ -6,10 +6,7 @@ import {
   releaseProjectStorage,
   reserveProjectStorage,
 } from '@/lib/storageQuota';
-import {
-  parseStoryboardContent,
-  type StoryboardAssetReference,
-} from '@/lib/storyboard-system/schema';
+import type { StoryboardAssetReference } from '@/lib/storyboard-system/schema';
 import { deleteAccountedStorageFileAsService } from './projectDeletion';
 import { getSupabaseServiceRoleClient } from './supabaseServiceRole';
 
@@ -81,12 +78,6 @@ function hasExpectedNamespace(input: StoryboardAssetRemoval): boolean {
   return new RegExp(`^${prefix}${suffix}$`, 'i').test(input.path);
 }
 
-function contentReferencesPath(content: unknown, path: string): boolean {
-  const parsed = parseStoryboardContent(content);
-  return parsed.characters.some((character) => character.reference?.path === path)
-    || parsed.shots.some((shot) => shot.artwork?.path === path || shot.backdrop?.path === path);
-}
-
 export async function removeStoryboardAsset(
   _supabase: SupabaseClient,
   input: StoryboardAssetRemoval,
@@ -156,17 +147,24 @@ export async function removeStoryboardAsset(
     }
   }
 
-  const storyboardsResult = await serviceClient
-    .from('storyboards')
-    .select('id, content')
-    .eq('project_id', input.projectId);
-  if (storyboardsResult.error) throw new Error(storyboardsResult.error.message);
-  const storyboards = Array.isArray(storyboardsResult.data) ? storyboardsResult.data : [];
-  if (storyboards.some((value) => contentReferencesPath(
-    (value as Record<string, unknown>).content,
-    input.path,
-  ))) {
-    throw new StoryboardAssetProvenanceError('Storyboard asset is still referenced');
+  const exactReferenceShapes = [
+    { characters: [{ reference: { path: input.path } }] },
+    { shots: [{ artwork: { path: input.path } }] },
+    { shots: [{ backdrop: { path: input.path } }] },
+  ];
+  for (const content of exactReferenceShapes) {
+    const storyboardsResult = await serviceClient
+      .from('storyboards')
+      .select('id')
+      .contains('content', content)
+      .limit(1);
+    if (storyboardsResult.error) throw new Error(storyboardsResult.error.message);
+    if (!Array.isArray(storyboardsResult.data)) {
+      throw new StoryboardAssetProvenanceError();
+    }
+    if (storyboardsResult.data.length > 0) {
+      throw new StoryboardAssetProvenanceError('Storyboard asset is still referenced');
+    }
   }
 
   await deleteAccountedStorageFileAsService({

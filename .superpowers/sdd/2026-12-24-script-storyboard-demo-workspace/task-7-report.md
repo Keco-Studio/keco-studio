@@ -339,3 +339,113 @@ Static verification:
 - `git diff --check` — exit 0.
 
 No Storyboard schema/database table or Script branch logic changed. Zod strips client-only fields such as `bytes` before the PATCH comparison/save; coverage proves those bytes are not persisted. Cleanup refusal after a successful CAS is returned as HTTP 200 with the committed Storyboard plus a deterministic warning/code for artwork, backdrop, and portrait replacement. Rollback cleanup failure remains logged while preserving the original CAS/finalization error.
+
+## Fix round 3 — merge completeness, global reference safety, and stale PATCH precedence
+
+### Root causes
+
+The local-structure branch of the three-way entity merge iterated only local entities. Concurrent server-added characters and shots were therefore omitted whenever the local client had reordered, deleted, or added an entity. A retained branch targeting a concurrently added shot then made the merged content invalid after the server CAS had already committed. The same validation failure occurred when a locally edited shot retained a branch to a concurrently server-deleted target.
+
+The live-reference guard scoped its Storyboard scan to `input.projectId`. Although path provenance is project-scoped, a forged or legacy Storyboard in another project can contain the same exact path. The scoped scan could miss that reference and physically delete shared content.
+
+PATCH compared media slots against the current Storyboard before checking the submitted revision. A stale client retaining a formerly valid reference therefore received 422 media validation instead of the required 409 conflict.
+
+### Merge semantics
+
+When local entity IDs are unchanged from the operation-start base, the server controls additions, deletions, and order; a locally edited entity deleted by the server is appended so that its local field change is not silently lost. When local structure changed, surviving locally owned entities keep local order, locally deleted base entities stay deleted, unchanged server-deleted entities stay deleted, locally edited server-deleted entities survive, and local additions survive.
+
+Concurrent server-only additions are inserted deterministically in server order: after the nearest retained server predecessor, otherwise before the nearest retained server successor, otherwise at the end. The predecessor wins when local reordering reverses both anchors. After shot membership is merged, every branch target absent from the final shot IDs is normalized to `null` before schema validation. A malformed operation response rejects only that operation and does not poison the serialized save queue.
+
+### Global media-reference safety
+
+Physical removal now performs three bounded service-role JSONB containment queries over all Storyboards, with no project filter and `limit(1)` on each exact supported slot shape: character `reference.path`, shot `artwork.path`, and shot `backdrop.path`. Query errors and malformed results fail closed; any match blocks both physical removal and storage settlement. This avoids an unbounded table load while covering cross-project references.
+
+Replacement cleanup does not mistake the current entity's old slot for a live reference. Character upload, backdrop upload, and generation all await the atomic `saveStoryboard` CAS before calling removal for `previousPath`, so the global queries evaluate post-CAS content. On CAS failure, rollback targets only the newly uploaded path, which was never persisted. The current Storyboard is intentionally not excluded from the global query: another slot in that same Storyboard may still legitimately share the old path and must block deletion.
+
+### RED evidence
+
+Concurrent merge completeness and branch validity:
+
+```text
+npx jest --runInBand src/components/storyboard-system/useStoryboardEditorController.test.tsx
+```
+
+```text
+Test Suites: 1 failed, 1 total
+Tests:       2 failed, 23 passed, 25 total
+```
+
+The failures reproduced omission of concurrently server-added entities under local structural edits and a dangling branch after concurrent server deletion. Coverage also proves local field precedence, server-deleted unchanged/edited entity behavior, deterministic ordering, branch normalization, and queue recovery after a malformed response.
+
+Cross-project exact-path reference:
+
+```text
+npx jest --runInBand src/lib/server/storyboardAssetStorage.test.ts
+```
+
+```text
+Test Suites: 1 failed, 1 total
+Tests:       1 failed, 15 passed, 16 total
+```
+
+The cross-project Storyboard reference was invisible to the project-scoped scan, so removal resolved instead of rejecting.
+
+Stale revision precedence:
+
+```text
+npx jest --runInBand tests/unit/api/storyboards-route.test.ts
+```
+
+```text
+Test Suites: 1 failed, 1 total
+Tests:       1 failed, 17 passed, 18 total
+```
+
+The stale request retaining its formerly valid character reference returned 422 instead of 409.
+
+### GREEN evidence
+
+Final focused command:
+
+```text
+npx jest --runInBand src/components/storyboard-system/useStoryboardEditorController.test.tsx src/lib/server/storyboardAssetStorage.test.ts tests/unit/api/storyboards-route.test.ts
+```
+
+```text
+Test Suites: 3 passed, 3 total
+Tests:       59 passed, 59 total
+Snapshots:   0 total
+```
+
+Related media-service regression:
+
+```text
+npx jest --runInBand src/lib/server/storyboardShotBackdropUpload.test.ts src/lib/server/storyboardCharacterReferenceUpload.test.ts src/lib/server/storyboardGeneration.test.ts tests/unit/api/storyboard-generation-route.test.ts tests/unit/api/storyboard-shot-backdrop-route.test.ts tests/unit/api/storyboard-character-reference-route.test.ts
+```
+
+```text
+Test Suites: 6 passed, 6 total
+Tests:       37 passed, 37 total
+Snapshots:   0 total
+```
+
+Final expanded Task 7 regression:
+
+```text
+npm run test:unit -- --runInBand src/lib/storyboard-system src/components/storyboard-system src/components/script-system/ScriptSplitView.test.tsx src/components/script-system/ScriptStoryboardView.test.tsx src/components/script-system/StoryboardStage.test.tsx src/lib/server/storyboardAssetStorage.test.ts src/lib/server/storyboardGeneration.test.ts src/lib/server/storyboardImportService.test.ts src/lib/server/storyboardShotBackdropUpload.test.ts src/lib/server/storyboardCharacterReferenceUpload.test.ts tests/unit/api/storyboards-route.test.ts tests/unit/api/storyboard-generation-route.test.ts tests/unit/api/storyboard-import-route.test.ts tests/unit/api/storyboard-export-route.test.ts tests/unit/api/storyboard-shot-backdrop-route.test.ts tests/unit/api/storyboard-character-reference-route.test.ts tests/unit/script-system/storyboard-separation.test.ts
+```
+
+```text
+Test Suites: 28 passed, 28 total
+Tests:       174 passed, 174 total
+Snapshots:   0 total
+```
+
+Static verification:
+
+- `npm run typecheck` — exit 0, no TypeScript diagnostics.
+- Scoped ESLint over all six round-3 TS/TSX files — exit 0, no output.
+- `npm run lint` — exit 0 with 0 errors and 463 repository warnings.
+- `git diff --check` — exit 0.
+
+PATCH now checks the fetched current revision before parsing/sanitizing media slots. Current-revision reference replacement and cross-entity movement still return 422, exact retention and removal still succeed, and the final database CAS continues to reject any change that races after the preliminary revision check. No Storyboard schema/database migration or Script branch logic changed.

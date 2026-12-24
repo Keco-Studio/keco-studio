@@ -15,16 +15,24 @@ const OBJECT_ID = '55555555-5555-4555-8555-555555555555';
 const BACKDROP_PATH = `${OWNER_ID}/${PROJECT_ID}/storyboards/${STORYBOARD_ID}/shots/door/backdrops/${OBJECT_ID}.png`;
 const ARTWORK_PATH = `${OWNER_ID}/${PROJECT_ID}/storyboards/${STORYBOARD_ID}/shots/door/${OBJECT_ID}.png`;
 
-function query(result: { data: unknown; error: unknown }, single = false) {
+function query(
+  result: { data: unknown; error: unknown } | (() => { data: unknown; error: unknown }),
+  single = false,
+) {
+  const resolve = () => typeof result === 'function' ? result() : result;
   const value: Record<string, jest.Mock> & PromiseLike<unknown> = {
     select: jest.fn(),
     eq: jest.fn(),
+    contains: jest.fn(),
+    limit: jest.fn(),
     maybeSingle: jest.fn(),
-    then: jest.fn((resolve) => Promise.resolve(result).then(resolve)),
+    then: jest.fn((onfulfilled) => Promise.resolve(resolve()).then(onfulfilled)),
   };
   value.select.mockReturnValue(value);
   value.eq.mockReturnValue(value);
-  value.maybeSingle.mockResolvedValue(single ? result : result);
+  value.contains.mockReturnValue(value);
+  value.limit.mockReturnValue(value);
+  value.maybeSingle.mockImplementation(async () => single ? resolve() : resolve());
   return value;
 }
 
@@ -38,6 +46,8 @@ function client(options?: {
   locationsError?: { message: string } | null;
   storyboards?: Record<string, unknown>[];
   storyboardsError?: { message: string } | null;
+  crossProjectReference?: boolean;
+  storyboardReferenceSlot?: 'character' | 'artwork' | 'backdrop';
   removeError?: { message: string } | null;
   settlementError?: { message: string } | null;
 }) {
@@ -81,7 +91,31 @@ function client(options?: {
       }, true);
     }
     if (table === 'storyboards') {
-      return query({ data: options?.storyboards ?? [], error: options?.storyboardsError ?? null });
+      let projectScoped = false;
+      let containedContent: unknown;
+      const expectedContent = options?.storyboardReferenceSlot === 'character'
+        ? { characters: [{ reference: { path } }] }
+        : options?.storyboardReferenceSlot === 'artwork'
+          ? { shots: [{ artwork: { path } }] }
+          : { shots: [{ backdrop: { path } }] };
+      const storyboardQuery = query(() => ({
+        data: projectScoped && options?.crossProjectReference
+          ? []
+          : options?.storyboardReferenceSlot
+            && JSON.stringify(containedContent) !== JSON.stringify(expectedContent)
+            ? []
+            : options?.storyboards ?? [],
+        error: options?.storyboardsError ?? null,
+      }));
+      storyboardQuery.eq.mockImplementation((column: string) => {
+        if (column === 'project_id') projectScoped = true;
+        return storyboardQuery;
+      });
+      storyboardQuery.contains.mockImplementation((_column: string, value: unknown) => {
+        containedContent = value;
+        return storyboardQuery;
+      });
+      return storyboardQuery;
     }
     throw new Error(`Unexpected table ${table}`);
   });
@@ -203,21 +237,52 @@ describe('removeStoryboardAsset', () => {
   });
 
   it('refuses deletion while any current Storyboard still references the path', async () => {
-    const service = client({ storyboards: [{
-      id: STORYBOARD_ID,
-      content: {
-        version: 1, name: 'Opening', directorNotes: '', dialogue: [], source: null, characters: [],
-        shots: [{
-          id: 'hall', sourceRowId: null, scene: '', speaker: '', dialogue: '', durationSeconds: 3,
-          cameraMovement: 'static', effects: [], branches: [],
-          backdrop: { path: BACKDROP_PATH, mimeType: 'image/png' },
-        }],
-      },
-    }] });
+    const service = client({
+      storyboardReferenceSlot: 'backdrop',
+      storyboards: [{ id: STORYBOARD_ID }],
+    });
     getSupabaseServiceRoleClient.mockReturnValue(service.value);
 
     await expect(removeStoryboardAsset(service.value, removal() as never))
       .rejects.toThrow('still referenced');
+    expect(service.remove).not.toHaveBeenCalled();
+    expect(service.rpc).not.toHaveBeenCalled();
+  });
+
+  it('refuses deletion when a Storyboard in another project references the exact path', async () => {
+    const service = client({
+      crossProjectReference: true,
+      storyboardReferenceSlot: 'backdrop',
+      storyboards: [{ id: '77777777-7777-4777-8777-777777777777' }],
+    });
+    getSupabaseServiceRoleClient.mockReturnValue(service.value);
+
+    await expect(removeStoryboardAsset(service.value, removal() as never))
+      .rejects.toThrow('still referenced');
+
+    const storyboardQueries = service.from.mock.results
+      .filter((result) => result.type === 'return')
+      .map((result) => result.value)
+      .filter((value) => value.contains.mock.calls.length > 0);
+    expect(storyboardQueries).toHaveLength(3);
+    expect(storyboardQueries[2].contains).toHaveBeenCalledWith('content', {
+      shots: [{ backdrop: { path: BACKDROP_PATH } }],
+    });
+    expect(storyboardQueries.every((queryValue) => (
+      queryValue.limit.mock.calls.length === 1
+      && queryValue.limit.mock.calls[0][0] === 1
+    ))).toBe(true);
+    expect(service.remove).not.toHaveBeenCalled();
+    expect(service.rpc).not.toHaveBeenCalled();
+  });
+
+  it('fails closed when an exact global reference query errors', async () => {
+    const service = client({ storyboardsError: { message: 'global lookup unavailable' } });
+    getSupabaseServiceRoleClient.mockReturnValue(service.value);
+
+    await expect(removeStoryboardAsset(service.value, removal() as never))
+      .rejects.toThrow('global lookup unavailable');
+
     expect(service.remove).not.toHaveBeenCalled();
     expect(service.rpc).not.toHaveBeenCalled();
   });

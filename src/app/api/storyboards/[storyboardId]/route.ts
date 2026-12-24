@@ -115,6 +115,7 @@ export const PATCH = withAuth(async function PATCH(
     if (hasContent) {
       const parsed = saveInput.parse(body);
       const current = await getStoryboard(supabase, storyboardId);
+      if (current.revision !== parsed.revision) throw new StoryboardConflictError();
       const content = parseStoryboardContent(parsed.content);
       assertNoClientAuthoredMedia(current.content, content);
       storyboard = await saveStoryboard(supabase, {

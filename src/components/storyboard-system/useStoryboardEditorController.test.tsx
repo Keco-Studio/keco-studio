@@ -425,6 +425,188 @@ describe('useStoryboardEditorController', () => {
     expect(result.current.content.shots.map((shot) => shot.id)).toEqual(['door']);
   });
 
+  it('retains server additions and their branch targets while preserving local membership, order, and field edits', async () => {
+    const roof = {
+      id: 'roof', sourceRowId: 'row-3', scene: 'Roof', speaker: '', dialogue: 'Wind',
+      durationSeconds: 2, cameraMovement: 'static' as const, effects: [], branches: [],
+    };
+    const base = {
+      ...sequenceBoard,
+      content: { ...sequenceBoard.content, shots: [...sequenceBoard.content.shots, roof] },
+    };
+    const serverContent = {
+      ...base.content,
+      name: 'Imported with a branch',
+      characters: [
+        { id: 'guide', name: 'Guide', appearance: 'Yellow umbrella' },
+        { ...base.content.characters[0], appearance: 'Waterproof blue raincoat' },
+        base.content.characters[1],
+      ],
+      shots: [
+        {
+          ...base.content.shots[0],
+          scene: 'Server doorway',
+          branches: [{ choiceText: 'Look outside', targetShotId: 'window' }],
+        },
+        {
+          id: 'window', sourceRowId: 'row-4', scene: 'Window', speaker: '', dialogue: 'Rain',
+          durationSeconds: 5, cameraMovement: 'pan-left' as const, effects: [], branches: [],
+        },
+        base.content.shots[1],
+        roof,
+      ],
+    };
+    const localBalcony = {
+      id: 'balcony', sourceRowId: null, scene: 'Balcony', speaker: '', dialogue: 'Local template',
+      durationSeconds: 6, cameraMovement: 'pull-back' as const, effects: [], branches: [],
+    };
+    let resolveImport!: (response: Response) => void;
+    const fetchMock = jest.fn()
+      .mockResolvedValueOnce(jsonResponse({ preview: {
+        diff: { added: 1, removed: 0, invalidated: 1 },
+        fingerprint: 'fingerprint-v3',
+        sourceChanged: true,
+      } }))
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveImport = resolve; }))
+      .mockImplementationOnce(async (_url, init) => {
+        const content = JSON.parse(String(init?.body)).content;
+        return jsonResponse({ storyboard: { ...base, revision: 4, content } });
+      });
+    Object.defineProperty(globalThis, 'fetch', { configurable: true, value: fetchMock });
+    const { result } = renderHook(() => useStoryboardEditorController(base, 'user-1'));
+
+    await act(async () => result.current.previewImport('55555555-5555-4555-8555-555555555555'));
+    let applying!: Promise<void>;
+    await act(async () => {
+      applying = result.current.applyImport();
+      await Promise.resolve();
+    });
+    act(() => result.current.change({
+      ...result.current.content,
+      characters: [
+        { ...result.current.content.characters[0], name: 'Local Visitor' },
+        { id: 'narrator', name: 'Narrator', appearance: 'Local template character' },
+      ],
+      shots: [
+        result.current.content.shots[1],
+        localBalcony,
+        { ...result.current.content.shots[0], dialogue: 'Local dialogue wins' },
+      ],
+    }));
+    resolveImport(jsonResponse({ storyboard: { ...base, revision: 3, content: serverContent } }));
+    await act(async () => applying);
+
+    expect(result.current.content.characters.map((character) => character.id))
+      .toEqual(['guide', 'visitor', 'narrator']);
+    expect(result.current.content.characters.find((character) => character.id === 'visitor'))
+      .toMatchObject({ name: 'Local Visitor', appearance: 'Waterproof blue raincoat' });
+    expect(result.current.content.shots.map((shot) => shot.id))
+      .toEqual(['hall', 'balcony', 'door', 'window']);
+    expect(result.current.content.shots.find((shot) => shot.id === 'door')).toMatchObject({
+      scene: 'Server doorway',
+      dialogue: 'Local dialogue wins',
+      branches: [{ choiceText: 'Look outside', targetShotId: 'window' }],
+    });
+    expect(result.current.content.shots.find((shot) => shot.id === 'roof')).toBeUndefined();
+    expect(result.current.content.name).toBe('Imported with a branch');
+    expect(result.current.revision).toBe(4);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('removes unchanged server-deleted entities but preserves locally edited deletions schema-validly', async () => {
+    const roof = {
+      id: 'roof', sourceRowId: 'row-3', scene: 'Roof', speaker: '', dialogue: 'Wind',
+      durationSeconds: 2, cameraMovement: 'static' as const, effects: [], branches: [],
+    };
+    const base = {
+      ...sequenceBoard,
+      content: {
+        ...sequenceBoard.content,
+        shots: [
+          sequenceBoard.content.shots[0],
+          {
+            ...sequenceBoard.content.shots[1],
+            branches: [{ choiceText: 'Climb', targetShotId: 'roof' }],
+          },
+          roof,
+        ],
+      },
+    };
+    const serverContent = {
+      ...base.content,
+      directorNotes: 'Server removed the upper sequence',
+      characters: [{ ...base.content.characters[0], appearance: 'Server blue coat' }],
+      shots: [base.content.shots[0]],
+    };
+    let resolveGeneration!: (response: Response) => void;
+    const fetchMock = jest.fn()
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveGeneration = resolve; }))
+      .mockImplementationOnce(async (_url, init) => {
+        const content = JSON.parse(String(init?.body)).content;
+        return jsonResponse({ storyboard: { ...base, revision: 4, content } });
+      });
+    Object.defineProperty(globalThis, 'fetch', { configurable: true, value: fetchMock });
+    const { result } = renderHook(() => useStoryboardEditorController(base, 'user-1'));
+
+    let generation!: Promise<void>;
+    await act(async () => {
+      generation = result.current.generate({ action: 'directions', brief: 'Trim upstairs.' }, 'directions');
+      await Promise.resolve();
+    });
+    act(() => result.current.change({
+      ...result.current.content,
+      characters: result.current.content.characters.map((character) => character.id === 'visitor'
+        ? { ...character, name: 'Local Visitor' }
+        : character),
+      shots: result.current.content.shots.map((shot) => shot.id === 'hall'
+        ? { ...shot, dialogue: 'Locally preserved hall' }
+        : shot),
+    }));
+    resolveGeneration(jsonResponse({ storyboard: { ...base, revision: 3, content: serverContent } }));
+    await act(async () => generation);
+
+    expect(result.current.content.characters.map((character) => character.id)).toEqual(['visitor']);
+    expect(result.current.content.characters[0]).toMatchObject({
+      name: 'Local Visitor', appearance: 'Server blue coat',
+    });
+    expect(result.current.content.shots.map((shot) => shot.id)).toEqual(['door', 'hall']);
+    expect(result.current.content.shots[1]).toMatchObject({
+      dialogue: 'Locally preserved hall',
+      branches: [{ choiceText: 'Climb', targetShotId: null }],
+    });
+    expect(result.current.content.directorNotes).toBe('Server removed the upper sequence');
+    expect(result.current.revision).toBe(4);
+  });
+
+  it('runs a later queued save after a malformed operation response', async () => {
+    const dirty = { ...board.content, directorNotes: 'Recovered after malformed response' };
+    const fetchMock = jest.fn()
+      .mockResolvedValueOnce(jsonResponse({ storyboard: {
+        ...board,
+        revision: 3,
+        content: { ...board.content, shots: [{ id: 'invalid' }] },
+      } }))
+      .mockResolvedValueOnce(jsonResponse({ storyboard: { ...board, revision: 3, content: dirty } }));
+    Object.defineProperty(globalThis, 'fetch', { configurable: true, value: fetchMock });
+    const { result } = renderHook(() => useStoryboardEditorController(board, 'user-1'));
+
+    await act(async () => result.current.generate(
+      { action: 'directions', brief: 'Malformed response.' },
+      'directions',
+    ));
+    act(() => result.current.change(dirty));
+    await act(async () => result.current.flushPendingSave());
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1]?.[0]).toBe(`/api/storyboards/${board.id}`);
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
+      revision: 2,
+      content: dirty,
+    });
+    expect(result.current.revision).toBe(3);
+    expect(result.current.content.directorNotes).toBe('Recovered after malformed response');
+  });
+
   it.each([
     ['export', async (controller: ReturnType<typeof useStoryboardEditorController>) => controller.exportHtml()],
     ['full preview', async (controller: ReturnType<typeof useStoryboardEditorController>) => controller.openPreview()],

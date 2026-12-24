@@ -93,37 +93,65 @@ function mergeEntities<T extends { id?: string }>(
       localItem as T & Record<string, unknown>,
     ) as T;
 
-  if (localStructureChanged) {
-    const merged: T[] = [];
+  if (!localStructureChanged) {
+    const merged = server.flatMap((serverItem) => {
+      const id = entityId(serverItem);
+      const baseItem = baseById.get(id);
+      const localItem = localById.get(id);
+      if (!baseItem) return [serverItem];
+      if (!localItem) return [];
+      return [mergeRetainedEntity(baseItem, serverItem, localItem)];
+    });
     for (const localItem of local) {
       const id = entityId(localItem);
       const baseItem = baseById.get(id);
-      const serverItem = serverById.get(id);
-      if (!baseItem) {
-        merged.push(localItem);
-      } else if (serverItem) {
-        merged.push(mergeRetainedEntity(baseItem, serverItem, localItem));
-      } else if (!sameValue(localItem, baseItem)) {
+      if (baseItem && !serverById.has(id) && !sameValue(localItem, baseItem)) {
         merged.push(localItem);
       }
     }
     return merged;
   }
 
-  const merged = server.map((serverItem) => {
-    const id = entityId(serverItem);
-    const baseItem = baseById.get(id);
-    const localItem = localById.get(id);
-    return baseItem && localItem
-      ? mergeRetainedEntity(baseItem, serverItem, localItem)
-      : serverItem;
-  });
-  for (const localItem of local) {
+  const merged = local.flatMap((localItem) => {
     const id = entityId(localItem);
     const baseItem = baseById.get(id);
-    if (baseItem && !serverById.has(id) && !sameValue(localItem, baseItem)) {
-      merged.push(localItem);
+    const serverItem = serverById.get(id);
+    if (!baseItem) return [localItem];
+    if (serverItem) return [mergeRetainedEntity(baseItem, serverItem, localItem)];
+    return sameValue(localItem, baseItem) ? [] : [localItem];
+  });
+  const mergedIds = new Set(merged.map((item) => entityId(item)));
+  const serverIds = server.map((item) => entityId(item));
+  for (const [serverIndex, serverItem] of server.entries()) {
+    const id = entityId(serverItem);
+    if (baseById.has(id) || localById.has(id)) continue;
+    let previousId: string | undefined;
+    for (let index = serverIndex - 1; index >= 0; index -= 1) {
+      if (mergedIds.has(serverIds[index])) {
+        previousId = serverIds[index];
+        break;
+      }
     }
+    let nextId: string | undefined;
+    for (let index = serverIndex + 1; index < serverIds.length; index += 1) {
+      if (mergedIds.has(serverIds[index])) {
+        nextId = serverIds[index];
+        break;
+      }
+    }
+    const previousIndex = previousId
+      ? merged.findIndex((item) => entityId(item) === previousId)
+      : -1;
+    const nextIndex = nextId
+      ? merged.findIndex((item) => entityId(item) === nextId)
+      : -1;
+    const insertionIndex = previousIndex >= 0
+      ? previousIndex + 1
+      : nextIndex >= 0
+        ? nextIndex
+        : merged.length;
+    merged.splice(insertionIndex, 0, serverItem);
+    mergedIds.add(id);
   }
   return merged;
 }
@@ -140,6 +168,13 @@ function rebaseServerContent(
   ) as StoryboardContent;
   merged.characters = mergeEntities(base.characters, server.characters, local.characters);
   merged.shots = mergeEntities(base.shots, server.shots, local.shots);
+  const shotIds = new Set(merged.shots.map((shot) => shot.id));
+  merged.shots = merged.shots.map((shot) => ({
+    ...shot,
+    branches: shot.branches.map((branch) => branch.targetShotId && !shotIds.has(branch.targetShotId)
+      ? { ...branch, targetShotId: null }
+      : branch),
+  }));
   return parseStoryboardContent(merged);
 }
 
