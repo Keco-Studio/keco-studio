@@ -17,6 +17,7 @@ import type {
   ConversationInsert,
   ScriptConversationEditor,
 } from './useScriptConversationEditor';
+import { ScriptCharacterPicker } from './ScriptCharacterPicker';
 import styles from './ScriptDialogueView.module.css';
 
 export type ScriptDialogueViewProps = {
@@ -92,6 +93,12 @@ export const ScriptDialogueView = forwardRef<ScriptDialogueViewHandle, ScriptDia
 
   const characterByName = useMemo(
     () => new Map(characters.map((character) => [character.name, character])),
+    [characters],
+  );
+  const pickerCharacters = useMemo(
+    () => characters
+      .filter((character) => character.name.trim().toLowerCase() !== 'narrator')
+      .map((character) => ({ id: character.name, name: character.name, appearance: '' })),
     [characters],
   );
   const movable = useMemo(
@@ -268,21 +275,16 @@ export const ScriptDialogueView = forwardRef<ScriptDialogueViewHandle, ScriptDia
       <header className={styles.header}>
         <div className={styles.cast} aria-label="Characters">
           <span className={styles.castLabel}>Cast</span>
-          {characters.map((character) => (
-            <button
-              key={character.name}
-              type="button"
-              className={`${styles.castMember} ${speaker === character.name ? styles.castMemberSelected : ''}`}
-              aria-pressed={speaker === character.name}
-              onClick={() => {
-                setSpeaker(character.name);
-                onOpenCharacter?.(character);
-              }}
-            >
-              <Avatar character={character} speaker={character.name} />
-              <span>{character.name}</span>
-            </button>
-          ))}
+          <ScriptCharacterPicker
+            characters={pickerCharacters}
+            selectedName={speaker}
+            allowNarrator
+            onSelect={(nextSpeaker) => {
+              setSpeaker(nextSpeaker);
+              const character = characterByName.get(nextSpeaker);
+              if (character) onOpenCharacter?.(character);
+            }}
+          />
         </div>
         <div className={styles.historyActions}>
           <button type="button" aria-label="Undo" disabled={!editor.canUndo || editor.busy} onClick={() => void editor.undo()}>↶</button>
@@ -571,35 +573,21 @@ export const ScriptDialogueView = forwardRef<ScriptDialogueViewHandle, ScriptDia
         ) : null}
         <div className={styles.composer}>
           <div className={styles.composerMenus}>
-            <button
-              type="button"
-              className={styles.speakerButton}
-              aria-label={`Current speaker ${speaker || 'none'}`}
-              onClick={() => setSpeakerMenu((open) => !open)}
-            >
-              <Avatar character={characterByName.get(speaker)} speaker={speaker} />
-              <span>{speaker || 'Speaker'}</span>
-            </button>
-            {speakerMenu ? (
-              <div className={styles.popover} role="listbox" aria-label="Choose speaker">
-                {characters.map((character) => (
-                  <button
-                    key={character.name}
-                    type="button"
-                    role="option"
-                    aria-selected={speaker === character.name}
-                    onClick={() => {
-                      setSpeaker(character.name);
-                      setSpeakerMenu(false);
-                      setComposerText((value) => value.startsWith('@') ? '' : value);
-                      composerRef.current?.focus();
-                    }}
-                  >
-                    {character.name}
-                  </button>
-                ))}
-              </div>
-            ) : null}
+            <ScriptCharacterPicker
+              characters={pickerCharacters}
+              selectedName={speaker}
+              allowNarrator
+              onSelect={(nextSpeaker) => {
+                setSpeaker(nextSpeaker);
+                setSpeakerMenu(false);
+                setComposerText((value) => value.startsWith('@') ? '' : value);
+                composerRef.current?.focus();
+              }}
+              open={speakerMenu}
+              onOpenChange={setSpeakerMenu}
+              listLabel="Choose speaker"
+              triggerLabel={`Current speaker ${speaker || 'none'}`}
+            />
             <button type="button" className={styles.kindBadge} onClick={() => setAddMenu((open) => !open)}>
               {composerKind === 'dialogue' ? 'Dialogue' : composerKind}
             </button>

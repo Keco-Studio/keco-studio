@@ -52,6 +52,21 @@ function editor(overrides: Partial<ScriptConversationEditor> = {}): ScriptConver
 afterEach(cleanup);
 
 describe('ScriptDialogueView', () => {
+  it('uses the shared character picker for the cast and preserves the profile callback', () => {
+    const onOpenCharacter = jest.fn();
+    render(<ScriptDialogueView
+      items={items}
+      characters={characters}
+      editor={editor()}
+      onOpenCharacter={onOpenCharacter}
+    />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Choose character' }));
+    fireEvent.click(within(screen.getByRole('listbox', { name: 'Characters' })).getByRole('option', { name: 'Ivo' }));
+
+    expect(onOpenCharacter).toHaveBeenCalledWith(characters[1]);
+  });
+
   it('submits composer dialogue on Enter and keeps Shift+Enter multiline', async () => {
     const api = editor();
     render(<ScriptDialogueView items={items} characters={characters} editor={api} />);

@@ -26,15 +26,34 @@ describe('ScriptCharacterPicker', () => {
     />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Choose character' }));
-    const listbox = screen.getByRole('listbox', { name: 'Characters' });
-    listbox.focus();
-    fireEvent.keyDown(listbox, { key: 'ArrowDown' });
-    fireEvent.keyDown(listbox, { key: 'Enter' });
+    const narrator = screen.getByRole('option', { name: 'Narrator' });
+    narrator.focus();
+    fireEvent.keyDown(narrator, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(screen.getByRole('option', { name: 'Mara' }));
+    fireEvent.keyDown(document.activeElement as Element, { key: 'Enter' });
     expect(onSelect).toHaveBeenCalledWith('Mara');
 
     fireEvent.click(screen.getByRole('button', { name: 'Choose character' }));
     fireEvent.click(screen.getByRole('option', { name: 'Narrator' }));
     expect(onSelect).toHaveBeenLastCalledWith('Narrator');
+  });
+
+  it('selects the option that actually has keyboard focus', () => {
+    const onSelect = jest.fn();
+    render(<ScriptCharacterPicker
+      characters={characters}
+      selectedName="Mara"
+      onSelect={onSelect}
+      onChangeProfile={jest.fn()}
+      onGenerateReference={jest.fn()}
+    />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Choose character' }));
+    const ivo = screen.getByRole('option', { name: 'Ivo' });
+    ivo.focus();
+    fireEvent.keyDown(ivo, { key: 'Enter' });
+
+    expect(onSelect).toHaveBeenCalledWith('Ivo');
   });
 
   it('creates a character and edits an existing appearance in the attached panel', () => {

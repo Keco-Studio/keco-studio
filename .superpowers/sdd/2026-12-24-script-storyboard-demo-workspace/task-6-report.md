@@ -44,4 +44,20 @@ All completed with exit code 0.
 - Import preview still sends `{ mode: 'preview', scriptLibraryId }`.
 - Import apply still sends `mode`, `scriptLibraryId`, `expectedRevision`, and `expectedFingerprint`.
 - Character media still resolves through `/api/storyboards/:id/export?characterId=...&revision=...`.
-- The optional picker upload callback passes a browser `File` directly to its consumer and never serializes bytes into a character profile.
+- There is no authenticated direct Storyboard reference-upload route. The attached panel therefore uses the authoritative `character-reference` generation action; no browser `File` or image bytes enter a character profile.
+
+## Review correction round 1
+
+- Replaced Dialogue's bespoke cast strip and composer speaker popover with selection-only instances of `ScriptCharacterPicker`; the existing `onOpenCharacter` profile callback still receives the selected production `ScriptDialogueCharacter`.
+- Reworked picker keyboard handling to one roving-tabindex model. Each option handles its own Arrow/Home/End/Enter/Space events, so Enter always selects the option that owns focus.
+- Removed the disabled upload placeholder. The attached Storyboard profile panel now exposes only the production generation action and consumes the persisted asset reference returned by the Storyboard API.
+- Added integration coverage proving the attached action sends `character-reference`, renders the authenticated returned asset, and stores only its reference metadata in the recovery draft.
+
+Combined Task 4 and Task 6 verification:
+
+```text
+Test Suites: 2 skipped, 11 passed, 11 of 13 total
+Tests:       8 skipped, 109 passed, 117 total
+```
+
+The skipped tests are the existing environment-gated database behavior suites; all runnable suites passed.

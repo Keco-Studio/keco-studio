@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { StoryboardContent } from '@/lib/storyboard-system/schema';
 import styles from './ScriptCharacterPicker.module.css';
 
@@ -11,9 +11,8 @@ export type ScriptCharacterPickerProps = {
   selectedName?: string;
   allowNarrator?: boolean;
   onSelect(name: string): void;
-  onChangeProfile(character: ScriptCharacterProfile): void | Promise<void>;
-  onGenerateReference(characterId: string): void | Promise<void>;
-  onUploadReference?: (characterId: string, file: File) => void | Promise<void>;
+  onChangeProfile?: (character: ScriptCharacterProfile) => void | Promise<void>;
+  onGenerateReference?: (characterId: string) => void | Promise<void>;
   storyboardId?: string;
   revision?: number;
   busyKey?: string;
@@ -21,6 +20,10 @@ export type ScriptCharacterPickerProps = {
   openByDefault?: boolean;
   showInlineActions?: boolean;
   generateLabel?: string;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  listLabel?: string;
+  triggerLabel?: string;
 };
 
 function newCharacterId(): string {
@@ -37,7 +40,6 @@ export function ScriptCharacterPicker({
   onSelect,
   onChangeProfile,
   onGenerateReference,
-  onUploadReference,
   storyboardId,
   revision,
   busyKey = '',
@@ -45,13 +47,19 @@ export function ScriptCharacterPicker({
   openByDefault = false,
   showInlineActions = false,
   generateLabel = 'Generate portrait',
+  open: controlledOpen,
+  onOpenChange,
+  listLabel = 'Characters',
+  triggerLabel = 'Choose character',
 }: ScriptCharacterPickerProps) {
-  const [open, setOpen] = useState(openByDefault);
+  const [internalOpen, setInternalOpen] = useState(openByDefault);
+  const open = controlledOpen ?? internalOpen;
   const [activeIndex, setActiveIndex] = useState(0);
   const [profileId, setProfileId] = useState<string | 'new' | null>(null);
   const [name, setName] = useState('');
   const [appearance, setAppearance] = useState('');
-  const listboxRef = useRef<HTMLDivElement>(null);
+  const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const previousControlledOpenRef = useRef(false);
   const options = useMemo(
     () => allowNarrator
       ? [{ id: '__narrator__', name: 'Narrator' }, ...characters]
@@ -62,39 +70,55 @@ export function ScriptCharacterPicker({
     ? characters.find((character) => character.id === profileId)
     : undefined;
 
+  const setPickerOpen = (nextOpen: boolean) => {
+    if (controlledOpen === undefined) setInternalOpen(nextOpen);
+    onOpenChange?.(nextOpen);
+  };
+
+  useEffect(() => {
+    if (controlledOpen && !previousControlledOpenRef.current) {
+      requestAnimationFrame(() => optionRefs.current[0]?.focus());
+    }
+    previousControlledOpenRef.current = Boolean(controlledOpen);
+  }, [controlledOpen]);
+
   const openPicker = () => {
-    setOpen((current) => !current);
+    setPickerOpen(!open);
     setActiveIndex(0);
-    if (!open) requestAnimationFrame(() => listboxRef.current?.focus());
+    if (!open) requestAnimationFrame(() => optionRefs.current[0]?.focus());
   };
 
   const choose = (nextName: string) => {
     onSelect(nextName);
-    if (!openByDefault) setOpen(false);
+    if (!openByDefault) setPickerOpen(false);
   };
 
-  const onListKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+  const onOptionKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     if (!options.length) return;
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       const direction = event.key === 'ArrowDown' ? 1 : -1;
-      setActiveIndex((current) => (current + direction + options.length) % options.length);
+      const nextIndex = (index + direction + options.length) % options.length;
+      setActiveIndex(nextIndex);
+      optionRefs.current[nextIndex]?.focus();
       return;
     }
     if (event.key === 'Home' || event.key === 'End') {
       event.preventDefault();
-      setActiveIndex(event.key === 'Home' ? 0 : options.length - 1);
+      const nextIndex = event.key === 'Home' ? 0 : options.length - 1;
+      setActiveIndex(nextIndex);
+      optionRefs.current[nextIndex]?.focus();
       return;
     }
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
-      const option = options[activeIndex];
+      const option = options[index];
       if (option) choose(option.name);
       return;
     }
     if (event.key === 'Escape') {
       event.preventDefault();
-      setOpen(false);
+      setPickerOpen(false);
       setProfileId(null);
     }
   };
@@ -116,22 +140,16 @@ export function ScriptCharacterPicker({
     const nextAppearance = appearance.trim();
     if (!nextName || !nextAppearance) return;
     if (editing) {
-      void onChangeProfile({
+      void onChangeProfile?.({
         ...editing,
         name: nextName,
         appearance: nextAppearance,
         reference: editing.appearance === nextAppearance ? editing.reference : undefined,
       });
     } else {
-      void onChangeProfile({ id: newCharacterId(), name: nextName, appearance: nextAppearance });
+      void onChangeProfile?.({ id: newCharacterId(), name: nextName, appearance: nextAppearance });
     }
     setProfileId(null);
-  };
-
-  const upload = (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (file && editing && onUploadReference) void onUploadReference(editing.id, file);
-    event.target.value = '';
   };
 
   const portraitLabel = (character: ScriptCharacterProfile) => (
@@ -143,7 +161,7 @@ export function ScriptCharacterPicker({
       <button
         type="button"
         className={styles.trigger}
-        aria-label="Choose character"
+        aria-label={triggerLabel}
         aria-expanded={open}
         onClick={openPicker}
       >
@@ -157,16 +175,12 @@ export function ScriptCharacterPicker({
           <div className={styles.popover}>
             <div className={styles.popoverHeader}>
               <span>Cast</span>
-              <button type="button" onClick={beginCreate}>Add character</button>
+              {onChangeProfile ? <button type="button" onClick={beginCreate}>Add character</button> : null}
             </div>
             <div
-              ref={listboxRef}
               className={styles.listbox}
               role="listbox"
-              aria-label="Characters"
-              aria-activedescendant={options[activeIndex] ? `character-option-${options[activeIndex].id}` : undefined}
-              tabIndex={0}
-              onKeyDown={onListKeyDown}
+              aria-label={listLabel}
             >
               {options.length ? options.map((option, index) => {
                 const character = 'appearance' in option ? option : undefined;
@@ -178,13 +192,16 @@ export function ScriptCharacterPicker({
                     key={option.id}
                   >
                     <button
-                      id={`character-option-${option.id}`}
+                      ref={(node) => { optionRefs.current[index] = node; }}
                       type="button"
                       className={styles.option}
                       role="option"
                       aria-label={option.name}
                       aria-selected={selected}
+                      tabIndex={index === activeIndex ? 0 : -1}
                       onMouseEnter={() => setActiveIndex(index)}
+                      onFocus={() => setActiveIndex(index)}
+                      onKeyDown={(event) => onOptionKeyDown(event, index)}
                       onClick={() => choose(option.name)}
                     >
                       {character?.reference && storyboardId ? (
@@ -198,10 +215,10 @@ export function ScriptCharacterPicker({
                       <h3>{option.name}</h3>
                       {character ? <small>{character.appearance || 'Add appearance notes'}</small> : <small>Scene direction</small>}
                     </button>
-                    {character ? (
+                    {character && (onChangeProfile || (showInlineActions && onGenerateReference)) ? (
                       <div className={styles.rowActions}>
-                        <button type="button" aria-label="Edit profile" onClick={() => beginProfile(character)}>Edit profile</button>
-                        {showInlineActions ? (
+                        {onChangeProfile ? <button type="button" aria-label="Edit profile" onClick={() => beginProfile(character)}>Edit profile</button> : null}
+                        {showInlineActions && onGenerateReference ? (
                           <button
                             type="button"
                             aria-label={`${generateLabel} for ${character.name}`}
@@ -219,7 +236,7 @@ export function ScriptCharacterPicker({
             </div>
           </div>
 
-          {profileId ? (
+          {profileId && onChangeProfile ? (
             <section
               className={styles.panel}
               role="dialog"
@@ -246,28 +263,18 @@ export function ScriptCharacterPicker({
               <div className={styles.panelActions}>
                 <button type="button" className={styles.primary} data-variant="primary" onClick={saveProfile}>Save profile</button>
                 <button type="button" data-variant="secondary" onClick={() => setProfileId(null)}>Cancel</button>
-                {editing ? (
+                {editing && onGenerateReference ? (
                   <>
                     <button
                       type="button"
                       aria-label={busyKey === editing.id
-                        ? `Generating portrait for ${editing.name}`
-                        : `${editing.reference ? 'Regenerate' : 'Generate'} portrait for ${editing.name}`}
+                        ? `${generateLabel.replace(/^Generate\b/, 'Generating')} for ${editing.name}`
+                        : `${portraitLabel(editing)} for ${editing.name}`}
                       disabled={busyKey === editing.id}
                       onClick={() => void onGenerateReference(editing.id)}
                     >
                       {busyKey === editing.id ? 'Generating…' : portraitLabel(editing)}
                     </button>
-                    <label className={styles.upload} data-disabled={!onUploadReference || undefined}>
-                      Upload reference
-                      <input
-                        type="file"
-                        accept="image/png,image/jpeg,image/webp"
-                        aria-label={`Upload reference for ${editing.name}`}
-                        disabled={!onUploadReference}
-                        onChange={upload}
-                      />
-                    </label>
                   </>
                 ) : null}
               </div>
