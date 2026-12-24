@@ -204,12 +204,20 @@ describe('Storyboard-owned generation', () => {
       revision: 2,
       shotId: 'door',
       brief: 'Rainy evening',
-    }, dependencies)).resolves.toMatchObject({ revision: 3 });
+    }, dependencies)).rejects.toMatchObject({
+      name: 'StoryboardGenerationCleanupError',
+      storyboard: { revision: 3 },
+    });
 
     expect(dependencies.removeStoryboardAsset).toHaveBeenCalledTimes(1);
     expect(dependencies.removeStoryboardAsset).toHaveBeenCalledWith(
       dependencies.supabase,
-      'old/door.png',
+      expect.objectContaining({
+        path: 'old/door.png',
+        projectId: PROJECT_ID,
+        storyboardId: STORYBOARD_ID,
+        entity: { kind: 'shot', id: 'door' },
+      }),
     );
     expect(consoleError).toHaveBeenCalledWith(
       '[storyboard-generation] committed cleanup failed',

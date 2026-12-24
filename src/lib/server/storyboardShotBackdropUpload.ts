@@ -140,6 +140,7 @@ export async function uploadStoryboardShotBackdrop(
       image: { bytes, mimeType, width: metadata.width, height: metadata.height },
       projectId: storyboard.project_id,
       storyboardId: storyboard.id,
+      entity: { kind: 'shot', id: input.shotId },
     }, dependencies);
   } catch (error) {
     if (error instanceof StoryboardAssetStorageError) {
@@ -167,7 +168,12 @@ export async function uploadStoryboardShotBackdrop(
     });
   } catch (error) {
     try {
-      await dependencies.removeStoryboardAsset(input.supabase, path);
+      await dependencies.removeStoryboardAsset(input.supabase, {
+        path,
+        projectId: storyboard.project_id,
+        storyboardId: storyboard.id,
+        entity: { kind: 'shot', id: input.shotId },
+      });
     } catch (cleanupError) {
       console.error('[storyboard-shot-backdrop] rollback cleanup failed', cleanupError);
     }
@@ -175,7 +181,12 @@ export async function uploadStoryboardShotBackdrop(
   }
   for (const previousPath of new Set(previousPaths)) {
     try {
-      await dependencies.removeStoryboardAsset(input.supabase, previousPath);
+      await dependencies.removeStoryboardAsset(input.supabase, {
+        path: previousPath,
+        projectId: storyboard.project_id,
+        storyboardId: storyboard.id,
+        entity: { kind: 'shot', id: input.shotId },
+      });
     } catch (cleanupError) {
       console.error('[storyboard-shot-backdrop] committed cleanup failed', cleanupError);
       throw new StoryboardShotBackdropCleanupError(saved, { cause: cleanupError });

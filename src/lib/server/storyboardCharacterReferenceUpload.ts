@@ -147,6 +147,7 @@ export async function uploadStoryboardCharacterReference(
       image: { bytes, mimeType, width: metadata.width, height: metadata.height },
       projectId: storyboard.project_id,
       storyboardId: storyboard.id,
+      entity: { kind: 'character', id: input.characterId },
     }, dependencies);
   } catch (error) {
     if (error instanceof StoryboardAssetStorageError) {
@@ -170,7 +171,12 @@ export async function uploadStoryboardCharacterReference(
     });
   } catch (error) {
     try {
-      await dependencies.removeStoryboardAsset(input.supabase, path);
+      await dependencies.removeStoryboardAsset(input.supabase, {
+        path,
+        projectId: storyboard.project_id,
+        storyboardId: storyboard.id,
+        entity: { kind: 'character', id: input.characterId },
+      });
     } catch (cleanupError) {
       console.error('[storyboard-character-reference] rollback cleanup failed', cleanupError);
     }
@@ -178,7 +184,12 @@ export async function uploadStoryboardCharacterReference(
   }
   if (previousPath && previousPath !== path) {
     try {
-      await dependencies.removeStoryboardAsset(input.supabase, previousPath);
+      await dependencies.removeStoryboardAsset(input.supabase, {
+        path: previousPath,
+        projectId: storyboard.project_id,
+        storyboardId: storyboard.id,
+        entity: { kind: 'character', id: input.characterId },
+      });
     } catch (cleanupError) {
       console.error('[storyboard-character-reference] committed cleanup failed', cleanupError);
       throw new StoryboardCharacterReferenceCleanupError(saved, { cause: cleanupError });

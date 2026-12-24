@@ -250,3 +250,92 @@ ENOENT: src/components/script-system/ScriptFlowView.tsx
 ```
 
 Task 7's `storyboard-separation` suite passes; Task 7 does not create the Task 8 component.
+
+## Fix round 2 — concurrent rebase/export and media provenance
+
+### Root causes
+
+The controller previously rebuilt entity arrays in server order. An entity absent from the latest local array was therefore reintroduced from the server response, and a local reorder was overwritten. The same defect affected generation and import. Export checked whether persisted content was stable after `fetch` but before `response.blob()`, so an edit made while the response body was being consumed could still save stale HTML.
+
+Media cleanup previously accepted a bare persisted path and passed it to service-role deletion and quota settlement. Ordinary authenticated PATCH also accepted a schema-valid new media path. A forged path could therefore survive in Storyboard content and later become a privileged cleanup target.
+
+The fix uses operation-start base content for a three-way entity merge. Local structural edits own membership/order; retained entities merge fields against base; unchanged local structure adopts server structure; and local field edits survive a concurrent server deletion. Export now consumes each blob before its stability check and saves only the final stable response.
+
+Physical cleanup now requires structured project, Storyboard, entity-kind, and entity-ID provenance. The storage boundary verifies the exact generated path namespace, active storage registry metadata, the single compatible location, and absence of any live Storyboard reference before service-role deletion. A just-uploaded object whose finalization failed may instead be proven by its exact pending reservation. Lookup errors fail closed. Ordinary PATCH may retain an exact media reference in its original entity slot or remove it, but cannot add, replace, or move one. Server generation/upload routes remain the only writers of new references.
+
+### RED evidence
+
+Controller and export race:
+
+```text
+npx jest --runInBand src/components/storyboard-system/useStoryboardEditorController.test.tsx
+```
+
+```text
+Test Suites: 1 failed, 1 total
+Tests:       6 failed, 16 passed, 22 total
+```
+
+The six failures reproduced in-flight shot deletion, reorder, template replacement, character deletion, import-time deletion, and an edit made while the first export response's `blob()` was unresolved.
+
+Storage provenance:
+
+```text
+npx jest --runInBand src/lib/server/storyboardAssetStorage.test.ts
+```
+
+```text
+Test Suites: 1 failed, 1 total
+Tests:       11 failed, 2 passed, 13 total
+```
+
+The failures showed that cross-project, cross-Storyboard, cross-shot, incompatible-registry, shared-location, and still-referenced paths reached physical deletion, and lookup failures did not fail closed. A subsequent focused RED added finalize-failure rollback provenance: 1 failed / 13 passed until pending-reservation verification was implemented.
+
+PATCH and committed-cleanup behavior:
+
+```text
+npx jest --runInBand tests/unit/api/storyboards-route.test.ts
+```
+
+The forged media reference returned HTTP 200 instead of 422 (1 failed / 10 passed).
+
+```text
+npx jest --runInBand src/lib/server/storyboardGeneration.test.ts tests/unit/api/storyboard-generation-route.test.ts
+```
+
+The service silently returned a committed row after old-media cleanup failure and the route mapped the typed-warning expectation to 502 (2 failed / 8 passed).
+
+### GREEN evidence
+
+Final focused command:
+
+```text
+npx jest --runInBand src/components/storyboard-system/useStoryboardEditorController.test.tsx src/lib/server/storyboardAssetStorage.test.ts src/lib/server/storyboardShotBackdropUpload.test.ts src/lib/server/storyboardCharacterReferenceUpload.test.ts src/lib/server/storyboardGeneration.test.ts tests/unit/api/storyboards-route.test.ts tests/unit/api/storyboard-generation-route.test.ts tests/unit/api/storyboard-export-route.test.ts
+```
+
+```text
+Test Suites: 8 passed, 8 total
+Tests:       73 passed, 73 total
+Snapshots:   0 total
+```
+
+Final expanded Task 7 regression:
+
+```text
+npm run test:unit -- --runInBand src/lib/storyboard-system src/components/storyboard-system src/components/script-system/ScriptSplitView.test.tsx src/components/script-system/ScriptStoryboardView.test.tsx src/components/script-system/StoryboardStage.test.tsx src/lib/server/storyboardAssetStorage.test.ts src/lib/server/storyboardGeneration.test.ts src/lib/server/storyboardImportService.test.ts src/lib/server/storyboardShotBackdropUpload.test.ts src/lib/server/storyboardCharacterReferenceUpload.test.ts tests/unit/api/storyboards-route.test.ts tests/unit/api/storyboard-generation-route.test.ts tests/unit/api/storyboard-import-route.test.ts tests/unit/api/storyboard-export-route.test.ts tests/unit/api/storyboard-shot-backdrop-route.test.ts tests/unit/api/storyboard-character-reference-route.test.ts tests/unit/script-system/storyboard-separation.test.ts
+```
+
+```text
+Test Suites: 28 passed, 28 total
+Tests:       162 passed, 162 total
+Snapshots:   0 total
+```
+
+Static verification:
+
+- `npm run typecheck` — exit 0, no diagnostics.
+- Scoped ESLint over all 14 round-2 TS/TSX files — exit 0, no output.
+- `npm run lint` — exit 0, no findings.
+- `git diff --check` — exit 0.
+
+No Storyboard schema/database table or Script branch logic changed. Zod strips client-only fields such as `bytes` before the PATCH comparison/save; coverage proves those bytes are not persisted. Cleanup refusal after a successful CAS is returned as HTTP 200 with the committed Storyboard plus a deterministic warning/code for artwork, backdrop, and portrait replacement. Rollback cleanup failure remains logged while preserving the original CAS/finalization error.

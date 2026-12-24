@@ -167,7 +167,12 @@ describe('uploadStoryboardCharacterReference', () => {
     expect(savedReference).not.toHaveProperty('referenceAssetId');
     expect(dependencies.removeStoryboardAsset).toHaveBeenLastCalledWith(
       dependencies.supabase,
-      'old/visitor.png',
+      expect.objectContaining({
+        path: 'old/visitor.png',
+        projectId: PROJECT_ID,
+        storyboardId: STORYBOARD_ID,
+        entity: { kind: 'character', id: 'visitor' },
+      }),
     );
   });
 
@@ -180,11 +185,11 @@ describe('uploadStoryboardCharacterReference', () => {
     const uploadedPath = dependencies.upload.mock.calls[0][0];
     expect(dependencies.removeStoryboardAsset).toHaveBeenCalledWith(
       dependencies.supabase,
-      uploadedPath,
+      expect.objectContaining({ path: uploadedPath }),
     );
     expect(dependencies.removeStoryboardAsset).not.toHaveBeenCalledWith(
       dependencies.supabase,
-      'old/visitor.png',
+      expect.objectContaining({ path: 'old/visitor.png' }),
     );
     expect(content.characters[0].reference).toEqual({
       path: 'old/visitor.png', mimeType: 'image/png',
@@ -202,7 +207,7 @@ describe('uploadStoryboardCharacterReference', () => {
     const uploadedPath = dependencies.upload.mock.calls[0][0];
     expect(dependencies.removeStoryboardAsset).toHaveBeenCalledWith(
       dependencies.supabase,
-      uploadedPath,
+      expect.objectContaining({ path: uploadedPath }),
     );
     expect(dependencies.releaseProjectStorage).toHaveBeenCalledWith(
       dependencies.supabase, RESERVATION_ID,
@@ -238,12 +243,17 @@ describe('uploadStoryboardCharacterReference', () => {
     expect(dependencies.saveStoryboard).toHaveBeenCalledTimes(1);
     expect(dependencies.removeStoryboardAsset).toHaveBeenCalledWith(
       dependencies.supabase,
-      'old/visitor.png',
+      expect.objectContaining({
+        path: 'old/visitor.png',
+        projectId: PROJECT_ID,
+        storyboardId: STORYBOARD_ID,
+        entity: { kind: 'character', id: 'visitor' },
+      }),
     );
     const uploadedPath = dependencies.upload.mock.calls[0][0];
     expect(dependencies.removeStoryboardAsset).not.toHaveBeenCalledWith(
       dependencies.supabase,
-      uploadedPath,
+      expect.objectContaining({ path: uploadedPath }),
     );
     expect(consoleError).toHaveBeenCalledWith(
       '[storyboard-character-reference] committed cleanup failed',

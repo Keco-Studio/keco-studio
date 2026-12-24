@@ -13,6 +13,7 @@ const buildStoryboardSourceSnapshot = jest.fn();
 
 class StoryboardConflictError extends Error {}
 class StoryboardNotFoundError extends Error {}
+class StoryboardPermissionError extends Error {}
 
 let authenticatedUser: { id: string } | null = null;
 const mockSupabase = { client: 'supabase' };
@@ -46,6 +47,7 @@ jest.mock('@/lib/services/authorizationService', () => ({
 jest.mock('@/lib/storyboard-system/storyboardService', () => ({
   StoryboardConflictError,
   StoryboardNotFoundError,
+  StoryboardPermissionError,
   listStoryboards: (...args: unknown[]) => listStoryboards(...args),
   createStoryboard: (...args: unknown[]) => createStoryboard(...args),
   createScriptStoryboard: (...args: unknown[]) => createScriptStoryboard(...args),
@@ -322,6 +324,78 @@ describe('Storyboard file API', () => {
     await expect(response.json()).resolves.toEqual({
       error: 'Storyboard was changed elsewhere. Reload before saving again.',
     });
+  });
+
+  it('rejects a client-authored media reference instead of persisting a forged storage path', async () => {
+    const forgedContent = {
+      ...row.content,
+      characters: [{
+        id: 'visitor',
+        name: 'Visitor',
+        appearance: 'Blue raincoat',
+        reference: {
+          path: `${USER_ID}/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/storyboards/${STORYBOARD_ID}/characters/visitor/55555555-5555-4555-8555-555555555555.png`,
+          mimeType: 'image/png',
+        },
+      }],
+    };
+
+    const response = await PATCH(
+      new NextRequest(`https://example.test/api/storyboards/${STORYBOARD_ID}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ revision: 1, content: forgedContent }),
+      }),
+      params,
+    );
+
+    expect(response.status).toBe(422);
+    expect(getStoryboard).toHaveBeenCalledWith(mockSupabase, STORYBOARD_ID);
+    expect(saveStoryboard).not.toHaveBeenCalled();
+  });
+
+  it('allows PATCH to retain an exact server-authored media reference', async () => {
+    const reference = {
+      path: `${USER_ID}/${PROJECT_ID}/storyboards/${STORYBOARD_ID}/characters/visitor/55555555-5555-4555-8555-555555555555.png`,
+      mimeType: 'image/png' as const,
+    };
+    const persisted = {
+      ...row,
+      content: {
+        ...row.content,
+        characters: [{
+          id: 'visitor', name: 'Visitor', appearance: 'Blue raincoat', reference,
+        }],
+      },
+    };
+    getStoryboard.mockResolvedValue(persisted);
+
+    const response = await PATCH(
+      new NextRequest(`https://example.test/api/storyboards/${STORYBOARD_ID}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          revision: 1,
+          content: {
+            ...persisted.content,
+            directorNotes: 'Keep the portrait.',
+            characters: [{
+              ...persisted.content.characters[0],
+              reference: { ...reference, bytes: 'client-base64-must-not-persist' },
+            }],
+          },
+        }),
+      }),
+      params,
+    );
+
+    expect(response.status).toBe(200);
+    expect(saveStoryboard).toHaveBeenCalledWith(mockSupabase, expect.objectContaining({
+      storyboardId: STORYBOARD_ID,
+      content: expect.objectContaining({ characters: persisted.content.characters }),
+    }));
+    expect(saveStoryboard.mock.calls[0][1].content.characters[0].reference)
+      .not.toHaveProperty('bytes');
   });
 
   it('renames, moves, and deletes through the file service', async () => {

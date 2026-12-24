@@ -30,6 +30,27 @@ const board: StoryboardRow = {
   },
 };
 
+const sequenceBoard: StoryboardRow = {
+  ...board,
+  content: {
+    ...board.content,
+    characters: [
+      ...board.content.characters,
+      { id: 'host', name: 'Host', appearance: 'Black coat' },
+    ],
+    shots: [
+      {
+        id: 'door', sourceRowId: 'row-1', scene: 'Door', speaker: 'Visitor', dialogue: 'Hello',
+        durationSeconds: 3, cameraMovement: 'static', effects: [], branches: [],
+      },
+      {
+        id: 'hall', sourceRowId: 'row-2', scene: 'Hall', speaker: 'Host', dialogue: 'Come in',
+        durationSeconds: 4, cameraMovement: 'push-in', effects: [], branches: [],
+      },
+    ],
+  },
+};
+
 function jsonResponse(body: unknown, status = 200): Response {
   return {
     ok: status >= 200 && status < 300,
@@ -252,6 +273,93 @@ describe('useStoryboardEditorController', () => {
     expect(result.current.revision).toBe(4);
   });
 
+  it.each([
+    [
+      'shot deletion',
+      (content: StoryboardRow['content']) => ({
+        ...content,
+        shots: content.shots.filter((shot) => shot.id !== 'hall'),
+      }),
+      ['door'],
+    ],
+    [
+      'shot reorder',
+      (content: StoryboardRow['content']) => ({ ...content, shots: [...content.shots].reverse() }),
+      ['hall', 'door'],
+    ],
+    [
+      'template replacement',
+      (content: StoryboardRow['content']) => ({
+        ...content,
+        shots: [{
+          id: 'window', sourceRowId: null, scene: 'Window', speaker: 'Narrator', dialogue: 'Rain',
+          durationSeconds: 5, cameraMovement: 'pan-left' as const, effects: [], branches: [],
+        }],
+      }),
+      ['window'],
+    ],
+  ])('preserves an in-flight local %s while adopting generation fields', async (_name, edit, expectedIds) => {
+    const generated = { ...sequenceBoard.content, directorNotes: 'Generated direction' };
+    let resolveGeneration!: (response: Response) => void;
+    const fetchMock = jest.fn()
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveGeneration = resolve; }))
+      .mockImplementationOnce(async (_url, init) => {
+        const saved = JSON.parse(String(init?.body)).content;
+        return jsonResponse({ storyboard: { ...sequenceBoard, revision: 4, content: saved } });
+      });
+    Object.defineProperty(globalThis, 'fetch', { configurable: true, value: fetchMock });
+    const { result } = renderHook(() => useStoryboardEditorController(sequenceBoard, 'user-1'));
+
+    let generation!: Promise<void>;
+    await act(async () => {
+      generation = result.current.generate({ action: 'directions', brief: 'Quiet rain.' }, 'directions');
+      await Promise.resolve();
+    });
+    act(() => result.current.change(edit(result.current.content)));
+    resolveGeneration(jsonResponse({ storyboard: {
+      ...sequenceBoard,
+      revision: 3,
+      content: generated,
+    } }));
+    await act(async () => generation);
+
+    expect(result.current.content.shots.map((shot) => shot.id)).toEqual(expectedIds);
+    expect(result.current.content.directorNotes).toBe('Generated direction');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('preserves a character deletion made while generation is in flight', async () => {
+    const generated = { ...sequenceBoard.content, directorNotes: 'Generated direction' };
+    let resolveGeneration!: (response: Response) => void;
+    const fetchMock = jest.fn()
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveGeneration = resolve; }))
+      .mockImplementationOnce(async (_url, init) => {
+        const saved = JSON.parse(String(init?.body)).content;
+        return jsonResponse({ storyboard: { ...sequenceBoard, revision: 4, content: saved } });
+      });
+    Object.defineProperty(globalThis, 'fetch', { configurable: true, value: fetchMock });
+    const { result } = renderHook(() => useStoryboardEditorController(sequenceBoard, 'user-1'));
+
+    let generation!: Promise<void>;
+    await act(async () => {
+      generation = result.current.generate({ action: 'directions', brief: 'Quiet rain.' }, 'directions');
+      await Promise.resolve();
+    });
+    act(() => result.current.change({
+      ...result.current.content,
+      characters: result.current.content.characters.filter((character) => character.id !== 'host'),
+    }));
+    resolveGeneration(jsonResponse({ storyboard: {
+      ...sequenceBoard,
+      revision: 3,
+      content: generated,
+    } }));
+    await act(async () => generation);
+
+    expect(result.current.content.characters.map((character) => character.id)).toEqual(['visitor']);
+    expect(result.current.content.directorNotes).toBe('Generated direction');
+  });
+
   it('flushes dirty content before applying an import', async () => {
     const dirty = { ...board.content, directorNotes: 'Preserve this direction.' };
     const imported = { ...dirty, name: 'Imported scene' };
@@ -279,6 +387,44 @@ describe('useStoryboardEditorController', () => {
     expect(result.current.revision).toBe(4);
   });
 
+  it('preserves a shot deletion made while an import is in flight', async () => {
+    let resolveImport!: (response: Response) => void;
+    const imported = { ...sequenceBoard.content, name: 'Imported sequence' };
+    const fetchMock = jest.fn()
+      .mockResolvedValueOnce(jsonResponse({ preview: {
+        diff: { added: 0, removed: 0, invalidated: 1 },
+        fingerprint: 'fingerprint-v2',
+        sourceChanged: true,
+      } }))
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveImport = resolve; }))
+      .mockImplementationOnce(async (_url, init) => {
+        const saved = JSON.parse(String(init?.body)).content;
+        return jsonResponse({ storyboard: { ...sequenceBoard, revision: 4, content: saved } });
+      });
+    Object.defineProperty(globalThis, 'fetch', { configurable: true, value: fetchMock });
+    const { result } = renderHook(() => useStoryboardEditorController(sequenceBoard, 'user-1'));
+
+    await act(async () => result.current.previewImport('55555555-5555-4555-8555-555555555555'));
+    let apply!: Promise<void>;
+    await act(async () => {
+      apply = result.current.applyImport();
+      await Promise.resolve();
+    });
+    act(() => result.current.change({
+      ...result.current.content,
+      shots: result.current.content.shots.filter((shot) => shot.id !== 'hall'),
+    }));
+    resolveImport(jsonResponse({ storyboard: {
+      ...sequenceBoard,
+      revision: 3,
+      content: imported,
+    } }));
+    await act(async () => apply);
+
+    expect(result.current.content.name).toBe('Imported sequence');
+    expect(result.current.content.shots.map((shot) => shot.id)).toEqual(['door']);
+  });
+
   it.each([
     ['export', async (controller: ReturnType<typeof useStoryboardEditorController>) => controller.exportHtml()],
     ['full preview', async (controller: ReturnType<typeof useStoryboardEditorController>) => controller.openPreview()],
@@ -302,6 +448,53 @@ describe('useStoryboardEditorController', () => {
       expect(fetchMock).toHaveBeenCalledTimes(1);
       expect(result.current.previewOpen).toBe(true);
     }
+  });
+
+  it('refetches export after an edit made while the response body is in flight', async () => {
+    let resolveStaleBlob!: (blob: Blob) => void;
+    const staleBlob = new Blob(['stale'], { type: 'text/html' });
+    const latestBlob = new Blob(['latest'], { type: 'text/html' });
+    const dirty = { ...board.content, directorNotes: 'Edit during export body' };
+    const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/export') && fetchMock.mock.calls.filter(([value]) => String(value).endsWith('/export')).length === 1) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({}),
+          blob: () => new Promise<Blob>((resolve) => { resolveStaleBlob = resolve; }),
+        } as Response;
+      }
+      if (init?.method === 'PATCH') {
+        return jsonResponse({ storyboard: { ...board, revision: 3, content: dirty } });
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({}),
+        blob: async () => latestBlob,
+      } as Response;
+    });
+    Object.defineProperty(globalThis, 'fetch', { configurable: true, value: fetchMock });
+    const { result } = renderHook(() => useStoryboardEditorController(board, 'user-1'));
+
+    let exporting!: Promise<void>;
+    await act(async () => {
+      exporting = result.current.exportHtml();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    act(() => result.current.change(dirty));
+    resolveStaleBlob(staleBlob);
+    await act(async () => exporting);
+
+    expect(fetchMock.mock.calls.map(([input]) => String(input))).toEqual([
+      `/api/storyboards/${board.id}/export`,
+      `/api/storyboards/${board.id}`,
+      `/api/storyboards/${board.id}/export`,
+    ]);
+    expect(saveBlob).toHaveBeenCalledTimes(1);
+    expect(saveBlob).toHaveBeenCalledWith(latestBlob, 'Door scene.html', 'text/html');
   });
 
   it('uploads a character portrait as multipart and adopts the CAS-saved revision without a duplicate autosave', async () => {

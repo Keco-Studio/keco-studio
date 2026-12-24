@@ -106,10 +106,18 @@ describe('uploadStoryboardShotBackdrop', () => {
     expect(savedShot.artwork).toBeUndefined();
     expect(savedShot.backdrop).not.toHaveProperty('bytes');
     expect(dependencies.removeStoryboardAsset).toHaveBeenCalledWith(
-      dependencies.supabase, 'old/backdrop.png',
+      dependencies.supabase, expect.objectContaining({
+        path: 'old/backdrop.png',
+        projectId: PROJECT_ID,
+        storyboardId: STORYBOARD_ID,
+        entity: { kind: 'shot', id: 'door' },
+      }),
     );
     expect(dependencies.removeStoryboardAsset).toHaveBeenCalledWith(
-      dependencies.supabase, 'old/artwork.png',
+      dependencies.supabase, expect.objectContaining({
+        path: 'old/artwork.png',
+        entity: { kind: 'shot', id: 'door' },
+      }),
     );
   });
 
@@ -121,10 +129,10 @@ describe('uploadStoryboardShotBackdrop', () => {
 
     const uploadedPath = dependencies.upload.mock.calls[0][0];
     expect(dependencies.removeStoryboardAsset).toHaveBeenCalledWith(
-      dependencies.supabase, uploadedPath,
+      dependencies.supabase, expect.objectContaining({ path: uploadedPath }),
     );
     expect(dependencies.removeStoryboardAsset).not.toHaveBeenCalledWith(
-      dependencies.supabase, 'old/backdrop.png',
+      dependencies.supabase, expect.objectContaining({ path: 'old/backdrop.png' }),
     );
   });
 

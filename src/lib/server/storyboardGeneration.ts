@@ -32,6 +32,7 @@ import {
   removeStoryboardAsset,
   storeStoryboardImage,
   StoryboardAssetStorageError,
+  type StoryboardAssetRemoval,
 } from './storyboardAssetStorage';
 
 const directionSchema = z.object({
@@ -52,6 +53,13 @@ export class StoryboardGenerationError extends Error {
   constructor(message: string, readonly status = 400) {
     super(message);
     this.name = 'StoryboardGenerationError';
+  }
+}
+
+export class StoryboardGenerationCleanupError extends Error {
+  constructor(readonly storyboard: StoryboardRow, options?: ErrorOptions) {
+    super('generation_cleanup_failed', options);
+    this.name = 'StoryboardGenerationCleanupError';
   }
 }
 
@@ -130,6 +138,7 @@ async function uploadImage(
     actorUserId: string;
     projectId: string;
     storyboardId: string;
+    entity: StoryboardAssetRemoval['entity'];
   },
   dependencies: Pick<GenerationDependencies,
     'reserveProjectStorage' | 'finalizeProjectStorage' | 'releaseProjectStorage' | 'removeStoryboardAsset'>,
@@ -141,6 +150,7 @@ async function uploadImage(
       image,
       projectId: scope.projectId,
       storyboardId: scope.storyboardId,
+      entity: scope.entity,
     }, dependencies);
   } catch (error) {
     if (error instanceof StoryboardAssetStorageError) {
@@ -170,6 +180,7 @@ export async function generateStoryboardAction(
   const candidate = structuredClone(storyboard.content);
   let uploadedPath: string | undefined;
   let previousPath: string | undefined;
+  let assetEntity: StoryboardAssetRemoval['entity'] | undefined;
 
   if (action.action === 'directions') {
     const directions = await dependencies.generateDirections(candidate, action.brief, scope.signal);
@@ -195,8 +206,10 @@ export async function generateStoryboardAction(
       actorUserId: scope.actorUserId,
       projectId: storyboard.project_id,
       storyboardId: storyboard.id,
+      entity: { kind: 'character', id: action.characterId },
     }, dependencies);
     uploadedPath = path;
+    assetEntity = { kind: 'character', id: action.characterId };
     previousPath = candidate.characters[index].reference?.path;
     candidate.characters[index] = { ...candidate.characters[index], reference };
   } else {
@@ -214,8 +227,10 @@ export async function generateStoryboardAction(
       actorUserId: scope.actorUserId,
       projectId: storyboard.project_id,
       storyboardId: storyboard.id,
+      entity: { kind: 'shot', id: action.shotId },
     }, dependencies);
     uploadedPath = path;
+    assetEntity = { kind: 'shot', id: action.shotId };
     previousPath = candidate.shots[index].artwork?.path;
     candidate.shots[index] = {
       ...candidate.shots[index],
@@ -232,20 +247,31 @@ export async function generateStoryboardAction(
       content: parseStoryboardContent(candidate),
     });
   } catch (error) {
-    if (uploadedPath) {
+    if (uploadedPath && assetEntity) {
       try {
-        await dependencies.removeStoryboardAsset(scope.supabase, uploadedPath);
+        await dependencies.removeStoryboardAsset(scope.supabase, {
+          path: uploadedPath,
+          projectId: storyboard.project_id,
+          storyboardId: storyboard.id,
+          entity: assetEntity,
+        });
       } catch (cleanupError) {
         console.error('[storyboard-generation] rollback cleanup failed', cleanupError);
       }
     }
     throw error;
   }
-  if (previousPath && previousPath !== uploadedPath) {
+  if (previousPath && previousPath !== uploadedPath && assetEntity) {
     try {
-      await dependencies.removeStoryboardAsset(scope.supabase, previousPath);
+      await dependencies.removeStoryboardAsset(scope.supabase, {
+        path: previousPath,
+        projectId: storyboard.project_id,
+        storyboardId: storyboard.id,
+        entity: assetEntity,
+      });
     } catch (cleanupError) {
       console.error('[storyboard-generation] committed cleanup failed', cleanupError);
+      throw new StoryboardGenerationCleanupError(saved, { cause: cleanupError });
     }
   }
   return saved;

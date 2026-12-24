@@ -80,21 +80,48 @@ function mergeEntities<T extends { id?: string }>(
   local: readonly T[],
 ): T[] {
   const baseById = new Map(base.map((item) => [entityId(item), item]));
+  const serverById = new Map(server.map((item) => [entityId(item), item]));
   const localById = new Map(local.map((item) => [entityId(item), item]));
-  const merged = server.map((serverItem) => {
-    const id = entityId(serverItem);
-    const baseItem = baseById.get(id);
-    const localItem = localById.get(id);
-    if (!baseItem || !localItem) return serverItem;
-    return mergeChangedRecord(
+  const localStructureChanged = !sameValue(
+    base.map((item) => entityId(item)),
+    local.map((item) => entityId(item)),
+  );
+  const mergeRetainedEntity = (baseItem: T, serverItem: T, localItem: T): T =>
+    mergeChangedRecord(
       baseItem as T & Record<string, unknown>,
       serverItem as T & Record<string, unknown>,
       localItem as T & Record<string, unknown>,
     ) as T;
+
+  if (localStructureChanged) {
+    const merged: T[] = [];
+    for (const localItem of local) {
+      const id = entityId(localItem);
+      const baseItem = baseById.get(id);
+      const serverItem = serverById.get(id);
+      if (!baseItem) {
+        merged.push(localItem);
+      } else if (serverItem) {
+        merged.push(mergeRetainedEntity(baseItem, serverItem, localItem));
+      } else if (!sameValue(localItem, baseItem)) {
+        merged.push(localItem);
+      }
+    }
+    return merged;
+  }
+
+  const merged = server.map((serverItem) => {
+    const id = entityId(serverItem);
+    const baseItem = baseById.get(id);
+    const localItem = localById.get(id);
+    return baseItem && localItem
+      ? mergeRetainedEntity(baseItem, serverItem, localItem)
+      : serverItem;
   });
   for (const localItem of local) {
     const id = entityId(localItem);
-    if (!baseById.has(id) && !server.some((item) => entityId(item) === id)) {
+    const baseItem = baseById.get(id);
+    if (baseItem && !serverById.has(id) && !sameValue(localItem, baseItem)) {
       merged.push(localItem);
     }
   }
@@ -274,7 +301,9 @@ export function useStoryboardEditorController(
         historyRef.current.rebase(mergeServerMutation);
         persistDraft(mergedContent);
         await saveLatestUntilStable();
-        setMessageState('Generation saved.');
+        const warning = typeof result.warning === 'string' ? result.warning : '';
+        setGenerationError(warning);
+        setMessageState(warning || 'Generation saved.');
       });
     } catch (error) {
       const nextMessage = error instanceof Error
@@ -472,13 +501,13 @@ export function useStoryboardEditorController(
     try {
       clearAutosaveTimer();
       await enqueueMutation(async () => {
-        let response: Response;
+        let blob: Blob;
         do {
           await saveLatestUntilStable();
-          response = await fetch(`/api/storyboards/${initialStoryboard.id}/export`);
+          const response = await fetch(`/api/storyboards/${initialStoryboard.id}/export`);
           if (!response.ok) throw new Error('Export failed');
+          blob = await response.blob();
         } while (lastPersistedContentRef.current !== JSON.stringify(latestContentRef.current));
-        const blob = await response.blob();
         await saveBlob(blob, `${latestContentRef.current.name}.html`, blob.type);
       });
     } catch {
