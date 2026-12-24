@@ -1,0 +1,114 @@
+/** @jest-environment jsdom */
+
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { ScriptCharacterPicker } from './ScriptCharacterPicker';
+
+const characters = [
+  { id: 'mara', name: 'Mara', appearance: 'A weathered red coat' },
+  {
+    id: 'ivo',
+    name: 'Ivo',
+    appearance: 'Round glasses',
+    reference: { path: 'private/ivo.png', mimeType: 'image/png' as const },
+  },
+];
+
+describe('ScriptCharacterPicker', () => {
+  it('selects characters and Narrator with the keyboard', () => {
+    const onSelect = jest.fn();
+    render(<ScriptCharacterPicker
+      characters={characters}
+      selectedName="Mara"
+      allowNarrator
+      onSelect={onSelect}
+      onChangeProfile={jest.fn()}
+      onGenerateReference={jest.fn()}
+    />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Choose character' }));
+    const listbox = screen.getByRole('listbox', { name: 'Characters' });
+    listbox.focus();
+    fireEvent.keyDown(listbox, { key: 'ArrowDown' });
+    fireEvent.keyDown(listbox, { key: 'Enter' });
+    expect(onSelect).toHaveBeenCalledWith('Mara');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Choose character' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Narrator' }));
+    expect(onSelect).toHaveBeenLastCalledWith('Narrator');
+  });
+
+  it('creates a character and edits an existing appearance in the attached panel', () => {
+    const onChangeProfile = jest.fn();
+    render(<ScriptCharacterPicker
+      characters={characters}
+      selectedName="Mara"
+      onSelect={jest.fn()}
+      onChangeProfile={onChangeProfile}
+      onGenerateReference={jest.fn()}
+      openByDefault
+    />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add character' }));
+    const createPanel = screen.getByRole('dialog', { name: 'New character profile' });
+    fireEvent.change(within(createPanel).getByLabelText('Name'), { target: { value: 'Sol' } });
+    fireEvent.change(within(createPanel).getByLabelText('Appearance'), { target: { value: 'Silver braid' } });
+    fireEvent.click(within(createPanel).getByRole('button', { name: 'Save profile' }));
+    expect(onChangeProfile).toHaveBeenCalledWith(expect.objectContaining({
+      name: 'Sol', appearance: 'Silver braid',
+    }));
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit profile' })[0]);
+    const editPanel = screen.getByRole('dialog', { name: 'Mara profile' });
+    fireEvent.change(within(editPanel).getByLabelText('Appearance'), { target: { value: 'Green field coat' } });
+    fireEvent.click(within(editPanel).getByRole('button', { name: 'Save profile' }));
+    expect(onChangeProfile).toHaveBeenLastCalledWith({
+      id: 'mara', name: 'Mara', appearance: 'Green field coat', reference: undefined,
+    });
+  });
+
+  it('shows the authenticated reference image and runs portrait generation', () => {
+    const onGenerateReference = jest.fn();
+    render(<ScriptCharacterPicker
+      characters={characters}
+      selectedName="Ivo"
+      onSelect={jest.fn()}
+      onChangeProfile={jest.fn()}
+      onGenerateReference={onGenerateReference}
+      storyboardId="board-1"
+      revision={7}
+      openByDefault
+    />);
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit profile' })[1]);
+    expect(screen.getAllByRole('img', { name: 'Ivo reference' })[1].getAttribute('src')).toBe(
+      '/api/storyboards/board-1/export?characterId=ivo&revision=7',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Regenerate portrait for Ivo' }));
+    expect(onGenerateReference).toHaveBeenCalledWith('ivo');
+  });
+
+  it('announces busy and failed portrait generation', () => {
+    const { rerender } = render(<ScriptCharacterPicker
+      characters={characters}
+      selectedName="Mara"
+      onSelect={jest.fn()}
+      onChangeProfile={jest.fn()}
+      onGenerateReference={jest.fn()}
+      busyKey="mara"
+      openByDefault
+    />);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit profile' })[0]);
+    expect(screen.getByRole('button', { name: 'Generating portrait for Mara' }).hasAttribute('disabled')).toBe(true);
+
+    rerender(<ScriptCharacterPicker
+      characters={characters}
+      selectedName="Mara"
+      onSelect={jest.fn()}
+      onChangeProfile={jest.fn()}
+      onGenerateReference={jest.fn()}
+      generationError="Portrait generation failed. Try again."
+      openByDefault
+    />);
+    expect(screen.getByRole('alert').textContent).toContain('Portrait generation failed. Try again.');
+  });
+});

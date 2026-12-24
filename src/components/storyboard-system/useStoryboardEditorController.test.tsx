@@ -1,0 +1,190 @@
+/** @jest-environment jsdom */
+
+import { act, renderHook, waitFor } from '@testing-library/react';
+import type { StoryboardRow } from '@/lib/storyboard-system/storyboardService';
+import { saveBlob } from '@/lib/desktopRuntime';
+import { useStoryboardEditorController } from './useStoryboardEditorController';
+
+jest.mock('@/lib/desktopRuntime', () => ({ saveBlob: jest.fn() }));
+
+const board: StoryboardRow = {
+  id: '11111111-1111-4111-8111-111111111111',
+  project_id: '22222222-2222-4222-8222-222222222222',
+  folder_id: null,
+  name: 'Door scene',
+  source_script_library_id: '33333333-3333-4333-8333-333333333333',
+  source_version: 'v1',
+  source_fingerprint: 'fingerprint-v1',
+  revision: 2,
+  created_by: '44444444-4444-4444-8444-444444444444',
+  created_at: '2026-12-24T00:00:00.000Z',
+  updated_at: '2026-12-24T00:00:00.000Z',
+  content: {
+    version: 1,
+    name: 'Door scene',
+    directorNotes: '',
+    source: null,
+    dialogue: [],
+    characters: [{ id: 'visitor', name: 'Visitor', appearance: 'Blue raincoat' }],
+    shots: [],
+  },
+};
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body,
+    blob: async () => new Blob(['storyboard'], { type: 'text/html' }),
+  } as Response;
+}
+
+describe('useStoryboardEditorController', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    jest.useFakeTimers();
+    jest.mocked(saveBlob).mockReset().mockResolvedValue(undefined);
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+    Reflect.deleteProperty(globalThis, 'fetch');
+  });
+
+  it('autosaves after 700 ms with the exact current revision', async () => {
+    const fetchMock = jest.fn().mockResolvedValue(jsonResponse({
+      storyboard: { ...board, revision: 3 },
+    }));
+    Object.defineProperty(globalThis, 'fetch', { configurable: true, value: fetchMock });
+    const { result } = renderHook(() => useStoryboardEditorController(board, 'user-1'));
+
+    act(() => result.current.change({ ...result.current.content, directorNotes: 'Hold on the door.' }));
+    act(() => jest.advanceTimersByTime(699));
+    expect(fetchMock).not.toHaveBeenCalled();
+    await act(async () => jest.advanceTimersByTime(1));
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(`/api/storyboards/${board.id}`);
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({
+      method: 'PATCH', headers: { 'content-type': 'application/json' },
+    });
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({
+      revision: 2,
+      content: { ...board.content, directorNotes: 'Hold on the door.' },
+    });
+    await waitFor(() => expect(result.current.revision).toBe(3));
+    expect(result.current.message).toBe('Saved');
+  });
+
+  it('preserves the recovery draft and revision when autosave conflicts', async () => {
+    const fetchMock = jest.fn().mockResolvedValue(jsonResponse({ error: 'Conflict' }, 409));
+    Object.defineProperty(globalThis, 'fetch', { configurable: true, value: fetchMock });
+    const { result } = renderHook(() => useStoryboardEditorController(board, 'user-1'));
+
+    act(() => result.current.change({ ...result.current.content, directorNotes: 'Unsaved direction' }));
+    await act(async () => jest.advanceTimersByTime(700));
+
+    expect(result.current.revision).toBe(2);
+    expect(result.current.message).toMatch(/changed elsewhere/i);
+    expect(window.localStorage.getItem(
+      `keco.storyboard.draft.v1:user-1:${board.id}`,
+    )).toContain('Unsaved direction');
+  });
+
+  it('restores and discards a different browser recovery draft', () => {
+    window.localStorage.setItem(`keco.storyboard.draft.v1:user-1:${board.id}`, JSON.stringify({
+      storyboardId: board.id,
+      userId: 'user-1',
+      baseRevision: 2,
+      savedAt: '2026-12-25T00:00:00.000Z',
+      content: { ...board.content, directorNotes: 'Recovered direction' },
+    }));
+    const restored = renderHook(() => useStoryboardEditorController(board, 'user-1'));
+    expect(restored.result.current.recoverableDraft).not.toBeNull();
+
+    act(() => restored.result.current.restoreDraft());
+    expect(restored.result.current.content.directorNotes).toBe('Recovered direction');
+    restored.unmount();
+
+    window.localStorage.setItem(`keco.storyboard.draft.v1:user-1:${board.id}`, JSON.stringify({
+      storyboardId: board.id,
+      userId: 'user-1',
+      baseRevision: 2,
+      savedAt: '2026-12-25T00:00:00.000Z',
+      content: { ...board.content, directorNotes: 'Discard me' },
+    }));
+    const discarded = renderHook(() => useStoryboardEditorController(board, 'user-1'));
+    act(() => discarded.result.current.discardDraft());
+    expect(discarded.result.current.recoverableDraft).toBeNull();
+    expect(window.localStorage.getItem(`keco.storyboard.draft.v1:user-1:${board.id}`)).toBeNull();
+  });
+
+  it('previews and applies an import without changing either request body', async () => {
+    const fetchMock = jest.fn()
+      .mockResolvedValueOnce(jsonResponse({
+        preview: {
+          diff: { added: 2, removed: 1, invalidated: 3 },
+          fingerprint: 'fingerprint-v2',
+          sourceChanged: true,
+        },
+      }))
+      .mockResolvedValueOnce(jsonResponse({ storyboard: {
+        ...board,
+        revision: 3,
+        content: { ...board.content, name: 'Updated scene' },
+      } }));
+    Object.defineProperty(globalThis, 'fetch', { configurable: true, value: fetchMock });
+    const { result } = renderHook(() => useStoryboardEditorController(board, 'user-1'));
+
+    await act(async () => result.current.previewImport('55555555-5555-4555-8555-555555555555'));
+    expect(fetchMock.mock.calls[0]).toEqual([
+      `/api/storyboards/${board.id}/import`,
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({
+          mode: 'preview',
+          scriptLibraryId: '55555555-5555-4555-8555-555555555555',
+        }),
+      }),
+    ]);
+
+    await act(async () => result.current.applyImport());
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
+      mode: 'apply',
+      scriptLibraryId: '55555555-5555-4555-8555-555555555555',
+      expectedRevision: 2,
+      expectedFingerprint: 'fingerprint-v2',
+    });
+    expect(result.current.content.name).toBe('Updated scene');
+    expect(result.current.revision).toBe(3);
+  });
+
+  it('generates and exports through the existing endpoints', async () => {
+    const generated = {
+      ...board.content,
+      characters: [{ ...board.content.characters[0], reference: {
+        path: 'private/reference.png', mimeType: 'image/png' as const,
+      } }],
+    };
+    const fetchMock = jest.fn()
+      .mockResolvedValueOnce(jsonResponse({ storyboard: { ...board, revision: 3, content: generated } }))
+      .mockResolvedValueOnce(jsonResponse({}));
+    Object.defineProperty(globalThis, 'fetch', { configurable: true, value: fetchMock });
+    const { result } = renderHook(() => useStoryboardEditorController(board, 'user-1'));
+
+    await act(async () => result.current.generate(
+      { action: 'character-reference', characterId: 'visitor' },
+      'visitor',
+    ));
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({
+      action: 'character-reference',
+      characterId: 'visitor',
+      revision: 2,
+    });
+    expect(result.current.content.characters[0]?.reference?.path).toBe('private/reference.png');
+
+    await act(async () => result.current.exportHtml());
+    expect(fetchMock.mock.calls[1]?.[0]).toBe(`/api/storyboards/${board.id}/export`);
+    expect(saveBlob).toHaveBeenCalledWith(expect.any(Blob), 'Door scene.html', 'text/html');
+  });
+});
