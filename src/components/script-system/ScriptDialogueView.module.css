@@ -494,6 +494,15 @@ input:focus-visible {
 
 button:disabled { cursor: not-allowed; opacity: .42; }
 
+.sourceFlash {
+  animation: source-row-flash 1.8s ease-out;
+}
+
+@keyframes source-row-flash {
+  0%, 32% { box-shadow: 0 0 0 4px rgb(11 153 255 / 20%); }
+  100% { box-shadow: 0 0 0 0 rgb(11 153 255 / 0%); }
+}
+
 @media (max-width: 640px) {
   .header { padding-inline: 10px; }
   .castMember span:last-child,
@@ -511,4 +520,5 @@ button:disabled { cursor: not-allowed; opacity: .42; }
 
 @media (prefers-reduced-motion: reduce) {
   .rowActions { transition: none; }
+  .sourceFlash { animation: none; box-shadow: 0 0 0 3px rgb(11 153 255 / 20%); }
 }

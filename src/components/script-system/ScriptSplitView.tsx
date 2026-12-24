@@ -40,7 +40,7 @@ import { useScriptDialogueEditor } from './useScriptDialogueEditor';
 import { useScriptConversationEditor } from './useScriptConversationEditor';
 import { useScriptStoryboard } from './useScriptStoryboard';
 import { ScriptDialogueView, type ScriptDialogueViewHandle } from './ScriptDialogueView';
-import { FlowChartPanel } from './FlowChartPanel';
+import { ScriptFlowView } from './ScriptFlowView';
 import { ScriptWorkspaceTabs } from './ScriptWorkspaceTabs';
 import { ScriptWorkspaceToolbar } from './ScriptWorkspaceToolbar';
 import { ScriptStoryboardView } from './ScriptStoryboardView';
@@ -111,6 +111,42 @@ export function resolveSelectedPlotNodeId(params: {
 function sameRowIds(left: readonly string[], right: readonly string[]): boolean {
   return left.length === right.length
     && left.every((rowId, index) => rowId === right[index]);
+}
+
+function flowRowsForWorkspace(
+  rows: AssetRow[],
+  flowRows: Array<Record<string, string>>,
+  columns: ScriptColumns,
+) {
+  const options = columns.options ?? [
+    [0, columns.option0Key, columns.option0NextKey, columns.option0CommandsKey],
+    [1, columns.option1Key, columns.option1NextKey, columns.option1CommandsKey],
+    [2, columns.option2Key, columns.option2NextKey, columns.option2CommandsKey],
+  ].flatMap(([index, textKey, nextKey, commandsKey]) => (
+    typeof index === 'number' && typeof textKey === 'string' && typeof nextKey === 'string'
+      ? [{ index, textKey, nextKey, commandsKey: typeof commandsKey === 'string' ? commandsKey : undefined }]
+      : []
+  ));
+  return rows.map((row, rowIndex) => {
+    const value = (key?: string) => key ? row.propertyValues[key] : undefined;
+    const optionValues = Object.fromEntries(options.flatMap((option) => [
+      [`Option${option.index}`, value(option.textKey)],
+      [`Option${option.index}_Next`, value(option.nextKey)],
+      [`Option${option.index}_Commands`, value(option.commandsKey)],
+    ]));
+    return {
+      id: row.id,
+      values: {
+        Label: value(columns.labelKey),
+        Type: value(columns.typeKey),
+        Name: value(columns.nameKey),
+        Content: value(columns.contentKey),
+        Commands: value(columns.commandsKey),
+        ...optionValues,
+        ...(flowRows[rowIndex] ?? {}),
+      },
+    };
+  });
 }
 
 export function ScriptSplitView({
@@ -221,12 +257,33 @@ export function ScriptSplitView({
     dialogueEditor,
   });
 
+  const flowViewRows = useMemo(
+    () => flowRowsForWorkspace(rows, flowRows, scriptColumns),
+    [flowRows, rows, scriptColumns],
+  );
+
+  const flushDialogueDrafts = useCallback(async () => {
+    if (await dialogueViewRef.current?.flushDraft() === false) return false;
+    return conversationEditor.flush();
+  }, [conversationEditor]);
+
   const changeView = useCallback(async (nextView: ScriptWorkspaceView) => {
     if (!projectId || conversationEditor.busy || nextView === view) return;
-    if (await dialogueViewRef.current?.flushDraft() === false) return;
-    if (!await conversationEditor.flush()) return;
+    if (!await flushDialogueDrafts()) return;
     router.replace(scriptWorkspaceHref({ projectId, libraryId, view: nextView }));
-  }, [conversationEditor, libraryId, projectId, router, view]);
+  }, [conversationEditor.busy, flushDialogueDrafts, libraryId, projectId, router, view]);
+
+  const focusDialogueSource = useCallback((rowId: string) => {
+    if (!projectId) return;
+    const href = scriptWorkspaceHref({ projectId, libraryId, view: 'dialogue' });
+    router.replace(`${href}?view=dialogue&rowId=${encodeURIComponent(rowId)}`);
+  }, [libraryId, projectId, router]);
+
+  const requestedDialogueRowId = view === 'dialogue' ? searchParams.get('rowId') : null;
+  useEffect(() => {
+    if (!requestedDialogueRowId) return;
+    dialogueViewRef.current?.focusSourceRow(requestedDialogueRowId);
+  }, [conversationItems, requestedDialogueRowId]);
 
   useEffect(() => {
     broadcastScriptFlowChartState({ libraryId, collapsed: view !== 'flow' });
@@ -294,12 +351,19 @@ export function ScriptSplitView({
         ) : null}
         {view === 'flow' ? (
           <section className={`${styles.surface} ${styles.flowSurface}`} aria-label="Flow Chart">
-            <FlowChartPanel
+            <ScriptFlowView
               graph={displayedGraph}
-              title="Branch Structure"
-              selectedPlotNodeId={selectedPlotNodeId}
+              rows={flowViewRows}
+              selectedNodeId={selectedPlotNodeId}
               previewNodeIds={graphPreview?.graph.createdNodeIds}
-              onSelectPlotNode={selectPlotNode}
+              readOnly={Boolean(graphPreview)}
+              onSelectNode={selectPlotNode}
+              onFocusDialogue={focusDialogueSource}
+              projectId={projectId}
+              libraryId={libraryId}
+              characters={dialogueEditor.characters.map((character) => character.name)}
+              beforeOpen={flushDialogueDrafts}
+              onSaved={dialogueEditor.refreshAfterFlow}
             />
           </section>
         ) : null}

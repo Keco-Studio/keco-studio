@@ -2,6 +2,7 @@
 
 import {
   forwardRef,
+  useEffect,
   useMemo,
   useImperativeHandle,
   useRef,
@@ -13,6 +14,7 @@ import type {
   ScriptChoiceOption,
   ScriptConversationItem,
 } from '@/lib/script-system/scriptConversationModel';
+import { conversationItemForRowId } from '@/lib/script-system/scriptConversationModel';
 import type {
   ConversationInsert,
   ScriptConversationEditor,
@@ -30,6 +32,7 @@ export type ScriptDialogueViewProps = {
 
 export type ScriptDialogueViewHandle = {
   flushDraft(): Promise<boolean>;
+  focusSourceRow(rowId: string): boolean;
 };
 
 type ComposerKind = ConversationInsert['kind'];
@@ -90,6 +93,13 @@ export const ScriptDialogueView = forwardRef<ScriptDialogueViewHandle, ScriptDia
   } | null>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const editEntryRefs = useRef(new Map<string, HTMLButtonElement>());
+  const itemRootRefs = useRef(new Map<string, HTMLElement>());
+  const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [sourceFlashId, setSourceFlashId] = useState<string | null>(null);
+
+  useEffect(() => () => {
+    if (flashTimer.current) clearTimeout(flashTimer.current);
+  }, []);
 
   const characterByName = useMemo(
     () => new Map(characters.map((character) => [character.name, character])),
@@ -256,6 +266,18 @@ export const ScriptDialogueView = forwardRef<ScriptDialogueViewHandle, ScriptDia
       }
       return composerText.trim() ? submitComposer() : true;
     },
+    focusSourceRow(rowId) {
+      const item = conversationItemForRowId(items, rowId);
+      if (!item) return false;
+      const root = itemRootRefs.current.get(item.id);
+      const focusTarget = editEntryRefs.current.get(item.id) ?? root;
+      focusTarget?.focus({ preventScroll: true });
+      root?.scrollIntoView?.({ block: 'center', behavior: 'auto' });
+      setSourceFlashId(item.id);
+      if (flashTimer.current) clearTimeout(flashTimer.current);
+      flashTimer.current = setTimeout(() => setSourceFlashId(null), 1800);
+      return true;
+    },
   }));
 
   return (
@@ -306,7 +328,18 @@ export const ScriptDialogueView = forwardRef<ScriptDialogueViewHandle, ScriptDia
               const displayText = localText[item.id] ?? item.title;
               const isEditing = editingId === item.id;
               return (
-                <section key={item.id} className={styles.sceneCard} aria-label={`Scene ${displayText}`}>
+                <section
+                  key={item.id}
+                  ref={(node) => {
+                    if (node) itemRootRefs.current.set(item.id, node);
+                    else itemRootRefs.current.delete(item.id);
+                  }}
+                  className={`${styles.sceneCard} ${sourceFlashId === item.id ? styles.sourceFlash : ''}`}
+                  aria-label={`Scene ${displayText}`}
+                  data-source-row-ids={item.rowIds.join(' ')}
+                  data-source-flash={sourceFlashId === item.id || undefined}
+                  tabIndex={-1}
+                >
                   <span>Scene</span>
                   {isEditing ? (
                     <textarea
@@ -353,7 +386,18 @@ export const ScriptDialogueView = forwardRef<ScriptDialogueViewHandle, ScriptDia
             }
             if (item.kind === 'choice') {
               return (
-                <section key={item.id} className={styles.choiceCard} aria-label="Player choice">
+                <section
+                  key={item.id}
+                  ref={(node) => {
+                    if (node) itemRootRefs.current.set(item.id, node);
+                    else itemRootRefs.current.delete(item.id);
+                  }}
+                  className={`${styles.choiceCard} ${sourceFlashId === item.id ? styles.sourceFlash : ''}`}
+                  aria-label="Player choice"
+                  data-source-row-ids={item.rowIds.join(' ')}
+                  data-source-flash={sourceFlashId === item.id || undefined}
+                  tabIndex={-1}
+                >
                   <div className={styles.cardHeading}>
                     <span>Player choice</span>
                     <button type="button" onClick={() => setNewOptionFor(item.id)}>Add option</button>
@@ -438,7 +482,17 @@ export const ScriptDialogueView = forwardRef<ScriptDialogueViewHandle, ScriptDia
             const label = item.kind === 'dialogue' ? `${item.speaker} dialogue` : 'narration';
             if (item.kind === 'narration') {
               return (
-                <section key={item.id} className={styles.narrationCard}>
+                <section
+                  key={item.id}
+                  ref={(node) => {
+                    if (node) itemRootRefs.current.set(item.id, node);
+                    else itemRootRefs.current.delete(item.id);
+                  }}
+                  className={`${styles.narrationCard} ${sourceFlashId === item.id ? styles.sourceFlash : ''}`}
+                  data-source-row-ids={item.rowIds.join(' ')}
+                  data-source-flash={sourceFlashId === item.id || undefined}
+                  tabIndex={-1}
+                >
                   <div className={styles.narrationRule}><span>Narration</span></div>
                   {isEditing ? (
                     <textarea
@@ -489,7 +543,14 @@ export const ScriptDialogueView = forwardRef<ScriptDialogueViewHandle, ScriptDia
             return (
               <section
                 key={item.id}
-                className={`${styles.dialogueRow} ${item.speechType === '1' ? styles.dialogueRight : ''}`}
+                ref={(node) => {
+                  if (node) itemRootRefs.current.set(item.id, node);
+                  else itemRootRefs.current.delete(item.id);
+                }}
+                className={`${styles.dialogueRow} ${item.speechType === '1' ? styles.dialogueRight : ''} ${sourceFlashId === item.id ? styles.sourceFlash : ''}`}
+                data-source-row-ids={item.rowIds.join(' ')}
+                data-source-flash={sourceFlashId === item.id || undefined}
+                tabIndex={-1}
               >
                 <button
                   type="button"

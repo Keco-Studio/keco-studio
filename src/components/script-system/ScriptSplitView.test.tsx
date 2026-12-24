@@ -387,7 +387,7 @@ describe('ScriptSplitView plot selection', () => {
     expect(markup).not.toContain('Generate Animation');
   });
 
-  it('keeps the branch structure read-only when a project context is available', () => {
+  it('mounts the production flow editor when a project context is available', () => {
     mockSearchParams = new URLSearchParams('view=flow');
     const markup = renderToStaticMarkup(
       <ScriptSplitView
@@ -406,7 +406,7 @@ describe('ScriptSplitView plot selection', () => {
     );
 
     expect(markup).toContain('aria-label="Script flow chart"');
-    expect(markup).not.toContain('role="status"');
+    expect(markup).toContain('role="status"');
   });
 
 });
@@ -721,6 +721,59 @@ describe('Script workspace views', () => {
     rerender(workspace());
     expect(screen.getByText('SECOND_PLOT_CONTENT')).not.toBeNull();
     expect(screen.queryByText('FIRST_PLOT_CONTENT')).toBeNull();
+  });
+
+  it('switches a flow source action to Dialogue and focuses the matching row', async () => {
+    const originalFetch = globalThis.fetch;
+    const fetchMock = jest.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        rows: [
+          { id: 'r1', values: { Type: '4', Content: 'Plot background' } },
+          { id: 'r2', values: { Type: '3', Content: 'FIRST_PLOT_CONTENT' } },
+          { id: 'r3', values: { Type: '4', Content: 'Opening dialogue' } },
+          { id: 'r4', values: { Type: '1', Name: 'You', Content: 'SECOND_PLOT_CONTENT' } },
+        ],
+        fingerprint: 'a'.repeat(32),
+        canEdit: true,
+        diagnostics: [],
+      }),
+    } as Response));
+    Object.defineProperty(globalThis, 'fetch', {
+      configurable: true,
+      writable: true,
+      value: fetchMock,
+    });
+    mockSearchParams = new URLSearchParams('view=flow');
+
+    try {
+      const { rerender } = render(workspace());
+      await screen.findByText('Flow checks passed');
+      fireEvent.contextMenu(document.querySelector('[data-flow-node-id="Ending"]')!, {
+        clientX: 20,
+        clientY: 30,
+      });
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit source dialogue' }));
+
+      await waitFor(() => expect(replace).toHaveBeenCalledWith(
+        '/script-system/project-1/script/lib?view=dialogue&rowId=r4',
+      ));
+      mockSearchParams = new URLSearchParams('view=dialogue&rowId=r4');
+      rerender(workspace());
+
+      await waitFor(() => {
+        const focused = document.querySelector('[data-source-row-ids~="r4"]');
+        expect(focused?.getAttribute('data-source-flash')).toBe('true');
+        expect(focused?.contains(document.activeElement)).toBe(true);
+      });
+    } finally {
+      Object.defineProperty(globalThis, 'fetch', {
+        configurable: true,
+        writable: true,
+        value: originalFetch,
+      });
+    }
   });
 });
 

@@ -27,6 +27,7 @@ export type FlowChartPanelProps = {
   title?: string;
   referenceLabel?: string;
   readOnly?: boolean;
+  nodePresentations?: Record<string, FlowNodePresentation>;
   markedNodes?: string[];
   onToggleMarked?: (id: string) => void;
   onNodeMenu?: (id: string, x: number, y: number) => void;
@@ -34,8 +35,20 @@ export type FlowChartPanelProps = {
   onClose?: () => void;
 };
 
-const NODE_WIDTH = 180;
-const NODE_HEIGHT = 48;
+export type FlowCardKind = 'start' | 'scene' | 'story' | 'choice' | 'result' | 'end';
+
+export type FlowNodePresentation = {
+  kind: FlowCardKind;
+  eyebrow: string;
+  summary: string;
+  sourceRowId?: string;
+  warning?: 'missing-target';
+};
+
+export const FLOW_NODE_WIDTH = 180;
+export const FLOW_NODE_HEIGHT = 64;
+const NODE_WIDTH = FLOW_NODE_WIDTH;
+const NODE_HEIGHT = FLOW_NODE_HEIGHT;
 const H_GAP = 40;
 const V_GAP = 72;
 const PAD = 24;
@@ -242,6 +255,7 @@ export function FlowChartPanel({
   title = 'Flow chart',
   referenceLabel,
   readOnly = false,
+  nodePresentations,
   markedNodes, onToggleMarked, onNodeMenu, onSelectPlotNode,
   onClose,
 }: FlowChartPanelProps) {
@@ -475,6 +489,7 @@ export function FlowChartPanel({
                 if (!pos) return null;
                 const selected = selectedPlotNodeId === node.id;
                 const preview = previewNodes.has(node.id);
+                const presentation = nodePresentations?.[node.id];
                 return (
                   <g
                     key={node.id}
@@ -482,6 +497,9 @@ export function FlowChartPanel({
                     data-copy-selected={markedNodes?.includes(node.id) || undefined}
                     data-flow-layer={pos.layer}
                     data-flow-preview-node={preview || undefined}
+                    data-flow-card-kind={presentation?.kind}
+                    data-flow-source-row-id={presentation?.sourceRowId}
+                    data-flow-warning={presentation?.warning}
                     transform={`translate(${pos.x}, ${pos.y})`}
                     className={styles.flowNode}
                     style={layoutKey && !readOnly && !preview ? { cursor: 'grab', touchAction: 'none', userSelect: 'none' } : undefined}
@@ -539,13 +557,28 @@ export function FlowChartPanel({
                       }
                     />
                     <text
-                      x={NODE_WIDTH / 2}
-                      y={29}
-                      textAnchor="middle"
+                      x={presentation ? 12 : NODE_WIDTH / 2}
+                      y={presentation ? 32 : 37}
+                      textAnchor={presentation ? 'start' : 'middle'}
                       className={styles.flowNodeLabel}
                     >
-                      {compactLabel(node.label, 14)}
+                      {compactLabel(node.label, presentation ? 22 : 14)}
                     </text>
+                    {presentation ? (
+                      <>
+                        <text x={12} y={15} className={styles.flowNodeEyebrow}>
+                          {presentation.eyebrow}
+                        </text>
+                        <text x={12} y={50} className={styles.flowNodeSummary}>
+                          {compactLabel(presentation.summary, 25)}
+                        </text>
+                        {presentation.warning ? (
+                          <text x={NODE_WIDTH - 10} y={15} textAnchor="end" className={styles.flowNodeWarning}>
+                            Missing target
+                          </text>
+                        ) : null}
+                      </>
+                    ) : null}
                     <title>{node.label}</title>
                   </g>
                 );
@@ -555,6 +588,21 @@ export function FlowChartPanel({
             </div>
           </div>
         )}
+      </div>
+      <div className={styles.flowZoomControls} aria-label="Flow zoom controls">
+        <button
+          type="button"
+          aria-label="Zoom out"
+          disabled={scale <= MIN_FLOW_SCALE}
+          onClick={() => setScale((current) => clampFlowScale(Number((current - 0.1).toFixed(2))))}
+        >−</button>
+        <button type="button" aria-label="Fit flow to view" onClick={fitToWidth}>Fit</button>
+        <button
+          type="button"
+          aria-label="Zoom in"
+          disabled={scale >= MAX_FLOW_SCALE}
+          onClick={() => setScale((current) => clampFlowScale(Number((current + 0.1).toFixed(2))))}
+        >＋</button>
       </div>
     </aside>
   );

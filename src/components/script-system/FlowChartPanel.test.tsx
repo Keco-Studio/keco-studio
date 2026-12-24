@@ -242,4 +242,29 @@ describe('FlowChartPanel', () => {
     expect(markup).toContain('data-flow-preview-edge="true"');
     expect(markup).toContain('Preview');
   });
+
+  it('renders caller-projected card kinds without inferring them inside the panel', () => {
+    const markup = renderToStaticMarkup(
+      <FlowChartPanel
+        graph={{
+          nodes: [{ id: 'Beat', label: 'A production beat', rowIndex: 0, rowIndexes: [0] }],
+          edges: [],
+        }}
+        nodePresentations={{
+          Beat: {
+            kind: 'result',
+            eyebrow: 'Result',
+            summary: 'A stable row projection',
+            sourceRowId: 'row-42',
+          },
+        }}
+        selectedPlotNodeId="Beat"
+        onSelectPlotNode={() => undefined}
+      />,
+    );
+
+    expect(markup).toContain('data-flow-card-kind="result"');
+    expect(markup).toContain('data-flow-source-row-id="row-42"');
+    expect(markup).toContain('A stable row projection');
+  });
 });

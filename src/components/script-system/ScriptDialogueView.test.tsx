@@ -1,10 +1,11 @@
 /** @jest-environment jsdom */
 
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
+import { createRef } from 'react';
 import type { ScriptDialogueCharacter } from '@/lib/script-system/scriptDialogueBlocks';
 import type { ScriptConversationItem } from '@/lib/script-system/scriptConversationModel';
-import { ScriptDialogueView } from './ScriptDialogueView';
+import { ScriptDialogueView, type ScriptDialogueViewHandle } from './ScriptDialogueView';
 import type { ScriptConversationEditor } from './useScriptConversationEditor';
 
 jest.mock('./ScriptDialogueView.module.css', () => ({}));
@@ -52,6 +53,28 @@ function editor(overrides: Partial<ScriptConversationEditor> = {}): ScriptConver
 afterEach(cleanup);
 
 describe('ScriptDialogueView', () => {
+  it('focuses and flashes the conversation item owning a stable source row', () => {
+    const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    const scrollIntoView = jest.fn();
+    HTMLElement.prototype.scrollIntoView = scrollIntoView;
+    const ref = createRef<ScriptDialogueViewHandle>();
+    try {
+      render(<ScriptDialogueView ref={ref} items={items} characters={characters} editor={editor()} />);
+
+      act(() => {
+        expect(ref.current?.focusSourceRow('line-1')).toBe(true);
+      });
+
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit Mara dialogue' }));
+      expect(document.querySelector('[data-source-row-ids~="line-1"]')?.getAttribute('data-source-flash'))
+        .toBe('true');
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center', behavior: 'auto' });
+      expect(ref.current?.focusSourceRow('missing-row')).toBe(false);
+    } finally {
+      HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+    }
+  });
+
   it('uses the shared character picker for the cast and preserves the profile callback', () => {
     const onOpenCharacter = jest.fn();
     render(<ScriptDialogueView

@@ -11,7 +11,12 @@ import type {
   FlowEdit,
   FlowTarget,
 } from '@/lib/script-system/flow-editing/edit';
-import { FlowChartPanel, type FlowChartPanelProps } from './FlowChartPanel';
+import {
+  FLOW_NODE_HEIGHT,
+  FLOW_NODE_WIDTH,
+  FlowChartPanel,
+  type FlowChartPanelProps,
+} from './FlowChartPanel';
 import { ScriptFlowEditor } from './ScriptFlowEditor';
 import { copyRows } from '@/lib/script-system/flow-editing/clipboard';
 import { visibleFlowOutlets } from '@/lib/script-system/flow-editing/projection';
@@ -28,7 +33,7 @@ type Snapshot = {
   canEdit: boolean;
   diagnostics: FlowDiagnostic[];
 };
-type Props = FlowChartPanelProps & {
+export type InlineFlowChartProps = FlowChartPanelProps & {
   sourceVersion?: string;
   duplicateUrl?: (id: string) => string;
   characters?: string[];
@@ -38,6 +43,7 @@ type Props = FlowChartPanelProps & {
   rowIds: string[];
   beforeOpen: () => Promise<boolean>;
   onSaved: () => void | Promise<void>;
+  onFocusDialogue?: (rowId: string) => void | Promise<void>;
 };
 const key = (pin: FlowOutlet) =>
   pin.rowId + ':' + (pin.optionIndex ?? 'ordinary');
@@ -52,8 +58,9 @@ export function InlineFlowChart({
   rowIds,
   beforeOpen,
   onSaved,
+  onFocusDialogue,
   ...chart
-}: Props) {
+}: InlineFlowChartProps) {
   const endpoint = `/api/script-flow/${projectId}/${libraryId}`;
   const [data, setData] = useState<Snapshot>();
   const [armed, setArmed] = useState<FlowOutlet>();
@@ -420,7 +427,7 @@ export function InlineFlowChart({
           })
         }
         onNodeMenu={
-          editable
+          data && (editable || onFocusDialogue)
             ? (id, x, y) => {
                 cancel();
                 setProperties(null);
@@ -485,7 +492,7 @@ export function InlineFlowChart({
                 className={styles.nodeMenu}
                 style={{ left: menu.x, top: menu.y }}
               >
-                <button
+                {editable ? <button
                   role="menuitem"
                   onClick={() => {
                     setProperties(menu.id);
@@ -493,21 +500,37 @@ export function InlineFlowChart({
                   }}
                 >
                   Node properties
-                </button>
-                <button
+                </button> : null}
+                {onFocusDialogue ? <button
+                  role="menuitem"
+                  onClick={async () => {
+                    const node = chart.graph.nodes.find((candidate) => candidate.id === menu.id);
+                    const rowId = chart.nodePresentations?.[menu.id]?.sourceRowId
+                      ?? node?.rowIndexes.map((index) => rowIds[index]).find(Boolean);
+                    setMenu(null);
+                    if (!rowId) {
+                      setMessage('This node has no source dialogue row.');
+                      return;
+                    }
+                    if (await beforeOpen()) await onFocusDialogue(rowId);
+                  }}
+                >
+                  Edit source dialogue
+                </button> : null}
+                {data?.canEdit ? <button
                   role="menuitem"
                   disabled={busy}
                   onClick={() => void duplicateWhole()}
                 >
                   Duplicate Script…
-                </button>
-                <button
+                </button> : null}
+                {data?.canEdit ? <button
                   role="menuitem"
                   onClick={() => void menuCopy(menu.id, false)}
                 >
                   Copy selected nodes
-                </button>
-                <button
+                </button> : null}
+                {data?.canEdit ? <button
                   role="menuitem"
                   disabled={!buffer.current || busy}
                   onClick={() => {
@@ -516,15 +539,15 @@ export function InlineFlowChart({
                   }}
                 >
                   Paste nodes
-                </button>
-                <button
+                </button> : null}
+                {data?.canEdit ? <button
                   role="menuitem"
                   disabled={busy}
                   onClick={() => void menuCopy(menu.id, true)}
                 >
                   Duplicate nodes
-                </button>
-                {onInsertDialogue && (
+                </button> : null}
+                {data?.canEdit && onInsertDialogue && (
                   <button role="menuitem" onClick={() => setAdding((v) => !v)}>
                     Add dialogue after this node…
                   </button>
@@ -574,11 +597,20 @@ export function InlineFlowChart({
                 onDismiss={() => setProperties(null)}
               />
             )}
-            {data?.diagnostics.map((d, i) => (
-              <span key={i} role="alert">
-                {d.field}: {d.message}
-              </span>
-            ))}
+            {data ? (
+              <details className={styles.flowDiagnostics}>
+                <summary>
+                  {data.diagnostics.length
+                    ? `${data.diagnostics.length} flow issue${data.diagnostics.length === 1 ? '' : 's'}`
+                    : 'Flow checks passed'}
+                </summary>
+                {data.diagnostics.map((d, i) => (
+                  <span key={i} role="alert">
+                    {d.field}: {d.message}
+                  </span>
+                ))}
+              </details>
+            ) : null}
           </div>
         }
         renderWiring={
@@ -622,8 +654,8 @@ export function InlineFlowChart({
                         <g key={node}>
                           {list.map((pin, i) => {
                             const x =
-                                pos.x + (180 * (i + 1)) / (list.length + 1),
-                              y = pos.y + 48;
+                                pos.x + (FLOW_NODE_WIDTH * (i + 1)) / (list.length + 1),
+                              y = pos.y + FLOW_NODE_HEIGHT;
                             const destNode = owner.get(pin.targetRowId ?? ''),
                               dest = destNode && positions.get(destNode);
                             const isArmed = armed && key(armed) === key(pin);
@@ -641,7 +673,7 @@ export function InlineFlowChart({
                               dest &&
                               (destNode === node
                                 ? `M ${x} ${y} C ${x + 100} ${y + 55}, ${x + 120} ${dest.y - 50}, ${dest.x + 90} ${dest.y}`
-                                : `M ${x} ${y} C ${x} ${y + 48}, ${dest.x + 90} ${dest.y - 48}, ${dest.x + 90} ${dest.y}`);
+                                : `M ${x} ${y} C ${x} ${y + 48}, ${dest.x + FLOW_NODE_WIDTH / 2} ${dest.y - 48}, ${dest.x + FLOW_NODE_WIDTH / 2} ${dest.y}`);
                             return (
                               <g key={key(pin)}>
                                 {path &&
@@ -688,7 +720,7 @@ export function InlineFlowChart({
                                       <title>{label}</title>
                                       {pin.text && dest && (
                                         <text
-                                          x={(x + dest.x + 90) / 2}
+                                          x={(x + dest.x + FLOW_NODE_WIDTH / 2) / 2}
                                           y={(y + dest.y) / 2 - 4}
                                           textAnchor="middle"
                                           fontSize="11"
@@ -753,7 +785,7 @@ export function InlineFlowChart({
                           role="button"
                           tabIndex={0}
                           aria-label={`Input ${n.label}`}
-                          cx={pos.x + 90}
+                          cx={pos.x + FLOW_NODE_WIDTH / 2}
                           cy={pos.y}
                           r={7}
                           fill={armed ? '#d8eeff' : 'white'}
