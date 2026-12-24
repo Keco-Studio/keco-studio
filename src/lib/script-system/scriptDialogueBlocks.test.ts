@@ -3,6 +3,7 @@ import type { AssetRow } from '@/lib/types/libraryAssets';
 import {
   buildScriptDialogueBlocks,
   listScriptDialogueCharacters,
+  scriptDialogueBlockRowIds,
   sourceTextForDialogueBlock,
 } from './scriptDialogueBlocks';
 
@@ -133,5 +134,14 @@ describe('scriptDialogueBlocks', () => {
     ], columns);
 
     expect(sourceTextForDialogueBlock(environment, 'last')).toBe('Rain is still falling.');
+  });
+
+  it('keeps constituent action and speech row ids in source order', () => {
+    const [block] = buildScriptDialogueBlocks([
+      row('action', { type: '3', name: 'Hero', content: 'nods' }),
+      row('speech', { type: '1', name: 'Hero', content: 'Ready.' }),
+    ], columns);
+
+    expect(scriptDialogueBlockRowIds(block)).toEqual(['action', 'speech']);
   });
 });

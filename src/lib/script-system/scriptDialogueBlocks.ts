@@ -40,6 +40,13 @@ export type ScriptDialogueBlock = {
   alignment: 'left' | 'right';
 };
 
+export function scriptDialogueBlockRowIds(block: ScriptDialogueBlock): string[] {
+  const rowIds = [block.actionRowId, block.speechRowId].filter(
+    (rowId): rowId is string => Boolean(rowId),
+  );
+  return rowIds.length > 0 ? rowIds : [block.id];
+}
+
 export function sourceTextForDialogueBlock(
   block: ScriptDialogueBlock,
   edge: 'first' | 'last',
