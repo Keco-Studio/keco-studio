@@ -19,6 +19,9 @@ const withAuth = jest.fn(
 class MockUploadError extends Error {
   constructor(readonly code: string, readonly status: number) { super(code); }
 }
+class MockCleanupError extends Error {
+  constructor(readonly storyboard: unknown) { super('reference_cleanup_failed'); }
+}
 class MockConflictError extends Error {}
 class MockNotFoundError extends Error {}
 class MockPermissionError extends Error {}
@@ -28,6 +31,7 @@ jest.mock('@/lib/auth/route-auth', () => ({
 }));
 jest.mock('@/lib/server/storyboardCharacterReferenceUpload', () => ({
   StoryboardCharacterReferenceUploadError: MockUploadError,
+  StoryboardCharacterReferenceCleanupError: MockCleanupError,
   uploadStoryboardCharacterReference: (...args: unknown[]) =>
     uploadStoryboardCharacterReference(...args),
 }));
@@ -109,5 +113,22 @@ describe('Storyboard character reference upload route', () => {
     const response = await request();
     expect(response.status).toBe(status);
     expect(JSON.stringify(await response.json())).not.toContain('project-assets');
+  });
+
+  it('returns the committed replacement with a visible warning when old-file settlement fails', async () => {
+    uploadStoryboardCharacterReference.mockRejectedValue(new MockCleanupError({
+      id: STORYBOARD_ID,
+      revision: 3,
+      content: { characters: [] },
+    }));
+
+    const response = await request();
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({
+      storyboard: expect.objectContaining({ id: STORYBOARD_ID, revision: 3 }),
+      warning: 'Portrait was saved, but the previous portrait cleanup must be retried.',
+      code: 'reference_cleanup_failed',
+    });
   });
 });

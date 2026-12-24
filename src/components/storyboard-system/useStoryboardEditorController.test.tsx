@@ -232,7 +232,10 @@ describe('useStoryboardEditorController', () => {
     const file = new File(['portrait'], 'visitor.png', { type: 'image/png' });
 
     let upload!: Promise<void>;
-    act(() => { upload = result.current.uploadCharacterReference('visitor', file); });
+    await act(async () => {
+      upload = result.current.uploadCharacterReference('visitor', file);
+      await Promise.resolve();
+    });
     expect(result.current.busyKey).toBe('reference-upload:visitor');
 
     resolveFetch(jsonResponse({
@@ -244,5 +247,118 @@ describe('useStoryboardEditorController', () => {
     expect(result.current.referenceUploadError).toMatch(/changed elsewhere/i);
     expect(result.current.content.characters[0]?.reference).toBeUndefined();
     expect(result.current.revision).toBe(2);
+  });
+
+  it('flushes a dirty profile before immediate upload and uses the adopted revision', async () => {
+    const dirty = {
+      ...board.content,
+      characters: [{ ...board.content.characters[0], appearance: 'Blue raincoat and red scarf' }],
+    };
+    const uploaded = {
+      ...dirty,
+      characters: [{ ...dirty.characters[0], reference: {
+        path: 'private/uploaded.png', mimeType: 'image/png' as const, width: 640, height: 960,
+      } }],
+    };
+    const fetchMock = jest.fn()
+      .mockResolvedValueOnce(jsonResponse({ storyboard: { ...board, revision: 3, content: dirty } }))
+      .mockResolvedValueOnce(jsonResponse({ storyboard: { ...board, revision: 4, content: uploaded } }));
+    Object.defineProperty(globalThis, 'fetch', { configurable: true, value: fetchMock });
+    const { result } = renderHook(() => useStoryboardEditorController(board, 'user-1'));
+    const file = new File(['portrait'], 'visitor.png', { type: 'image/png' });
+
+    act(() => result.current.change(dirty));
+    await act(async () => result.current.uploadCharacterReference('visitor', file));
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(`/api/storyboards/${board.id}`);
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({
+      revision: 2,
+      content: dirty,
+    });
+    expect(fetchMock.mock.calls[1]?.[0]).toBe(
+      `/api/storyboards/${board.id}/characters/visitor/reference`,
+    );
+    const uploadBody = fetchMock.mock.calls[1]?.[1]?.body as FormData;
+    expect(uploadBody.get('revision')).toBe('3');
+    expect(result.current.content.characters[0]).toMatchObject({
+      appearance: 'Blue raincoat and red scarf',
+      reference: { path: 'private/uploaded.png' },
+    });
+    expect(result.current.revision).toBe(4);
+  });
+
+  it('merges the uploaded reference into edits made during the request and autosaves both', async () => {
+    const uploaded = {
+      ...board.content,
+      characters: [{ ...board.content.characters[0], reference: {
+        path: 'private/uploaded.png', mimeType: 'image/png' as const, width: 640, height: 960,
+      } }],
+    };
+    let resolveUpload!: (response: Response) => void;
+    const fetchMock = jest.fn()
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveUpload = resolve; }))
+      .mockResolvedValueOnce(jsonResponse({ storyboard: {
+        ...board,
+        revision: 4,
+        content: { ...uploaded, directorNotes: 'Changed during upload' },
+      } }));
+    Object.defineProperty(globalThis, 'fetch', { configurable: true, value: fetchMock });
+    const { result } = renderHook(() => useStoryboardEditorController(board, 'user-1'));
+    const file = new File(['portrait'], 'visitor.png', { type: 'image/png' });
+
+    let upload!: Promise<void>;
+    await act(async () => {
+      upload = result.current.uploadCharacterReference('visitor', file);
+      await Promise.resolve();
+    });
+    act(() => result.current.change({
+      ...result.current.content,
+      directorNotes: 'Changed during upload',
+    }));
+    await act(async () => jest.advanceTimersByTime(700));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    resolveUpload(jsonResponse({ storyboard: { ...board, revision: 3, content: uploaded } }));
+    await act(async () => upload);
+
+    expect(result.current.content.directorNotes).toBe('Changed during upload');
+    expect(result.current.content.characters[0]?.reference?.path).toBe('private/uploaded.png');
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
+      revision: 3,
+      content: {
+        ...uploaded,
+        directorNotes: 'Changed during upload',
+      },
+    });
+    expect(result.current.revision).toBe(4);
+  });
+
+  it('adopts a committed replacement and surfaces its old-file cleanup warning', async () => {
+    const uploaded = {
+      ...board.content,
+      characters: [{ ...board.content.characters[0], reference: {
+        path: 'private/uploaded.png', mimeType: 'image/png' as const, width: 640, height: 960,
+      } }],
+    };
+    const warning = 'Portrait was saved, but the previous portrait cleanup must be retried.';
+    const fetchMock = jest.fn().mockResolvedValue(jsonResponse({
+      storyboard: { ...board, revision: 3, content: uploaded },
+      warning,
+      code: 'reference_cleanup_failed',
+    }));
+    Object.defineProperty(globalThis, 'fetch', { configurable: true, value: fetchMock });
+    const { result } = renderHook(() => useStoryboardEditorController(board, 'user-1'));
+
+    await act(async () => result.current.uploadCharacterReference(
+      'visitor',
+      new File(['portrait'], 'visitor.png', { type: 'image/png' }),
+    ));
+
+    expect(result.current.content.characters[0]?.reference?.path).toBe('private/uploaded.png');
+    expect(result.current.revision).toBe(3);
+    expect(result.current.referenceUploadError).toBe(warning);
+    expect(result.current.message).toBe(warning);
   });
 });

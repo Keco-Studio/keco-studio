@@ -54,6 +54,8 @@ export function useStoryboardEditorController(
   const history = useStoryboardHistory(initialStoryboard.content);
   const historyRef = useRef(history);
   historyRef.current = history;
+  const latestContentRef = useRef(history.value);
+  latestContentRef.current = history.value;
   const [revision, setRevision] = useState(initialStoryboard.revision);
   const revisionRef = useRef(initialStoryboard.revision);
   const [busyKey, setBusyKey] = useState('');
@@ -80,6 +82,8 @@ export function useStoryboardEditorController(
       : null;
   });
   const lastPersistedContentRef = useRef(JSON.stringify(initialStoryboard.content));
+  const autosaveTimerRef = useRef<number | null>(null);
+  const mutationQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   const setMessage = useCallback((nextMessage: string) => {
     setMessageState(nextMessage);
@@ -87,44 +91,66 @@ export function useStoryboardEditorController(
 
   const persistDraft = useCallback((content?: StoryboardContent) => {
     try {
-      draftRef.current.persist(content ?? historyRef.current.value);
+      draftRef.current.persist(content ?? latestContentRef.current);
     } catch {
       setMessageState('Recovery storage is full. Server saves will continue.');
     }
   }, []);
+
+  const enqueueMutation = useCallback(<T,>(operation: () => Promise<T>): Promise<T> => {
+    const result = mutationQueueRef.current.then(operation, operation);
+    mutationQueueRef.current = result.then(() => undefined, () => undefined);
+    return result;
+  }, []);
+
+  const saveContent = useCallback(async (content: StoryboardContent): Promise<void> => {
+    const serializedContent = JSON.stringify(content);
+    if (lastPersistedContentRef.current === serializedContent) return;
+    const expectedRevision = revisionRef.current;
+    const response = await fetch(`/api/storyboards/${initialStoryboard.id}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ revision: expectedRevision, content }),
+    });
+    const result = await response.json();
+    if (response.status === 409) {
+      throw new Error('This Storyboard changed elsewhere. Reload before saving again; your recovery draft is preserved.');
+    }
+    if (!response.ok) throw new Error(result.error || 'Save failed');
+    lastPersistedContentRef.current = serializedContent;
+    revisionRef.current = result.storyboard.revision;
+    setRevision(result.storyboard.revision);
+  }, [initialStoryboard.id]);
 
   useEffect(() => {
     const content = history.value;
     persistDraft(content);
     const serializedContent = JSON.stringify(content);
     if (lastPersistedContentRef.current === serializedContent) return;
-    const timer = window.setTimeout(async () => {
-      try {
-        const expectedRevision = revisionRef.current;
-        const response = await fetch(`/api/storyboards/${initialStoryboard.id}`, {
-          method: 'PATCH',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ revision: expectedRevision, content }),
-        });
-        const result = await response.json();
-        if (response.status === 409) {
-          setMessageState('This Storyboard changed elsewhere. Reload before saving again; your recovery draft is preserved.');
-          return;
+    const timer = window.setTimeout(() => {
+      autosaveTimerRef.current = null;
+      void enqueueMutation(async () => {
+        try {
+          await saveContent(latestContentRef.current);
+          setMessageState('Saved');
+        } catch (error) {
+          setMessageState(error instanceof Error && error.message.includes('changed elsewhere')
+            ? error.message
+            : 'Could not save. Your recovery draft is preserved in this browser.');
         }
-        if (!response.ok) throw new Error(result.error || 'Save failed');
-        lastPersistedContentRef.current = serializedContent;
-        revisionRef.current = result.storyboard.revision;
-        setRevision(result.storyboard.revision);
-        setMessageState('Saved');
-      } catch {
-        setMessageState('Could not save. Your recovery draft is preserved in this browser.');
-      }
+      });
     }, 700);
-    return () => window.clearTimeout(timer);
-  }, [history.value, initialStoryboard.id, persistDraft]);
+    autosaveTimerRef.current = timer;
+    return () => {
+      window.clearTimeout(timer);
+      if (autosaveTimerRef.current === timer) autosaveTimerRef.current = null;
+    };
+  }, [enqueueMutation, history.value, persistDraft, saveContent]);
 
   const change = useCallback((content: StoryboardContent) => {
-    historyRef.current.change(parseStoryboardContent(content));
+    const nextContent = parseStoryboardContent(content);
+    latestContentRef.current = nextContent;
+    historyRef.current.change(nextContent);
   }, []);
 
   const undo = useCallback(() => historyRef.current.undo(), []);
@@ -149,6 +175,7 @@ export function useStoryboardEditorController(
       lastPersistedContentRef.current = JSON.stringify(content);
       revisionRef.current = result.storyboard.revision;
       setRevision(result.storyboard.revision);
+      latestContentRef.current = content;
       historyRef.current.replace(content);
       persistDraft(content);
       setMessageState('Generation saved.');
@@ -166,6 +193,10 @@ export function useStoryboardEditorController(
 
   const uploadCharacterReference = useCallback(async (characterId: string, file: File) => {
     if (busyKeyRef.current) return;
+    if (autosaveTimerRef.current !== null) {
+      window.clearTimeout(autosaveTimerRef.current);
+      autosaveTimerRef.current = null;
+    }
     const key = `reference-upload:${characterId}`;
     busyKeyRef.current = key;
     setBusyKey(key);
@@ -173,22 +204,40 @@ export function useStoryboardEditorController(
     setGenerationError('');
     setMessageState('Uploading portrait…');
     try {
-      const form = new FormData();
-      form.set('revision', String(revisionRef.current));
-      form.set('file', file);
-      const response = await fetch(
-        `/api/storyboards/${initialStoryboard.id}/characters/${encodeURIComponent(characterId)}/reference`,
-        { method: 'POST', body: form },
-      );
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || 'Portrait upload failed');
-      const content = parseStoryboardContent(result.storyboard.content);
-      lastPersistedContentRef.current = JSON.stringify(content);
-      revisionRef.current = result.storyboard.revision;
-      setRevision(result.storyboard.revision);
-      historyRef.current.replace(content);
-      persistDraft(content);
-      setMessageState('Portrait uploaded.');
+      await enqueueMutation(async () => {
+        await saveContent(latestContentRef.current);
+        const form = new FormData();
+        form.set('revision', String(revisionRef.current));
+        form.set('file', file);
+        const response = await fetch(
+          `/api/storyboards/${initialStoryboard.id}/characters/${encodeURIComponent(characterId)}/reference`,
+          { method: 'POST', body: form },
+        );
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'Portrait upload failed');
+        const serverContent = parseStoryboardContent(result.storyboard.content);
+        const reference = serverContent.characters.find(
+          (character) => character.id === characterId,
+        )?.reference;
+        if (!reference) throw new Error('Portrait upload returned no character reference');
+        const mergeReference = (content: StoryboardContent): StoryboardContent =>
+          parseStoryboardContent({
+            ...content,
+            characters: content.characters.map((character) => character.id === characterId
+              ? { ...character, reference }
+              : character),
+          });
+        const mergedContent = mergeReference(latestContentRef.current);
+        lastPersistedContentRef.current = JSON.stringify(serverContent);
+        revisionRef.current = result.storyboard.revision;
+        setRevision(result.storyboard.revision);
+        latestContentRef.current = mergedContent;
+        historyRef.current.rebase(mergeReference);
+        persistDraft(mergedContent);
+        const warning = typeof result.warning === 'string' ? result.warning : '';
+        setReferenceUploadError(warning);
+        setMessageState(warning || 'Portrait uploaded.');
+      });
     } catch (error) {
       const nextMessage = error instanceof Error
         ? error.message
@@ -199,7 +248,7 @@ export function useStoryboardEditorController(
       busyKeyRef.current = '';
       setBusyKey('');
     }
-  }, [initialStoryboard.id, persistDraft]);
+  }, [enqueueMutation, initialStoryboard.id, persistDraft, saveContent]);
 
   const previewImport = useCallback(async (scriptLibraryId: string) => {
     busyKeyRef.current = 'import';
@@ -245,6 +294,7 @@ export function useStoryboardEditorController(
       lastPersistedContentRef.current = JSON.stringify(content);
       revisionRef.current = result.storyboard.revision;
       setRevision(result.storyboard.revision);
+      latestContentRef.current = content;
       historyRef.current.replace(content);
       importPreviewRef.current = null;
       setImportPreview(null);
@@ -289,7 +339,11 @@ export function useStoryboardEditorController(
 
   const restoreDraft = useCallback(() => {
     setRecoverableDraft((current) => {
-      if (current) historyRef.current.replace(parseStoryboardContent(current.content));
+      if (current) {
+        const content = parseStoryboardContent(current.content);
+        latestContentRef.current = content;
+        historyRef.current.replace(content);
+      }
       return null;
     });
   }, []);

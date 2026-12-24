@@ -67,6 +67,7 @@ function setup() {
     reserveProjectStorage: jest.fn().mockResolvedValue({ reservationId: RESERVATION_ID }),
     finalizeProjectStorage: jest.fn().mockResolvedValue({}),
     releaseProjectStorage: jest.fn().mockResolvedValue({}),
+    removeStoryboardAsset: jest.fn().mockResolvedValue(undefined),
   };
 }
 
@@ -164,7 +165,10 @@ describe('uploadStoryboardCharacterReference', () => {
     expect(savedReference).not.toHaveProperty('bytes');
     expect(savedReference).not.toHaveProperty('storagePath');
     expect(savedReference).not.toHaveProperty('referenceAssetId');
-    expect(dependencies.remove).toHaveBeenLastCalledWith(['old/visitor.png']);
+    expect(dependencies.removeStoryboardAsset).toHaveBeenLastCalledWith(
+      dependencies.supabase,
+      'old/visitor.png',
+    );
   });
 
   it('removes the new object and preserves the previous reference when CAS save conflicts', async () => {
@@ -174,8 +178,14 @@ describe('uploadStoryboardCharacterReference', () => {
     await expect(uploadWith(dependencies)).rejects.toBeInstanceOf(StoryboardConflictError);
 
     const uploadedPath = dependencies.upload.mock.calls[0][0];
-    expect(dependencies.remove).toHaveBeenCalledWith([uploadedPath]);
-    expect(dependencies.remove).not.toHaveBeenCalledWith(['old/visitor.png']);
+    expect(dependencies.removeStoryboardAsset).toHaveBeenCalledWith(
+      dependencies.supabase,
+      uploadedPath,
+    );
+    expect(dependencies.removeStoryboardAsset).not.toHaveBeenCalledWith(
+      dependencies.supabase,
+      'old/visitor.png',
+    );
     expect(content.characters[0].reference).toEqual({
       path: 'old/visitor.png', mimeType: 'image/png',
     });
@@ -190,10 +200,54 @@ describe('uploadStoryboardCharacterReference', () => {
     );
 
     const uploadedPath = dependencies.upload.mock.calls[0][0];
-    expect(dependencies.remove).toHaveBeenCalledWith([uploadedPath]);
+    expect(dependencies.removeStoryboardAsset).toHaveBeenCalledWith(
+      dependencies.supabase,
+      uploadedPath,
+    );
     expect(dependencies.releaseProjectStorage).toHaveBeenCalledWith(
       dependencies.supabase, RESERVATION_ID,
     );
     expect(dependencies.saveStoryboard).not.toHaveBeenCalled();
+  });
+
+  it('keeps the CAS conflict primary when rollback cleanup fails and logs the quota risk', async () => {
+    const dependencies = setup();
+    const conflict = new StoryboardConflictError();
+    dependencies.saveStoryboard.mockRejectedValue(conflict);
+    dependencies.removeStoryboardAsset.mockRejectedValue(new Error('settlement unavailable'));
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    await expect(uploadWith(dependencies)).rejects.toBe(conflict);
+
+    expect(consoleError).toHaveBeenCalledWith(
+      '[storyboard-character-reference] rollback cleanup failed',
+      expect.any(Error),
+    );
+  });
+
+  it('surfaces old-reference deletion or settlement failure after the replacement CAS succeeds', async () => {
+    const dependencies = setup();
+    dependencies.removeStoryboardAsset.mockRejectedValue(new Error('settlement unavailable'));
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    await expect(uploadWith(dependencies)).rejects.toMatchObject({
+      name: 'StoryboardCharacterReferenceCleanupError',
+      storyboard: { revision: 3 },
+    });
+
+    expect(dependencies.saveStoryboard).toHaveBeenCalledTimes(1);
+    expect(dependencies.removeStoryboardAsset).toHaveBeenCalledWith(
+      dependencies.supabase,
+      'old/visitor.png',
+    );
+    const uploadedPath = dependencies.upload.mock.calls[0][0];
+    expect(dependencies.removeStoryboardAsset).not.toHaveBeenCalledWith(
+      dependencies.supabase,
+      uploadedPath,
+    );
+    expect(consoleError).toHaveBeenCalledWith(
+      '[storyboard-character-reference] committed cleanup failed',
+      expect.any(Error),
+    );
   });
 });

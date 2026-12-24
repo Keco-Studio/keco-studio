@@ -122,14 +122,50 @@ export async function deleteAccountedStorageFile({
   bucketId: AccountedStorageBucket;
   objectPath: string;
 }): Promise<void> {
+  await deleteAccountedStorageFileWithRpc({
+    client,
+    bucketId,
+    objectPath,
+    settlementRpc: 'settle_project_storage_file_deletion',
+  });
+}
+
+async function deleteAccountedStorageFileWithRpc({
+  client,
+  bucketId,
+  objectPath,
+  settlementRpc,
+}: {
+  client: SupabaseClient;
+  bucketId: AccountedStorageBucket;
+  objectPath: string;
+  settlementRpc: 'settle_project_storage_file_deletion' | 'service_settle_project_storage_file_deletion';
+}): Promise<void> {
   const removal = await client.storage.from(bucketId).remove([objectPath]);
   if (removal.error) throw new Error(removal.error.message);
 
-  const settlement = await client.rpc('settle_project_storage_file_deletion', {
+  const settlement = await client.rpc(settlementRpc, {
     p_bucket_id: bucketId,
     p_object_path: objectPath,
   });
   if (settlement.error) throw new Error(settlement.error.message);
+}
+
+export async function deleteAccountedStorageFileAsService({
+  bucketId,
+  objectPath,
+  serviceClient,
+}: {
+  bucketId: AccountedStorageBucket;
+  objectPath: string;
+  serviceClient?: SupabaseClient;
+}): Promise<void> {
+  await deleteAccountedStorageFileWithRpc({
+    client: await resolveServiceClient(serviceClient),
+    bucketId,
+    objectPath,
+    settlementRpc: 'service_settle_project_storage_file_deletion',
+  });
 }
 
 export async function processProjectStorageCleanupJob({

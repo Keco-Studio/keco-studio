@@ -45,6 +45,7 @@ type UploadDependencies = {
   reserveProjectStorage: typeof reserveProjectStorage;
   finalizeProjectStorage: typeof finalizeProjectStorage;
   releaseProjectStorage: typeof releaseProjectStorage;
+  removeStoryboardAsset: typeof removeStoryboardAsset;
 };
 
 const defaultDependencies: UploadDependencies = {
@@ -55,12 +56,23 @@ const defaultDependencies: UploadDependencies = {
   reserveProjectStorage,
   finalizeProjectStorage,
   releaseProjectStorage,
+  removeStoryboardAsset,
 };
 
 export class StoryboardCharacterReferenceUploadError extends Error {
   constructor(readonly code: string, readonly status: number) {
     super(code);
     this.name = 'StoryboardCharacterReferenceUploadError';
+  }
+}
+
+export class StoryboardCharacterReferenceCleanupError extends Error {
+  constructor(
+    readonly storyboard: StoryboardRow,
+    options?: ErrorOptions,
+  ) {
+    super('reference_cleanup_failed', options);
+    this.name = 'StoryboardCharacterReferenceCleanupError';
   }
 }
 
@@ -149,18 +161,28 @@ export async function uploadStoryboardCharacterReference(
     ...candidate.characters[characterIndex],
     reference,
   };
+  let saved: StoryboardRow;
   try {
-    const saved = await dependencies.saveStoryboard(input.supabase, {
+    saved = await dependencies.saveStoryboard(input.supabase, {
       storyboardId: storyboard.id,
       revision: input.revision,
       content: parseStoryboardContent(candidate),
     });
-    if (previousPath && previousPath !== path) {
-      await removeStoryboardAsset(input.supabase, previousPath);
-    }
-    return saved;
   } catch (error) {
-    await removeStoryboardAsset(input.supabase, path);
+    try {
+      await dependencies.removeStoryboardAsset(input.supabase, path);
+    } catch (cleanupError) {
+      console.error('[storyboard-character-reference] rollback cleanup failed', cleanupError);
+    }
     throw error;
   }
+  if (previousPath && previousPath !== path) {
+    try {
+      await dependencies.removeStoryboardAsset(input.supabase, previousPath);
+    } catch (cleanupError) {
+      console.error('[storyboard-character-reference] committed cleanup failed', cleanupError);
+      throw new StoryboardCharacterReferenceCleanupError(saved, { cause: cleanupError });
+    }
+  }
+  return saved;
 }

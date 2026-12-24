@@ -96,3 +96,42 @@ git diff --check
 ```
 
 All completed with exit code 0. A broader name-based diagnostic also selected the unrelated `storyboard-separation.test.ts`; its two assertions fail against `HEAD` because the baseline does not contain `ScriptStoryboardView.tsx`. The three baseline files involved are unchanged by Task 6.
+
+## Review correction round 3: accounted cleanup and upload serialization
+
+- Replaced best-effort portrait deletion with service-role physical removal followed by the exact `service_settle_project_storage_file_deletion` accounting RPC. Returned storage and settlement errors are now inspected and surfaced.
+- Kept finalization/CAS failures primary when rollback cleanup also fails, with explicit server logging for the secondary cleanup risk.
+- Awaited old-reference cleanup after successful CAS. If that cleanup fails, the upload route returns the committed Storyboard with a retry warning instead of falsely reporting that the previous portrait was preserved or deleting the newly committed portrait.
+- Applied the same committed-versus-rollback boundary to generated Storyboard artwork so an old-file cleanup failure cannot remove the new committed file.
+- Serialized autosave and portrait upload mutations. Upload first flushes dirty content and adopts its revision, then merges only the returned character reference into the latest local history.
+- Rebased the reference across undo/redo history rather than replacing local history. Edits made during an in-flight upload remain dirty and are autosaved afterward with the new reference.
+- Added a synchronous latest-content handoff for the case where the 700 ms autosave fires while upload is still in flight; the queued save cannot overwrite the newly committed reference with a pre-merge snapshot.
+
+RED evidence was captured before implementation for returned storage errors, service-role accounting settlement, rollback cleanup masking, committed cleanup semantics, dirty-content flush, and in-flight edit preservation. The final review tightened two additional regressions and observed both fail before their fixes:
+
+```text
+useStoryboardEditorController: queued autosave body omitted the uploaded reference
+storyboardGeneration: committed replacement rejected with "settlement unavailable"
+```
+
+Focused upload/controller/storage green run:
+
+```text
+Test Suites: 6 passed, 6 total
+Tests:       38 passed, 38 total
+```
+
+Task 6 regression run:
+
+```text
+Test Suites: 28 passed, 28 total
+Tests:       125 passed, 125 total
+```
+
+Fresh static verification:
+
+```text
+npm run typecheck  # exit 0
+npm run lint       # exit 0; 0 errors, 463 existing repository warnings
+git diff --check   # exit 0
+```

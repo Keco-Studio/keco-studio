@@ -77,6 +77,7 @@ function setup() {
     }),
     finalizeProjectStorage: jest.fn().mockResolvedValue({}),
     releaseProjectStorage: jest.fn().mockResolvedValue({}),
+    removeStoryboardAsset: jest.fn().mockResolvedValue(undefined),
   };
 }
 
@@ -182,6 +183,38 @@ describe('Storyboard-owned generation', () => {
     expect(dependencies.upload).not.toHaveBeenCalled();
     expect(dependencies.saveStoryboard).not.toHaveBeenCalled();
     expect(content.shots[0].artwork).toEqual({ path: 'old/door.png', mimeType: 'image/png' });
+  });
+
+  it('keeps a committed replacement when old-file cleanup fails', async () => {
+    const dependencies = setup();
+    dependencies.generateShotArtwork.mockResolvedValue({
+      image: { bytes: Buffer.from('png'), mimeType: 'image/png', width: 192, height: 112 },
+      visibleCharacterIds: ['visitor'],
+    });
+    dependencies.removeStoryboardAsset.mockRejectedValue(new Error('settlement unavailable'));
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    await expect(generateStoryboardAction({
+      supabase: dependencies.supabase,
+      actorUserId: USER_ID,
+      storyboardId: STORYBOARD_ID,
+      signal: new AbortController().signal,
+    }, {
+      action: 'shot-artwork',
+      revision: 2,
+      shotId: 'door',
+      brief: 'Rainy evening',
+    }, dependencies)).resolves.toMatchObject({ revision: 3 });
+
+    expect(dependencies.removeStoryboardAsset).toHaveBeenCalledTimes(1);
+    expect(dependencies.removeStoryboardAsset).toHaveBeenCalledWith(
+      dependencies.supabase,
+      'old/door.png',
+    );
+    expect(consoleError).toHaveBeenCalledWith(
+      '[storyboard-generation] committed cleanup failed',
+      expect.any(Error),
+    );
   });
 
   it('normalizes legacy generated directions to the fixed presentation without changing dialogue or branch data', async () => {

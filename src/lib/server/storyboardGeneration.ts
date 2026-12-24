@@ -102,6 +102,7 @@ type GenerationDependencies = {
   reserveProjectStorage: typeof reserveProjectStorage;
   finalizeProjectStorage: typeof finalizeProjectStorage;
   releaseProjectStorage: typeof releaseProjectStorage;
+  removeStoryboardAsset: typeof removeStoryboardAsset;
 };
 
 const defaultDependencies: GenerationDependencies = {
@@ -114,6 +115,7 @@ const defaultDependencies: GenerationDependencies = {
   reserveProjectStorage,
   finalizeProjectStorage,
   releaseProjectStorage,
+  removeStoryboardAsset,
 };
 
 function safePathSegment(value: string) {
@@ -130,7 +132,7 @@ async function uploadImage(
     storyboardId: string;
   },
   dependencies: Pick<GenerationDependencies,
-    'reserveProjectStorage' | 'finalizeProjectStorage' | 'releaseProjectStorage'>,
+    'reserveProjectStorage' | 'finalizeProjectStorage' | 'releaseProjectStorage' | 'removeStoryboardAsset'>,
 ): Promise<StoryboardAssetReference> {
   try {
     return await storeStoryboardImage({
@@ -222,18 +224,29 @@ export async function generateStoryboardAction(
     };
   }
 
+  let saved: StoryboardRow;
   try {
-    const saved = await dependencies.saveStoryboard(scope.supabase, {
+    saved = await dependencies.saveStoryboard(scope.supabase, {
       storyboardId: storyboard.id,
       revision: storyboard.revision,
       content: parseStoryboardContent(candidate),
     });
-    if (previousPath && previousPath !== uploadedPath) {
-      await removeStoryboardAsset(scope.supabase, previousPath);
-    }
-    return saved;
   } catch (error) {
-    if (uploadedPath) await removeStoryboardAsset(scope.supabase, uploadedPath);
+    if (uploadedPath) {
+      try {
+        await dependencies.removeStoryboardAsset(scope.supabase, uploadedPath);
+      } catch (cleanupError) {
+        console.error('[storyboard-generation] rollback cleanup failed', cleanupError);
+      }
+    }
     throw error;
   }
+  if (previousPath && previousPath !== uploadedPath) {
+    try {
+      await dependencies.removeStoryboardAsset(scope.supabase, previousPath);
+    } catch (cleanupError) {
+      console.error('[storyboard-generation] committed cleanup failed', cleanupError);
+    }
+  }
+  return saved;
 }

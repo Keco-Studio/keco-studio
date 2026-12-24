@@ -7,6 +7,7 @@ import {
   reserveProjectStorage,
 } from '@/lib/storageQuota';
 import type { StoryboardAssetReference } from '@/lib/storyboard-system/schema';
+import { deleteAccountedStorageFileAsService } from './projectDeletion';
 
 type StoryboardImage = {
   bytes: Buffer;
@@ -19,26 +20,34 @@ type StoryboardAssetStorageDependencies = {
   reserveProjectStorage: typeof reserveProjectStorage;
   finalizeProjectStorage: typeof finalizeProjectStorage;
   releaseProjectStorage: typeof releaseProjectStorage;
+  removeStoryboardAsset: typeof removeStoryboardAsset;
 };
 
 const defaultDependencies: StoryboardAssetStorageDependencies = {
   reserveProjectStorage,
   finalizeProjectStorage,
   releaseProjectStorage,
+  removeStoryboardAsset,
 };
 
 export class StoryboardAssetStorageError extends Error {
-  constructor(readonly code: 'upload_failed' | 'finalize_failed') {
-    super(code);
+  constructor(
+    readonly code: 'upload_failed' | 'finalize_failed',
+    options?: ErrorOptions,
+  ) {
+    super(code, options);
     this.name = 'StoryboardAssetStorageError';
   }
 }
 
 export async function removeStoryboardAsset(
-  supabase: SupabaseClient,
+  _supabase: SupabaseClient,
   path: string,
 ): Promise<void> {
-  await supabase.storage.from('project-assets').remove([path]).catch(() => undefined);
+  await deleteAccountedStorageFileAsService({
+    bucketId: 'project-assets',
+    objectPath: path,
+  });
 }
 
 export async function storeStoryboardImage(
@@ -79,13 +88,17 @@ export async function storeStoryboardImage(
       actualBytes: input.image.bytes.byteLength,
       sourceEntityId: input.storyboardId,
     });
-  } catch {
-    await removeStoryboardAsset(input.supabase, input.path);
+  } catch (error) {
+    try {
+      await dependencies.removeStoryboardAsset(input.supabase, input.path);
+    } catch (cleanupError) {
+      console.error('[storyboard-asset-storage] rollback cleanup failed', cleanupError);
+    }
     await dependencies.releaseProjectStorage(
       input.supabase,
       reservation.reservationId,
     ).catch(() => undefined);
-    throw new StoryboardAssetStorageError('finalize_failed');
+    throw new StoryboardAssetStorageError('finalize_failed', { cause: error });
   }
   return {
     path: input.path,

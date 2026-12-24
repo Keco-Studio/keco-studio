@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { NextRequest, NextResponse } from 'next/server';
 import { withAuth } from '@/lib/auth/route-auth';
 import {
+  StoryboardCharacterReferenceCleanupError,
   StoryboardCharacterReferenceUploadError,
   uploadStoryboardCharacterReference,
 } from '@/lib/server/storyboardCharacterReferenceUpload';
@@ -35,6 +36,15 @@ function errorResponse(error: unknown) {
   }
   if (error instanceof StoryboardPermissionError) {
     return NextResponse.json({ error: 'Character portrait upload requires editor access' }, { status: 403 });
+  }
+  if (error instanceof StoryboardCharacterReferenceCleanupError) {
+    return NextResponse.json({
+      storyboard: error.storyboard,
+      warning: 'Portrait was saved, but the previous portrait cleanup must be retried.',
+      code: 'reference_cleanup_failed',
+    }, {
+      headers: { 'Cache-Control': 'private, no-store' },
+    });
   }
   if (error instanceof StoryboardCharacterReferenceUploadError) {
     const message = error.code === 'reference_too_large'
