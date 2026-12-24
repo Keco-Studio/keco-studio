@@ -7,10 +7,47 @@ import type { StoryboardRow } from '@/lib/storyboard-system/storyboardService';
 import { legacyStoryboardDestination } from '@/lib/storyboard-system/legacyStoryboardDestination';
 
 type SourceLibrary = {
-  project_id?: string;
-  source_document_id?: string | null;
-  document_export_type?: string | null;
+  project_id: string;
+  source_document_id: string | null;
+  document_export_type: string;
 };
+
+const verificationError = 'Unable to verify this Storyboard right now.';
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object';
+}
+
+function isDefinitivelyUnavailable(response: Response) {
+  return response.status === 403 || response.status === 404;
+}
+
+function asSourceLibrary(value: unknown): SourceLibrary | null {
+  if (!isRecord(value)) return null;
+  const projectId = value.project_id;
+  const exportType = value.document_export_type;
+  const sourceDocumentId = value.source_document_id;
+  if (
+    typeof projectId !== 'string' ||
+    typeof exportType !== 'string' ||
+    !Object.hasOwn(value, 'source_document_id')
+  ) {
+    return null;
+  }
+  let parsedSourceDocumentId: string | null;
+  if (sourceDocumentId === null) {
+    parsedSourceDocumentId = null;
+  } else if (typeof sourceDocumentId === 'string') {
+    parsedSourceDocumentId = sourceDocumentId;
+  } else {
+    return null;
+  }
+  return {
+    project_id: projectId,
+    document_export_type: exportType,
+    source_document_id: parsedSourceDocumentId,
+  };
+}
 
 export default function StoryboardFilePage() {
   const { projectId, storyboardId } = useParams<{ projectId: string; storyboardId: string }>();
@@ -27,53 +64,96 @@ export default function StoryboardFilePage() {
     setSourceUnavailable(false);
 
     void (async () => {
+      let board: StoryboardRow;
       try {
         const boardResponse = await fetch(`/api/storyboards/${storyboardId}`);
         if (!boardResponse.ok) throw new Error('Could not load Storyboard');
         const boardResult = await boardResponse.json() as { storyboard?: StoryboardRow };
-        const board = boardResult.storyboard;
-        if (!board) throw new Error('Could not load Storyboard');
-        if (cancelled) return;
-        setStoryboard(board);
-
-        const destination = legacyStoryboardDestination(board);
-        if (!destination || board.project_id !== projectId) {
-          if (!cancelled) setSourceUnavailable(true);
-          return;
-        }
-
-        const libraryResponse = await fetch(`/api/libraries/${board.source_script_library_id}`).catch(() => null);
-        if (!libraryResponse?.ok) {
-          if (!cancelled) setSourceUnavailable(true);
-          return;
-        }
-        const library = await libraryResponse.json().catch(() => null) as SourceLibrary | null;
-        if (
-          library?.project_id !== board.project_id ||
-          library?.document_export_type !== 'script' ||
-          !library?.source_document_id
-        ) {
-          if (!cancelled) setSourceUnavailable(true);
-          return;
-        }
-
-        const membershipResponse = await fetch(
-          `/api/script-workspace/${board.project_id}/${library.source_document_id}`,
-        ).catch(() => null);
-        if (!membershipResponse?.ok) {
-          if (!cancelled) setSourceUnavailable(true);
-          return;
-        }
-        const membership = await membershipResponse.json().catch(() => null) as { member?: boolean } | null;
-        if (!membership.member) {
-          if (!cancelled) setSourceUnavailable(true);
-          return;
-        }
-
-        if (!cancelled) router.replace(destination);
+        if (!boardResult.storyboard) throw new Error('Could not load Storyboard');
+        board = boardResult.storyboard;
       } catch {
         if (!cancelled) setError('Could not load Storyboard');
+        return;
       }
+
+      if (cancelled) return;
+      setStoryboard(board);
+
+      const destination = legacyStoryboardDestination(board);
+      const sourceLibraryId = board.source_script_library_id;
+      if (!destination || !sourceLibraryId || board.project_id !== projectId) {
+        if (!cancelled) setSourceUnavailable(true);
+        return;
+      }
+
+      let libraryResponse: Response;
+      try {
+        libraryResponse = await fetch(`/api/libraries/${sourceLibraryId}`);
+      } catch {
+        if (!cancelled) setError(verificationError);
+        return;
+      }
+      if (!libraryResponse.ok) {
+        if (!cancelled) {
+          if (isDefinitivelyUnavailable(libraryResponse)) setSourceUnavailable(true);
+          else setError(verificationError);
+        }
+        return;
+      }
+
+      let library: SourceLibrary | null;
+      try {
+        library = asSourceLibrary(await libraryResponse.json());
+      } catch {
+        library = null;
+      }
+      if (!library) {
+        if (!cancelled) setError(verificationError);
+        return;
+      }
+      if (
+        library.project_id !== board.project_id ||
+        library.document_export_type !== 'script' ||
+        !library.source_document_id
+      ) {
+        if (!cancelled) setSourceUnavailable(true);
+        return;
+      }
+
+      let membershipResponse: Response;
+      try {
+        membershipResponse = await fetch(
+          `/api/script-workspace/${board.project_id}/${library.source_document_id}`,
+        );
+      } catch {
+        if (!cancelled) setError(verificationError);
+        return;
+      }
+      if (!membershipResponse.ok) {
+        if (!cancelled) {
+          if (isDefinitivelyUnavailable(membershipResponse)) setSourceUnavailable(true);
+          else setError(verificationError);
+        }
+        return;
+      }
+
+      let membership: unknown;
+      try {
+        membership = await membershipResponse.json();
+      } catch {
+        if (!cancelled) setError(verificationError);
+        return;
+      }
+      if (!isRecord(membership) || typeof membership.member !== 'boolean') {
+        if (!cancelled) setError(verificationError);
+        return;
+      }
+      if (!membership.member) {
+        if (!cancelled) setSourceUnavailable(true);
+        return;
+      }
+
+      if (!cancelled) router.replace(destination);
     })();
 
     return () => { cancelled = true; };
