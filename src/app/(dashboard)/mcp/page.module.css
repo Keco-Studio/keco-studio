@@ -203,6 +203,64 @@
   border-bottom: 1px solid #edf0f2;
 }
 
+.mcpConnection {
+  margin-top: 24px;
+  padding-top: 22px;
+  border-top: 1px solid #e2e8f0;
+}
+
+.mcpConnectionHeading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.mcpConnectionHeading h3 {
+  margin: 0 0 4px;
+  color: #1e293b;
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 600;
+}
+
+.mcpConnectionHeading p {
+  margin: 0;
+  color: #64748b;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.mcpState,
+.mcpStateError {
+  margin: 12px 0 0;
+  color: #64748b;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.mcpState::before {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin: 0 8px 1px 0;
+  border-radius: 50%;
+  background: #94a3b8;
+  content: '';
+}
+
+.mcpStateConnected {
+  color: #334155;
+}
+
+.mcpStateConnected::before {
+  background: #16a34a;
+}
+
+.mcpStateError {
+  color: #a8071a;
+}
+
 .officialSkillRow > div:first-child {
   display: grid;
   min-width: 0;
@@ -498,6 +556,7 @@
   .pageHeader { margin-bottom: 24px; }
   .segmented { width: 100%; }
   .agentHeadingRow { align-items: flex-start; }
+  .mcpConnectionHeading { align-items: flex-start; }
   .agentSkillRow {
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 5px 12px;

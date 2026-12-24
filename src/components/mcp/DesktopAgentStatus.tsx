@@ -9,6 +9,7 @@ import {
   type DesktopRuntimeState,
 } from '@/lib/desktopRuntime';
 import styles from '@/app/(dashboard)/mcp/page.module.css';
+import DesktopMcpConnection from './DesktopMcpConnection';
 import DesktopSkillsManager from './DesktopSkillsManager';
 
 type AgentCheckState = AgentStatus | { kind: 'loading' } | { kind: 'failed' };
@@ -21,6 +22,7 @@ export default function DesktopAgentStatus() {
     kind: 'loading',
   });
   const [agentState, setAgentState] = useState<AgentCheckState>({ kind: 'loading' });
+  const [mcpRefreshKey, setMcpRefreshKey] = useState(0);
   const requestIdRef = useRef(0);
   const mountedRef = useRef(false);
 
@@ -29,6 +31,7 @@ export default function DesktopAgentStatus() {
   // client once its native bridge exists.
   const checkAgent = useCallback(async () => {
     const requestId = ++requestIdRef.current;
+    setMcpRefreshKey((current) => current + 1);
     setAgentState({ kind: 'loading' });
     try {
       const result = await getDesktopAgentStatus();
@@ -116,6 +119,9 @@ export default function DesktopAgentStatus() {
         <div className={styles.agentError} role="alert">
           <span>Could not check the local Agent. Try again.</span>
         </div>
+      )}
+      {desktopRuntime?.capabilities.includes('desktop.mcp.v1') && (
+        <DesktopMcpConnection refreshKey={mcpRefreshKey} />
       )}
     </section>
   );

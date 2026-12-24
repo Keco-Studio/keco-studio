@@ -11,7 +11,8 @@ export type DesktopCapability =
   | 'desktop.begin_google_oauth'
   | 'desktop.open_external_url'
   | 'desktop.save_file.v1'
-  | 'desktop.skills.v1';
+  | 'desktop.skills.v1'
+  | 'desktop.mcp.v1';
 
 export type DesktopRuntimeState =
   | { kind: 'browser' }
@@ -41,6 +42,18 @@ export type DesktopAgentStatus =
     }
   | { kind: 'legacy-unknown' };
 
+export type DesktopMcpErrorReason =
+  | 'login_required'
+  | 'network_unavailable'
+  | 'service_unavailable'
+  | 'invalid_server_response';
+
+export type DesktopMcpStatus =
+  | { status: 'disconnected' }
+  | { status: 'connecting' }
+  | { status: 'connected'; toolCount: number }
+  | { status: 'error'; reason: DesktopMcpErrorReason };
+
 export type ExternalPurpose = 'payment' | 'support' | 'content';
 export type WebTarget = 'same-window' | 'new-tab';
 export type OpenResult = { status: 'opened' | 'cancelled' };
@@ -55,6 +68,9 @@ export type DesktopCommand =
   | 'desktop.save_file_chunk'
   | 'desktop.save_file_finish'
   | 'desktop.save_file_cancel'
+  | 'desktop.mcp_status'
+  | 'desktop.mcp_connect'
+  | 'desktop.mcp_disconnect'
   | 'desktop.skills_list'
   | 'desktop.skills_refresh_catalog'
   | 'desktop.skills_install'
@@ -94,6 +110,13 @@ export class DesktopAgentStatusContractError extends Error {
   constructor() {
     super('Keco Desktop returned invalid Agent status.');
     this.name = 'DesktopAgentStatusContractError';
+  }
+}
+
+export class DesktopMcpStatusContractError extends Error {
+  constructor() {
+    super('Keco Desktop returned invalid MCP status.');
+    this.name = 'DesktopMcpStatusContractError';
   }
 }
 
@@ -161,6 +184,43 @@ export async function getDesktopAgentStatus(): Promise<DesktopAgentStatus> {
   }
 
   return parseDesktopAgentStatus(value);
+}
+
+export async function getDesktopMcpStatus(): Promise<DesktopMcpStatus> {
+  const value = await invokeDesktopMcpCommand('desktop.mcp_status');
+  return parseDesktopMcpStatus(value);
+}
+
+export async function connectDesktopMcp(): Promise<{ status: 'started' }> {
+  const value = await invokeDesktopMcpCommand('desktop.mcp_connect');
+  if (!isRecord(value) || !hasExactKeys(value, ['status']) || value.status !== 'started') {
+    throw new DesktopMcpStatusContractError();
+  }
+  return { status: 'started' };
+}
+
+export async function disconnectDesktopMcp(): Promise<{
+  status: 'disconnected' | 'cancelled';
+}> {
+  const value = await invokeDesktopMcpCommand('desktop.mcp_disconnect');
+  if (!isRecord(value)
+    || !hasExactKeys(value, ['status'])
+    || (value.status !== 'disconnected' && value.status !== 'cancelled')) {
+    throw new DesktopMcpStatusContractError();
+  }
+  return { status: value.status };
+}
+
+async function invokeDesktopMcpCommand(
+  command: Extract<DesktopCommand, `desktop.mcp_${string}`>,
+): Promise<unknown> {
+  const bridge = getDesktopBridge();
+  if (!bridge) throw new Error('Keco Desktop bridge is unavailable.');
+  try {
+    return await bridge.invoke(command, {});
+  } catch {
+    throw new Error('Unable to read Keco Desktop MCP status.');
+  }
 }
 
 export async function refreshSkillCatalog(): Promise<{ status: 'refreshed' }> {
@@ -493,6 +553,39 @@ function parseDesktopAgentStatus(value: unknown): DesktopAgentStatus {
   }
 
   throw new DesktopAgentStatusContractError();
+}
+
+function parseDesktopMcpStatus(value: unknown): DesktopMcpStatus {
+  if (!isRecord(value) || typeof value.status !== 'string') {
+    throw new DesktopMcpStatusContractError();
+  }
+  if (value.status === 'disconnected' || value.status === 'connecting') {
+    if (!hasExactKeys(value, ['status'])) throw new DesktopMcpStatusContractError();
+    return { status: value.status };
+  }
+  if (value.status === 'connected') {
+    if (!hasExactKeys(value, ['status', 'toolCount'])
+      || !Number.isInteger(value.toolCount)
+      || (value.toolCount as number) < 0
+      || (value.toolCount as number) > 1000) {
+      throw new DesktopMcpStatusContractError();
+    }
+    return { status: 'connected', toolCount: value.toolCount as number };
+  }
+  if (value.status === 'error') {
+    if (!hasExactKeys(value, ['status', 'reason']) || !isDesktopMcpErrorReason(value.reason)) {
+      throw new DesktopMcpStatusContractError();
+    }
+    return { status: 'error', reason: value.reason };
+  }
+  throw new DesktopMcpStatusContractError();
+}
+
+function isDesktopMcpErrorReason(value: unknown): value is DesktopMcpErrorReason {
+  return value === 'login_required'
+    || value === 'network_unavailable'
+    || value === 'service_unavailable'
+    || value === 'invalid_server_response';
 }
 
 function hasExactKeys(value: Record<string, unknown>, expectedKeys: string[]): boolean {
