@@ -38,8 +38,13 @@ export const GET = withAuth(async function GET(
     const shotIdResult = z.string().min(1).max(200).optional().safeParse(
       request.nextUrl.searchParams.get('shotId') ?? undefined,
     );
-    if (!shotIdResult.success || !characterIdResult.success
-      || (shotIdResult.data && characterIdResult.data)) {
+    const shotImageIdResult = z.string().min(1).max(200).optional().safeParse(
+      request.nextUrl.searchParams.get('shotImageId') ?? undefined,
+    );
+    const selections = [shotIdResult.data, characterIdResult.data, shotImageIdResult.data]
+      .filter(Boolean);
+    if (!shotIdResult.success || !characterIdResult.success || !shotImageIdResult.success
+      || selections.length > 1) {
       return NextResponse.json({ error: 'Invalid media selection' }, { status: 400 });
     }
     const characterId = characterIdResult.data;
@@ -60,6 +65,28 @@ export const GET = withAuth(async function GET(
       return new NextResponse(new Uint8Array(await data.arrayBuffer()), {
         headers: {
           'content-type': character.reference.mimeType,
+          'cache-control': 'private, no-store',
+        },
+      });
+    }
+    const shotImageId = shotImageIdResult.data;
+    if (shotImageId) {
+      const selected = storyboard.content.shots.find((item) => item.id === shotImageId);
+      const reference = selected?.artwork ?? selected?.backdrop;
+      if (!reference) {
+        return NextResponse.json({ error: 'Shot image not found' }, { status: 404 });
+      }
+      const expectedPath = `/${storyboard.project_id}/storyboards/${storyboard.id}/`;
+      if (reference.path.includes('..') || !reference.path.includes(expectedPath)) {
+        return NextResponse.json({ error: 'Storyboard contains an invalid media reference' }, { status: 422 });
+      }
+      const { data, error } = await supabase.storage.from('project-assets').download(reference.path);
+      if (error || !data) {
+        return NextResponse.json({ error: 'The shot image is unavailable' }, { status: 502 });
+      }
+      return new NextResponse(new Uint8Array(await data.arrayBuffer()), {
+        headers: {
+          'content-type': reference.mimeType,
           'cache-control': 'private, no-store',
         },
       });

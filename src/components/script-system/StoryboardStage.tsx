@@ -4,6 +4,27 @@ import { useEffect, useMemo, useState } from 'react';
 import type { StoryboardContent } from '@/lib/storyboard-system/schema';
 import styles from './ScriptStoryboardView.module.css';
 
+const cameraAnimations: Record<StoryboardContent['shots'][number]['cameraMovement'], string> = {
+  static: 'none',
+  'push-in': 'storyboardPushIn',
+  'pull-back': 'storyboardPullBack',
+  'pan-left': 'storyboardPanLeft',
+  'pan-right': 'storyboardPanRight',
+  'tilt-up': 'storyboardTiltUp',
+};
+
+const stageAnimationCss = `
+@keyframes storyboardPushIn{from{transform:scale(1)}to{transform:scale(1.12)}}
+@keyframes storyboardPullBack{from{transform:scale(1.12)}to{transform:scale(1)}}
+@keyframes storyboardPanLeft{from{transform:translateX(0)}to{transform:translateX(-7%)}}
+@keyframes storyboardPanRight{from{transform:translateX(0)}to{transform:translateX(7%)}}
+@keyframes storyboardTiltUp{from{transform:translateY(0)}to{transform:translateY(-7%)}}
+@keyframes storyboardFadeIn{from{opacity:0}to{opacity:1}}
+@keyframes storyboardShake{0%,100%{transform:translateX(0)}25%,75%{transform:translateX(-5px)}50%{transform:translateX(5px)}}
+@keyframes storyboardCharacterEntrance{from{opacity:0;transform:translateX(10%)}to{opacity:1;transform:translateX(0)}}
+@keyframes storyboardFadeToDark{from{background:rgba(16,19,26,.18)}to{background:rgba(0,0,0,.82)}}
+`;
+
 export type StoryboardStageProps = {
   storyboardId: string;
   content: StoryboardContent;
@@ -39,10 +60,14 @@ export function StoryboardStage({
   const [internalShotId, setInternalShotId] = useState(content.shots[0]?.id ?? '');
   const [playing, setPlaying] = useState(false);
   const reducedMotion = useReducedMotion();
+  const [frame, setFrame] = useState({ requestKey: '', html: '', error: '' });
   const requestedShotId = selectedShotId ?? internalShotId;
   const currentIndex = Math.max(0, content.shots.findIndex((shot) => shot.id === requestedShotId));
   const shot = content.shots[currentIndex];
   const currentShotId = shot?.id ?? '';
+  const frameRequestKey = shot
+    ? `${storyboardId}:${shot.id}:${shot.artwork?.path ?? ''}:${shot.backdrop?.path ?? ''}`
+    : '';
 
   const characters = useMemo(
     () => new Map(content.characters.map((character) => [character.id, character])),
@@ -61,6 +86,29 @@ export function StoryboardStage({
     }
   }, [content.shots, onSelectShot, requestedShotId]);
 
+  useEffect(() => {
+    if (!currentShotId) return;
+    const abortController = new AbortController();
+    void fetch(`/api/storyboards/${storyboardId}/export?shotId=${encodeURIComponent(currentShotId)}`, {
+      cache: 'no-store',
+      signal: abortController.signal,
+    })
+      .then((response) => response.ok
+        ? response.text()
+        : Promise.reject(new Error('Stage preview unavailable')))
+      .then((html) => setFrame({ requestKey: frameRequestKey, html, error: '' }))
+      .catch((error: unknown) => {
+        if (!abortController.signal.aborted) {
+          setFrame({
+            requestKey: frameRequestKey,
+            html: '',
+            error: error instanceof Error ? error.message : 'Stage preview unavailable',
+          });
+        }
+      });
+    return () => abortController.abort();
+  }, [currentShotId, frameRequestKey, storyboardId]);
+
   const select = (shotId: string, stopPlayback = true) => {
     if (stopPlayback) setPlaying(false);
     setInternalShotId(shotId);
@@ -74,10 +122,10 @@ export function StoryboardStage({
         && !shot.branches[0].choiceText.trim()
         ? shot.branches[0]
         : null;
-      const nextId = automatic?.targetShotId
-        ?? content.shots[currentIndex + 1]?.id
-        ?? '';
-      if ((shot.branches.length === 0 || automatic) && nextId) {
+      const nextId = automatic
+        ? automatic.targetShotId ?? content.shots[currentIndex + 1]?.id ?? ''
+        : '';
+      if (automatic && nextId && content.shots.some((item) => item.id === nextId)) {
         select(nextId, false);
       } else {
         setPlaying(false);
@@ -101,30 +149,82 @@ export function StoryboardStage({
     .map((id) => characters.get(id))
     .filter((character) => Boolean(character));
   const textAlternative = `${shot.scene || 'Untitled scene'} · ${shot.speaker || 'Narrator'} · ${shot.dialogue || 'No dialogue'}`;
+  const frameReady = frame.requestKey === frameRequestKey ? frame.html : '';
+  const frameError = frame.requestKey === frameRequestKey ? frame.error : '';
+  const cameraAnimationName = reducedMotion ? 'none' : cameraAnimations[shot.cameraMovement];
+  const effectAnimationNames = reducedMotion
+    ? 'none'
+    : [
+      shot.effects.includes('fade-in') ? 'storyboardFadeIn' : '',
+      shot.effects.includes('camera-shake') ? 'storyboardShake' : '',
+    ].filter(Boolean).join(', ') || 'none';
+  const effectDurations = [
+    shot.effects.includes('fade-in') ? `${shot.durationSeconds}s` : '',
+    shot.effects.includes('camera-shake') ? '.35s' : '',
+  ].filter(Boolean).join(', ');
 
   return (
     <section
       className={styles.stageWorkspace}
       role="region"
       aria-label="Storyboard stage"
-      data-reduced-motion={reducedMotion ? 'true' : 'false'}
     >
+      <style>{stageAnimationCss}</style>
       <div
         className={styles.stage}
-        data-camera={shot.cameraMovement}
-        data-effects={reducedMotion ? '' : shot.effects.join(' ')}
       >
-        <iframe
-          key={`${shot.id}-${shot.artwork?.path ?? shot.backdrop?.path ?? 'unpainted'}`}
-          className={styles.stageFrame}
-          src={`/api/storyboards/${storyboardId}/export?shotId=${encodeURIComponent(shot.id)}`}
-          title={textAlternative}
-          tabIndex={-1}
+        <div
+          className={styles.stageEffectLayer}
+          style={{
+            animationName: effectAnimationNames,
+            animationDuration: reducedMotion ? '0s' : effectDurations || '0s',
+            animationIterationCount: shot.effects.includes('camera-shake') && !reducedMotion ? `1, ${Math.max(1, Math.floor(shot.durationSeconds / .35))}` : '1',
+            animationTimingFunction: 'ease-out',
+          }}
+        >
+          <div
+            className={styles.stageCameraLayer}
+            style={{
+              animationName: cameraAnimationName,
+              animationDuration: reducedMotion ? '0s' : `${shot.durationSeconds}s`,
+              animationFillMode: 'both',
+              animationTimingFunction: 'ease-in-out',
+            }}
+          >
+            {frameReady ? (
+              <iframe
+                key={`${shot.id}-${frameRequestKey}`}
+                className={styles.stageFrame}
+                sandbox="allow-scripts"
+                srcDoc={frameReady}
+                title={textAlternative}
+                tabIndex={-1}
+              />
+            ) : null}
+          </div>
+        </div>
+        {!frameReady && !frameError ? <span className={styles.stageLoading} role="status">Loading saved shot…</span> : null}
+        {frameError ? <span className={styles.stageLoading} role="alert">{frameError}</span> : null}
+        <div
+          className={styles.stageWash}
+          aria-hidden
+          style={{
+            animationName: reducedMotion || !shot.effects.includes('fade-to-dark') ? 'none' : 'storyboardFadeToDark',
+            animationDuration: reducedMotion ? '0s' : `${shot.durationSeconds}s`,
+            animationFillMode: 'both',
+          }}
         />
-        <div className={styles.stageWash} aria-hidden />
         <div className={styles.sceneLabel}>{shot.scene || 'Untitled scene'}</div>
         {visibleCharacters.length ? (
-          <div className={styles.castOnStage} aria-label="Characters on stage">
+          <div
+            className={styles.castOnStage}
+            aria-label="Characters on stage"
+            style={{
+              animationName: reducedMotion || !shot.effects.includes('character-entrance') ? 'none' : 'storyboardCharacterEntrance',
+              animationDuration: reducedMotion ? '0s' : `${Math.min(1, shot.durationSeconds)}s`,
+              animationFillMode: 'both',
+            }}
+          >
             {visibleCharacters.map((character) => character ? (
               character.reference ? (
                 // Authenticated media is never exposed as a public storage URL.
@@ -148,7 +248,7 @@ export function StoryboardStage({
                   type="button"
                   key={`${shot.id}-choice-${index}`}
                   onClick={() => {
-                    const target = branch.targetShotId ?? content.shots[currentIndex + 1]?.id;
+                    const target = branch.targetShotId;
                     if (target && content.shots.some((item) => item.id === target)) select(target);
                   }}
                 >
@@ -200,7 +300,14 @@ export function StoryboardStage({
                 data-scene-start={sceneStart ? 'true' : undefined}
                 onClick={() => select(item.id)}
               >
-                <span>{String(index + 1).padStart(2, '0')}</span>
+                {item.artwork || item.backdrop ? (
+                  // Authenticated media stays behind the Storyboard export route.
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={`/api/storyboards/${storyboardId}/export?shotImageId=${encodeURIComponent(item.id)}`}
+                    alt={`${item.scene || 'Untitled scene'} thumbnail`}
+                  />
+                ) : <span>{String(index + 1).padStart(2, '0')}</span>}
                 <strong>{item.scene || 'Untitled'}</strong>
                 <small>{item.speaker || 'Narrator'}</small>
               </button>

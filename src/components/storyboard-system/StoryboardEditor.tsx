@@ -62,7 +62,7 @@ export function StoryboardEditor({ initialStoryboard, userId }: {
       void generate({ action: 'shot-artwork', shotId: action.shotId, brief: content.directorNotes }, action.shotId);
       return;
     }
-    controller.openPreview(action.shotId);
+    void controller.openPreview(action.shotId);
   };
 
   const requestCharacterArtAction = (action: PendingCharacterArtAction) => {

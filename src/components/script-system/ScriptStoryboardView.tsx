@@ -1,6 +1,14 @@
 'use client';
 
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react';
+import { createPortal } from 'react-dom';
 import {
   animationEffects,
   cameraMovements,
@@ -50,6 +58,76 @@ function updateShot(
     ...content,
     shots: content.shots.map((shot) => shot.id === shotId ? { ...shot, ...change } : shot),
   };
+}
+
+const drawerFocusableSelector = [
+  'button:not([disabled])',
+  'input:not([disabled])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(',');
+
+function ShotPropertiesDrawer({
+  children,
+  onClose,
+  returnFocusRef,
+}: {
+  children: ReactNode;
+  onClose: () => void;
+  returnFocusRef: RefObject<HTMLButtonElement | null>;
+}) {
+  const drawerRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    const returnFocus = returnFocusRef.current;
+    drawerRef.current
+      ?.querySelector<HTMLElement>('[aria-label="Close shot properties"]')
+      ?.focus();
+    return () => returnFocus?.focus();
+  }, [returnFocusRef]);
+
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      onClose();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+
+    const focusable = Array.from(
+      event.currentTarget.querySelectorAll<HTMLElement>(drawerFocusableSelector),
+    );
+    const first = focusable[0];
+    const last = focusable.at(-1);
+    if (!first || !last) {
+      event.preventDefault();
+      return;
+    }
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
+
+  return createPortal(
+    <div className={styles.drawerBackdrop}>
+      <section
+        ref={drawerRef}
+        className={styles.drawer}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Shot properties"
+        onKeyDown={handleKeyDown}
+      >
+        {children}
+      </section>
+    </div>,
+    document.body,
+  );
 }
 
 function ShotPropertyPanel({
@@ -103,6 +181,14 @@ function ShotPropertyPanel({
 
       <section className={styles.propertySection}>
         <h3>Performance</h3>
+        <label>
+          Director notes
+          <textarea
+            rows={3}
+            value={content.directorNotes}
+            onChange={(event) => onChange({ ...content, directorNotes: event.target.value })}
+          />
+        </label>
         <label>
           Speaker / character
           <ScriptCharacterPicker
@@ -166,6 +252,18 @@ function ShotPropertyPanel({
             {controller.busyKey === shot.id ? 'Generating…' : shot.artwork ? 'Regenerate' : 'Generate art'}
           </button>
         </div>
+        <label>
+          Upload backdrop image
+          <input
+            type="file"
+            accept="image/*"
+            disabled={controller.busyKey === `backdrop-upload:${shot.id}`}
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              if (file) void controller.uploadShotBackdrop(shot.id, file);
+            }}
+          />
+        </label>
         <fieldset className={styles.castPositions}>
           <legend>Character position</legend>
           {content.characters.map((character) => {
@@ -300,7 +398,9 @@ export function ScriptStoryboardView({ storyboard, userId }: ScriptStoryboardVie
   const { content } = controller;
   const [selectedShotId, setSelectedShotId] = useState(content.shots[0]?.id ?? '');
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const propertiesTriggerRef = useRef<HTMLButtonElement>(null);
   const narrow = useNarrowWorkspace();
+  const drawerModalOpen = narrow && drawerOpen;
   const selectedShot = content.shots.find((shot) => shot.id === selectedShotId) ?? content.shots[0];
   const sourceId = content.source?.libraryId ?? storyboard.source_script_library_id;
 
@@ -316,7 +416,11 @@ export function ScriptStoryboardView({ storyboard, userId }: ScriptStoryboardVie
   );
 
   return (
-    <main className={styles.workspace}>
+    <main
+      className={styles.workspace}
+      inert={drawerModalOpen ? true : undefined}
+      aria-hidden={drawerModalOpen ? true : undefined}
+    >
       <header className={styles.toolbar}>
         <div className={styles.identity}>
           <span className={styles.filmMark} aria-hidden><i /><i /><i /></span>
@@ -343,11 +447,19 @@ export function ScriptStoryboardView({ storyboard, userId }: ScriptStoryboardVie
           </button>
           <button type="button" onClick={controller.undo} disabled={!controller.canUndo}>Undo</button>
           <button type="button" onClick={controller.redo} disabled={!controller.canRedo}>Redo</button>
-          <button type="button" aria-label="Full preview" disabled={!content.shots.length} onClick={() => controller.openPreview()}>Full preview</button>
+          <button type="button" aria-label="Full preview" disabled={!content.shots.length} onClick={() => void controller.openPreview()}>Full preview</button>
           <button type="button" disabled={controller.busyKey === 'export'} onClick={() => void controller.exportHtml()}>
             {controller.busyKey === 'export' ? 'Exporting…' : 'Export HTML'}
           </button>
-          <button type="button" className={styles.propertiesTrigger} aria-label="Open shot properties" onClick={() => setDrawerOpen(true)}>Properties</button>
+          <button
+            ref={propertiesTriggerRef}
+            type="button"
+            className={styles.propertiesTrigger}
+            aria-label="Open shot properties"
+            onClick={() => setDrawerOpen(true)}
+          >
+            Properties
+          </button>
         </div>
       </header>
 
@@ -386,14 +498,16 @@ export function ScriptStoryboardView({ storyboard, userId }: ScriptStoryboardVie
         <span>{controller.message || 'Edits autosave and remain protected by a browser recovery draft.'}</span>
         {controller.generationError ? <span role="alert">{controller.generationError}</span> : null}
         {controller.referenceUploadError ? <span role="alert">{controller.referenceUploadError}</span> : null}
+        {controller.backdropUploadError ? <span role="alert">{controller.backdropUploadError}</span> : null}
       </footer>
 
-      {narrow && drawerOpen ? (
-        <div className={styles.drawerBackdrop}>
-          <section className={styles.drawer} role="dialog" aria-modal="true" aria-label="Shot properties">
-            {propertyPanel(() => setDrawerOpen(false))}
-          </section>
-        </div>
+      {drawerModalOpen ? (
+        <ShotPropertiesDrawer
+          onClose={() => setDrawerOpen(false)}
+          returnFocusRef={propertiesTriggerRef}
+        >
+          {propertyPanel(() => setDrawerOpen(false))}
+        </ShotPropertiesDrawer>
       ) : null}
 
       {controller.importPreview ? (

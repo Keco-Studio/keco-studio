@@ -48,7 +48,7 @@ import styles from './ScriptSplitView.module.css';
 
 
 export type ScriptSplitViewProps = {
-  userId?: string;
+  userId: string;
   projectId?: string;
   libraryId: string;
   libraryName?: string;
@@ -311,14 +311,17 @@ export function ScriptSplitView({
                 <p>{scriptStoryboard.error}</p>
                 <button type="button" onClick={scriptStoryboard.retry}>Retry</button>
               </div>
-            ) : scriptStoryboard.storyboard ? (
+            ) : scriptStoryboard.storyboard && userId ? (
               <ScriptStoryboardView
+                key={`${userId}:${scriptStoryboard.storyboard.id}`}
                 storyboard={scriptStoryboard.storyboard}
-                userId={userId ?? scriptStoryboard.storyboard.created_by}
+                userId={userId}
               />
             ) : (
               <div className={styles.storyboardLoading} role="status" aria-live="polite">
-                <h2>{scriptStoryboard.creating ? 'Creating Storyboard' : 'Loading Storyboard'}</h2>
+                <h2>{scriptStoryboard.storyboard && !userId
+                  ? 'Loading current user'
+                  : scriptStoryboard.creating ? 'Creating Storyboard' : 'Loading Storyboard'}</h2>
                 <p>Preparing the Storyboard workspace…</p>
               </div>
             )}

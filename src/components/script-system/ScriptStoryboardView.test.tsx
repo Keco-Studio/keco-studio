@@ -89,6 +89,23 @@ describe('ScriptStoryboardView', () => {
       if (url.endsWith('/generate')) {
         return response({ storyboard: { ...board, revision: 5, content: board.content } });
       }
+      if (url.endsWith('/shots/door/backdrop')) {
+        return response({ storyboard: {
+          ...board,
+          revision: 5,
+          content: {
+            ...board.content,
+            shots: board.content.shots.map((shot) => shot.id === 'door' ? {
+              ...shot,
+              artwork: undefined,
+              backdrop: {
+                path: 'private/uploaded-room.webp', mimeType: 'image/webp',
+                width: 1920, height: 1080,
+              },
+            } : shot),
+          },
+        } });
+      }
       if (url.endsWith('/import')) {
         const request = JSON.parse(String(init?.body));
         if (request.mode === 'preview') {
@@ -99,6 +116,7 @@ describe('ScriptStoryboardView', () => {
       if (init?.method === 'PATCH') {
         return response({ storyboard: { ...board, revision: 5, content: JSON.parse(String(init.body)).content } });
       }
+      if (url.includes('/export?shotId=')) return response({});
       if (url.endsWith('/export')) return response({});
       throw new Error(`Unexpected request: ${url}`);
     });
@@ -109,6 +127,7 @@ describe('ScriptStoryboardView', () => {
 
   it('edits persisted shot direction, ordered effects, branch targets, cast, and position', async () => {
     render(<ScriptStoryboardView storyboard={board} userId={board.created_by} />);
+    await screen.findByRole('option', { name: 'Quiet reveal' });
 
     const panel = screen.getByRole('complementary', { name: 'Shot properties' });
     fireEvent.change(within(panel).getByLabelText('Dialogue / narration'), {
@@ -142,6 +161,33 @@ describe('ScriptStoryboardView', () => {
     expect(within(panel).getByText('Generated artwork ready')).toBeTruthy();
   });
 
+  it('edits board-level director notes and uploads a server-authored shot backdrop', async () => {
+    render(<ScriptStoryboardView storyboard={board} userId={board.created_by} />);
+    await screen.findByRole('option', { name: 'Quiet reveal' });
+
+    const panel = screen.getByRole('complementary', { name: 'Shot properties' });
+    fireEvent.change(within(panel).getByLabelText('Director notes'), {
+      target: { value: 'Frame the rain against the window.' },
+    });
+    expect((within(panel).getByLabelText('Director notes') as HTMLTextAreaElement).value)
+      .toBe('Frame the rain against the window.');
+
+    const file = new File(['room'], 'room.webp', { type: 'image/webp' });
+    fireEvent.change(within(panel).getByLabelText('Upload backdrop image'), {
+      target: { files: [file] },
+    });
+
+    await screen.findByText('Backdrop uploaded.');
+    const uploadCall = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/shots/door/backdrop'));
+    expect(uploadCall).toBeTruthy();
+    const form = uploadCall?.[1]?.body as FormData;
+    expect(form.get('file')).toBe(file);
+    expect(within(panel).getByText('Uploaded backdrop ready')).toBeTruthy();
+    expect(screen.getByAltText('Guest room thumbnail').getAttribute('src')).toBe(
+      `/api/storyboards/${board.id}/export?shotImageId=door`,
+    );
+  });
+
   it('wires generation, templates, preview, export, history, and Script updates', async () => {
     render(<ScriptStoryboardView storyboard={board} userId={board.created_by} />);
 
@@ -166,7 +212,7 @@ describe('ScriptStoryboardView', () => {
     expect(screen.getByRole('heading', { name: 'Quiet reveal' })).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Full preview' }));
-    expect(screen.getByRole('dialog', { name: 'Storyboard preview' })).toBeTruthy();
+    expect(await screen.findByRole('dialog', { name: 'Storyboard preview' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Close preview' }));
 
     fireEvent.click(screen.getByRole('button', { name: 'Export HTML' }));
@@ -178,18 +224,35 @@ describe('ScriptStoryboardView', () => {
     await screen.findByText('Storyboard updated from the saved Script.');
   });
 
-  it('opens shot properties as an operable narrow-screen drawer', () => {
+  it('opens shot properties as a keyboard-modal narrow-screen drawer', async () => {
     (window.matchMedia as jest.Mock).mockImplementation((query: string) => ({
       matches: query === '(max-width: 900px)', media: query, onchange: null,
       addEventListener: jest.fn(), removeEventListener: jest.fn(),
       addListener: jest.fn(), removeListener: jest.fn(), dispatchEvent: jest.fn(),
     }));
     render(<ScriptStoryboardView storyboard={board} userId={board.created_by} />);
+    await screen.findByRole('option', { name: 'Quiet reveal' });
 
     expect(screen.queryByRole('complementary', { name: 'Shot properties' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Open shot properties' }));
-    expect(screen.getByRole('dialog', { name: 'Shot properties' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Close shot properties' }));
+    const trigger = screen.getByRole('button', { name: 'Open shot properties' });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const drawer = screen.getByRole('dialog', { name: 'Shot properties' });
+    const close = within(drawer).getByRole('button', { name: 'Close shot properties' });
+    const focusable = Array.from(drawer.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled])',
+    ));
+    const last = focusable.at(-1)!;
+    expect(document.activeElement).toBe(close);
+    expect(trigger.closest('main')?.hasAttribute('inert')).toBe(true);
+
+    fireEvent.keyDown(close, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(last);
+    fireEvent.keyDown(last, { key: 'Tab' });
+    expect(document.activeElement).toBe(close);
+    fireEvent.keyDown(drawer, { key: 'Escape' });
     expect(screen.queryByRole('dialog', { name: 'Shot properties' })).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    expect(trigger.closest('main')?.hasAttribute('inert')).toBe(false);
   });
 });

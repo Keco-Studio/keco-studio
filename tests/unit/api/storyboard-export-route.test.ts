@@ -108,6 +108,20 @@ describe('Storyboard HTML export API', () => {
     expect(download).toHaveBeenCalledWith(characterPath);
   });
 
+  it('returns only the requested authenticated shot artwork for strip thumbnails', async () => {
+    const response = await GET(
+      new NextRequest(`https://example.test/api/storyboards/${STORYBOARD_ID}/export?shotImageId=door`),
+      { params: Promise.resolve({ storyboardId: STORYBOARD_ID }) },
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toBe('image/png');
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    expect(Buffer.from(await response.arrayBuffer())).toEqual(Buffer.from('png-bytes'));
+    expect(download).toHaveBeenCalledTimes(1);
+    expect(download).toHaveBeenCalledWith(path);
+  });
+
   it('returns preview HTML when the Storyboard name contains Unicode characters', async () => {
     storyboard.name = 'Convenience Store – Conversation';
 

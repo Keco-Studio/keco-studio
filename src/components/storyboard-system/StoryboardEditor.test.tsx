@@ -232,6 +232,7 @@ describe('Storyboard editor', () => {
   it('removes manual shot camera controls and warns only when preview needs missing character art', async () => {
     renderEditor();
     fireEvent.click(screen.getByRole('tab', { name: 'Shot Script' }));
+    await screen.findByTitle('Current shot preview');
 
     expect(screen.queryByText('Camera movement')).toBeNull();
     expect(screen.queryByText('Duration (seconds)')).toBeNull();
@@ -243,12 +244,13 @@ describe('Storyboard editor', () => {
     expect(screen.getByText(/1 character reference is missing/)).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Continue anyway' }));
-    expect(screen.getByRole('dialog', { name: 'Storyboard preview' })).toBeTruthy();
+    expect(await screen.findByRole('dialog', { name: 'Storyboard preview' })).toBeTruthy();
   });
 
-  it('warns before generating shot artwork when character art is missing', () => {
+  it('warns before generating shot artwork when character art is missing', async () => {
     renderEditor();
     fireEvent.click(screen.getByRole('tab', { name: 'Shot Script' }));
+    await screen.findByTitle('Current shot preview');
     fireEvent.click(screen.getByRole('button', { name: 'Generate artwork' }));
 
     expect(screen.getByRole('alertdialog', { name: 'Character artwork needed' })).toBeTruthy();
@@ -279,12 +281,12 @@ describe('Storyboard editor', () => {
     await screen.findByTitle('Current shot preview');
   });
 
-  it('opens full preview as an overlay and closes back to editing', () => {
+  it('opens full preview as an overlay and closes back to editing', async () => {
     renderEditor();
     fireEvent.click(screen.getByRole('button', { name: 'Full preview' }));
     fireEvent.click(screen.getByRole('button', { name: 'Continue anyway' }));
 
-    const dialog = screen.getByRole('dialog', { name: 'Storyboard preview' });
+    const dialog = await screen.findByRole('dialog', { name: 'Storyboard preview' });
     expect(within(dialog).getByTitle('Playable Storyboard')).toBeTruthy();
     expect(screen.getAllByRole('tab')).toHaveLength(3);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close preview' }));

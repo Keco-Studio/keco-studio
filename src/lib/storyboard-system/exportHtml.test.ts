@@ -29,8 +29,15 @@ describe('Storyboard HTML export', () => {
     expect(html).not.toContain('</script><script>alert(1)</script>');
     expect(html).toContain('Continue');
     expect(html).toContain('play(board.shots[0].id)');
-    expect(html).toContain("stage.style.animation='fade 3s ease-in both'");
-    expect(html).toContain('},3000)');
+    expect(html).toContain('@media (prefers-reduced-motion:reduce)');
+    expect(html).toContain('animation:none!important');
+    expect(html).toContain("'push-in':'push'");
+    expect(html).toContain("s.effects.includes('camera-shake')");
+    expect(html).toContain("motion.matches?'none'");
+    expect(html).toContain('s.durationSeconds*1000');
+    expect(html).toContain('if(!s.branches.length){finish();return}');
+    expect(html).toContain('const next=automatic.targetShotId||board.shots[index+1]?.id');
+    expect(html).toContain('if(branch.targetShotId&&shots.has(branch.targetShotId))play(branch.targetShotId)');
   });
 
   it('embeds only resolved Storyboard media in the self-contained player', () => {

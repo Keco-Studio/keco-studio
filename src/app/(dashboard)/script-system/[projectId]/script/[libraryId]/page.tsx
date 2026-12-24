@@ -47,7 +47,7 @@ export default function ScriptLibraryPage() {
   const params = useParams();
   const router = useRouter();
   const supabase = useSupabase();
-  const { userProfile } = useAuth();
+  const { userProfile, isLoading: authLoading } = useAuth();
   const projectId = params.projectId as string;
   const libraryId = params.libraryId as string;
   const { isMember, isLoading, isFetching, isFetched, isError } =
@@ -203,6 +203,8 @@ export default function ScriptLibraryPage() {
   const [aiReady, setAiReady] = useState<{ key: string; graph: FlowGraph } | null>(null);
   const dataReady =
     canRender &&
+    !authLoading &&
+    Boolean(userProfile?.id) &&
     !schemaLoading &&
     !assetsLoading &&
     !libraryLoading &&
@@ -275,7 +277,7 @@ export default function ScriptLibraryPage() {
   return (
     <ScriptSplitView
       key={openingKey}
-      userId={userProfile?.id}
+      userId={userProfile!.id}
       libraryId={libraryId}
       libraryName={library.name}
       rows={assetRows}

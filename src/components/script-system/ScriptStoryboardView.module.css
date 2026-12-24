@@ -178,15 +178,36 @@
   isolation: isolate;
 }
 
-.stageFrame {
+.stageEffectLayer,
+.stageCameraLayer {
   position: absolute;
   z-index: 0;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.stageCameraLayer {
+  inset: -7%;
+}
+
+.stageFrame {
+  position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   border: 0;
   opacity: .68;
   pointer-events: none;
+}
+
+.stageLoading {
+  position: absolute;
+  z-index: 1;
+  inset: 42% 0 auto;
+  color: #cbd5e1;
+  font-size: 12px;
+  text-align: center;
 }
 
 .stageWash {
@@ -394,6 +415,14 @@
   font-family: 'Archivo', sans-serif;
   font-size: 11px;
   font-weight: 700;
+}
+
+.shotStrip button > img {
+  width: 28px;
+  height: 42px;
+  grid-row: 1 / 3;
+  border-radius: 4px;
+  object-fit: cover;
 }
 
 .shotStrip strong,

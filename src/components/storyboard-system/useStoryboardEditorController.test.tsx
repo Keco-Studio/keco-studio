@@ -188,6 +188,122 @@ describe('useStoryboardEditorController', () => {
     expect(saveBlob).toHaveBeenCalledWith(expect.any(Blob), 'Door scene.html', 'text/html');
   });
 
+  it('flushes an immediate dirty edit before generation and uses the adopted revision', async () => {
+    const dirty = { ...board.content, directorNotes: 'Keep the rain visible.' };
+    const generated = { ...dirty, name: 'Generated scene' };
+    const fetchMock = jest.fn()
+      .mockResolvedValueOnce(jsonResponse({ storyboard: { ...board, revision: 3, content: dirty } }))
+      .mockResolvedValueOnce(jsonResponse({ storyboard: { ...board, revision: 4, content: generated } }));
+    Object.defineProperty(globalThis, 'fetch', { configurable: true, value: fetchMock });
+    const { result } = renderHook(() => useStoryboardEditorController(board, 'user-1'));
+
+    act(() => result.current.change(dirty));
+    await act(async () => result.current.generate({ action: 'directions', brief: 'Quiet rain.' }, 'directions'));
+
+    expect(fetchMock.mock.calls.map((call) => call[0])).toEqual([
+      `/api/storyboards/${board.id}`,
+      `/api/storyboards/${board.id}/generate`,
+    ]);
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({ revision: 2, content: dirty });
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
+      action: 'directions', brief: 'Quiet rain.', revision: 3,
+    });
+    expect(result.current.content).toEqual(generated);
+    expect(result.current.revision).toBe(4);
+  });
+
+  it('rebases edits made during generation and persists them on the generated revision', async () => {
+    const generated = { ...board.content, name: 'Generated scene' };
+    let resolveGeneration!: (response: Response) => void;
+    const fetchMock = jest.fn()
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveGeneration = resolve; }))
+      .mockResolvedValueOnce(jsonResponse({ storyboard: {
+        ...board,
+        revision: 4,
+        content: { ...generated, directorNotes: 'Edit made during generation' },
+      } }));
+    Object.defineProperty(globalThis, 'fetch', { configurable: true, value: fetchMock });
+    const { result } = renderHook(() => useStoryboardEditorController(board, 'user-1'));
+
+    let generation!: Promise<void>;
+    await act(async () => {
+      generation = result.current.generate({ action: 'directions', brief: 'Quiet rain.' }, 'directions');
+      await Promise.resolve();
+    });
+    act(() => result.current.change({
+      ...result.current.content,
+      directorNotes: 'Edit made during generation',
+    }));
+    await act(async () => jest.advanceTimersByTime(700));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    resolveGeneration(jsonResponse({ storyboard: { ...board, revision: 3, content: generated } }));
+    await act(async () => generation);
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
+      revision: 3,
+      content: { ...generated, directorNotes: 'Edit made during generation' },
+    });
+    expect(result.current.content).toEqual({
+      ...generated,
+      directorNotes: 'Edit made during generation',
+    });
+    expect(result.current.revision).toBe(4);
+  });
+
+  it('flushes dirty content before applying an import', async () => {
+    const dirty = { ...board.content, directorNotes: 'Preserve this direction.' };
+    const imported = { ...dirty, name: 'Imported scene' };
+    const fetchMock = jest.fn()
+      .mockResolvedValueOnce(jsonResponse({ preview: {
+        diff: { added: 1, removed: 0, invalidated: 0 },
+        fingerprint: 'fingerprint-v2',
+        sourceChanged: true,
+      } }))
+      .mockResolvedValueOnce(jsonResponse({ storyboard: { ...board, revision: 3, content: dirty } }))
+      .mockResolvedValueOnce(jsonResponse({ storyboard: { ...board, revision: 4, content: imported } }));
+    Object.defineProperty(globalThis, 'fetch', { configurable: true, value: fetchMock });
+    const { result } = renderHook(() => useStoryboardEditorController(board, 'user-1'));
+
+    await act(async () => result.current.previewImport('55555555-5555-4555-8555-555555555555'));
+    act(() => result.current.change(dirty));
+    await act(async () => result.current.applyImport());
+
+    expect(fetchMock.mock.calls[1]?.[0]).toBe(`/api/storyboards/${board.id}`);
+    expect(JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body))).toMatchObject({
+      mode: 'apply',
+      expectedRevision: 3,
+    });
+    expect(result.current.content).toEqual(imported);
+    expect(result.current.revision).toBe(4);
+  });
+
+  it.each([
+    ['export', async (controller: ReturnType<typeof useStoryboardEditorController>) => controller.exportHtml()],
+    ['full preview', async (controller: ReturnType<typeof useStoryboardEditorController>) => controller.openPreview()],
+  ])('flushes dirty content before opening %s', async (kind, runAction) => {
+    const dirty = { ...board.content, directorNotes: `Dirty before ${kind}` };
+    const fetchMock = jest.fn()
+      .mockResolvedValueOnce(jsonResponse({ storyboard: { ...board, revision: 3, content: dirty } }))
+      .mockResolvedValueOnce(jsonResponse({}));
+    Object.defineProperty(globalThis, 'fetch', { configurable: true, value: fetchMock });
+    const { result } = renderHook(() => useStoryboardEditorController(board, 'user-1'));
+
+    act(() => result.current.change(dirty));
+    await act(async () => runAction(result.current));
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(`/api/storyboards/${board.id}`);
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({ revision: 2, content: dirty });
+    if (kind === 'export') {
+      expect(fetchMock.mock.calls[1]?.[0]).toBe(`/api/storyboards/${board.id}/export`);
+      expect(saveBlob).toHaveBeenCalled();
+    } else {
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(result.current.previewOpen).toBe(true);
+    }
+  });
+
   it('uploads a character portrait as multipart and adopts the CAS-saved revision without a duplicate autosave', async () => {
     const uploaded = {
       ...board.content,
@@ -360,5 +476,54 @@ describe('useStoryboardEditorController', () => {
     expect(result.current.revision).toBe(3);
     expect(result.current.referenceUploadError).toBe(warning);
     expect(result.current.message).toBe(warning);
+  });
+
+  it('flushes dirty content before uploading a shot backdrop and adopts server media metadata', async () => {
+    const backdropBoard: StoryboardRow = {
+      ...board,
+      content: {
+        ...board.content,
+        shots: [{
+          id: 'door', sourceRowId: null, scene: 'Door', speaker: 'Visitor', dialogue: 'Hello',
+          durationSeconds: 3, cameraMovement: 'static', effects: [], branches: [],
+          artwork: { path: 'private/old-art.png', mimeType: 'image/png' },
+        }],
+      },
+    };
+    const dirty = { ...backdropBoard.content, directorNotes: 'Use the uploaded room.' };
+    const uploaded = {
+      ...dirty,
+      shots: [{
+        ...dirty.shots[0],
+        artwork: undefined,
+        backdrop: {
+          path: 'private/uploaded-room.webp', mimeType: 'image/webp' as const,
+          width: 1920, height: 1080,
+        },
+      }],
+    };
+    const fetchMock = jest.fn()
+      .mockResolvedValueOnce(jsonResponse({ storyboard: { ...backdropBoard, revision: 3, content: dirty } }))
+      .mockResolvedValueOnce(jsonResponse({ storyboard: { ...backdropBoard, revision: 4, content: uploaded } }));
+    Object.defineProperty(globalThis, 'fetch', { configurable: true, value: fetchMock });
+    const { result } = renderHook(() => useStoryboardEditorController(backdropBoard, 'user-1'));
+    const file = new File(['room'], 'room.webp', { type: 'image/webp' });
+
+    act(() => result.current.change(dirty));
+    await act(async () => result.current.uploadShotBackdrop('door', file));
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(`/api/storyboards/${board.id}`);
+    expect(fetchMock.mock.calls[1]?.[0]).toBe(
+      `/api/storyboards/${board.id}/shots/door/backdrop`,
+    );
+    const body = fetchMock.mock.calls[1]?.[1]?.body as FormData;
+    expect(body.get('revision')).toBe('3');
+    expect(body.get('file')).toBe(file);
+    expect(result.current.content.directorNotes).toBe('Use the uploaded room.');
+    expect(result.current.content.shots[0]).toMatchObject({
+      artwork: undefined,
+      backdrop: { path: 'private/uploaded-room.webp', width: 1920, height: 1080 },
+    });
+    expect(result.current.revision).toBe(4);
   });
 });

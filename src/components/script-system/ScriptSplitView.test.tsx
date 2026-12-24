@@ -154,6 +154,7 @@ describe('ScriptSplitView plot selection', () => {
   it('renders only the entry plot rows in Dialogue and all plot nodes in Flow Chart', () => {
     const dialogueMarkup = renderToStaticMarkup(
       <ScriptSplitView
+        userId="current-user"
         libraryId="lib"
         rows={rows}
         scriptColumns={{ typeKey: 'type', nameKey: 'name', contentKey: 'content' }}
@@ -178,6 +179,7 @@ describe('ScriptSplitView plot selection', () => {
     mockSearchParams = new URLSearchParams('view=flow');
     const flowMarkup = renderToStaticMarkup(
       <ScriptSplitView
+        userId="current-user"
         libraryId="lib"
         rows={rows}
         scriptColumns={{ typeKey: 'type', nameKey: 'name', contentKey: 'content' }}
@@ -201,6 +203,7 @@ describe('ScriptSplitView plot selection', () => {
   it('projects content-bearing scene rows through the production conversation model', () => {
     const markup = renderToStaticMarkup(
       <ScriptSplitView
+        userId="current-user"
         libraryId="lib"
         rows={[
           {
@@ -234,6 +237,7 @@ describe('ScriptSplitView plot selection', () => {
 
   it('prefers the persisted plot graph over row-derived branch edges', () => {
     const props = {
+      userId: 'current-user',
       libraryId: 'lib',
       rows,
       scriptColumns: { typeKey: 'type', nameKey: 'name', contentKey: 'content' },
@@ -292,6 +296,7 @@ describe('ScriptSplitView plot selection', () => {
     ];
     const markup = renderToStaticMarkup(
       <ScriptSplitView
+        userId="current-user"
         libraryId="lib"
         rows={choiceRows}
         scriptColumns={{
@@ -323,6 +328,7 @@ describe('ScriptSplitView plot selection', () => {
   it('shows choices when the selected node contains only a filtered Speaker row', () => {
     const markup = renderToStaticMarkup(
       <ScriptSplitView
+        userId="current-user"
         libraryId="lib"
         rows={[{
           id: 'speaker-choice',
@@ -354,6 +360,7 @@ describe('ScriptSplitView plot selection', () => {
     mockSearchParams = new URLSearchParams('view=flow');
     const markup = renderToStaticMarkup(
       <ScriptSplitView
+        userId="current-user"
         libraryId="lib"
         libraryName="Midnight Guest Room"
         rows={rows}
@@ -384,6 +391,7 @@ describe('ScriptSplitView plot selection', () => {
     mockSearchParams = new URLSearchParams('view=flow');
     const markup = renderToStaticMarkup(
       <ScriptSplitView
+        userId="current-user"
         projectId="project-1"
         libraryId="lib"
         rows={rows}
@@ -404,11 +412,10 @@ describe('ScriptSplitView plot selection', () => {
 });
 
 describe('Script workspace views', () => {
-  const workspace = (userId?: string) => {
-    const currentUserProps = userId ? { userId } : {};
+  const workspace = (userId = 'current-user') => {
     return (
     <ScriptSplitView
-      {...currentUserProps}
+      userId={userId}
       projectId="project-1"
       libraryId="lib"
       libraryName="Midnight Guest Room"
@@ -553,11 +560,51 @@ describe('Script workspace views', () => {
       content: { ...storyboard.content, name: 'Recovered current-user edit' },
       savedAt: '2026-12-25T00:01:00.000Z',
     }));
+    window.localStorage.setItem('keco.storyboard.draft.v1:storyboard-creator:board-1', JSON.stringify({
+      storyboardId: 'board-1',
+      userId: 'storyboard-creator',
+      baseRevision: 1,
+      content: { ...storyboard.content, name: 'Wrong creator draft' },
+      savedAt: '2026-12-25T00:02:00.000Z',
+    }));
     mockSearchParams = new URLSearchParams('view=board');
 
     render(workspace('current-user'));
 
     expect(screen.getByRole('alert').textContent).toContain('newer browser recovery draft');
+    fireEvent.click(screen.getByRole('button', { name: 'Restore draft' }));
+    expect(screen.getByRole('heading', { name: 'Recovered current-user edit' })).toBeTruthy();
+    expect(screen.queryByText('Wrong creator draft')).toBeNull();
+  });
+
+  it('waits for a current authenticated user instead of falling back to the Storyboard creator', () => {
+    const storyboard = {
+      id: 'board-1', project_id: 'project-1', folder_id: null,
+      name: 'Collaborator board', source_script_library_id: 'lib',
+      source_version: '1', source_fingerprint: 'script-v1', revision: 1,
+      created_by: 'storyboard-creator', created_at: '2026-12-25T00:00:00.000Z',
+      updated_at: '2026-12-25T00:00:00.000Z',
+      content: {
+        version: 1 as const, name: 'Collaborator board', directorNotes: '', dialogue: [],
+        characters: [], shots: [], source: null,
+      },
+    };
+    useScriptStoryboard.mockReturnValue({
+      storyboard, loading: false, creating: false, error: null,
+      retry: retryStoryboard, refresh: refreshStoryboard,
+    });
+    window.localStorage.setItem('keco.storyboard.draft.v1:storyboard-creator:board-1', JSON.stringify({
+      storyboardId: 'board-1', userId: 'storyboard-creator', baseRevision: 1,
+      content: { ...storyboard.content, name: 'Creator-only recovery' },
+      savedAt: '2026-12-25T00:02:00.000Z',
+    }));
+    mockSearchParams = new URLSearchParams('view=board');
+
+    render(workspace(''));
+
+    expect(screen.getByRole('status').textContent).toContain('Loading current user');
+    expect(screen.queryByText(/newer browser recovery draft/i)).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Creator-only recovery' })).toBeNull();
   });
 
   it('replaces the route with the canonical selected-view URL', async () => {
@@ -618,6 +665,7 @@ describe('Script workspace views', () => {
     try {
       render(
         <ScriptSplitView
+          userId="current-user"
           projectId="project-1"
           libraryId="lib"
           rows={[{
