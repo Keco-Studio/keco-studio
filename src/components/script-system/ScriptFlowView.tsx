@@ -4,6 +4,7 @@ import { useMemo } from 'react';
 import type { FlowGraph } from '@/lib/script-system/buildScriptFlowGraph';
 import {
   analyzeFlow,
+  commandTokens,
   flowText,
   optionIndexes,
   type FlowRow,
@@ -60,19 +61,24 @@ export function projectFlowNodePresentations(
     const choice = nodeRows.find((row) => optionIndexes(row).some((index) => (
       flowText(row.values[`Option${index}`]).trim()
     )));
+    const hasEndCommand = nodeRows.some((row) => commandTokens(row.values.Commands)
+      .some((token) => /^End$/i.test(token)));
     const hasScene = nodeRows.some((row) => flowText(row.values.Type).trim() === '4');
     const hasOptionIncoming = (incoming.get(node.id) ?? []).some((edge) => Boolean(edge.optionText));
-    const kind: FlowNodePresentation['kind'] = nodeIndex === 0
-      ? 'start'
-      : !(outgoing.get(node.id)?.length)
+    const isEntry = nodeIndex === 0;
+    const kind: FlowNodePresentation['kind'] = choice
+      ? 'choice'
+      : hasEndCommand
         ? 'end'
-        : choice
-          ? 'choice'
-          : hasScene
-            ? 'scene'
-            : hasOptionIncoming
-              ? 'result'
-              : 'story';
+        : hasScene
+          ? 'scene'
+          : hasOptionIncoming
+            ? 'result'
+            : isEntry
+              ? 'start'
+              : !(outgoing.get(node.id)?.length)
+                ? 'end'
+                : 'story';
     const summary = choice
       ? optionIndexes(choice)
         .map((index) => flowText(choice.values[`Option${index}`]).trim())
@@ -84,9 +90,13 @@ export function projectFlowNodePresentations(
       && diagnostic.code === 'MISSING_TARGET'
     )) ? 'missing-target' as const : undefined;
 
+    const kindLabel = kind === 'start' ? 'Start' : kind === 'end'
+      ? 'End'
+      : `${kind[0].toUpperCase()}${kind.slice(1)}`;
+
     return [node.id, {
       kind,
-      eyebrow: kind === 'start' ? 'Start' : kind === 'end' ? 'End' : `${kind[0].toUpperCase()}${kind.slice(1)}`,
+      eyebrow: isEntry && kind !== 'start' ? `Start · ${kindLabel}` : kindLabel,
       summary,
       sourceRowId: source?.id,
       ...(warning ? { warning } : {}),

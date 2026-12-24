@@ -63,6 +63,7 @@ export function InlineFlowChart({
 }: InlineFlowChartProps) {
   const endpoint = `/api/script-flow/${projectId}/${libraryId}`;
   const [data, setData] = useState<Snapshot>();
+  const editable = Boolean(data?.canEdit && !data.diagnostics.length);
   const [armed, setArmed] = useState<FlowOutlet>();
   const [selected, setSelected] = useState<FlowOutlet>();
   const [targets, setTargets] = useState<string[]>([]);
@@ -133,7 +134,7 @@ export function InlineFlowChart({
     return fragment;
   }
   async function place(fragment: ScriptReuseSnapshot) {
-    if (!data?.canEdit || locked.current) return;
+    if (!data || !editable || locked.current) return;
     locked.current = true;
     setBusy(true);
     try {
@@ -166,7 +167,7 @@ export function InlineFlowChart({
   }
   async function duplicateWhole() {
     setMenu(null);
-    if (!data || locked.current) return;
+    if (!data || !editable || locked.current) return;
     const name = window.prompt('New Script name');
     if (!name?.trim()) return;
     locked.current = true;
@@ -382,7 +383,6 @@ export function InlineFlowChart({
       undoIds.current.pop();cancel();await onSaved();await load();setMessage('Flow edit undone');
     }catch(e){setMessage((e as Error).message);}finally{locked.current=false;setBusy(false);}
   }
-  const editable = data?.canEdit && !data.diagnostics.length;
   const currentNode = chart.graph.nodes.find((n) => n.id === properties);
   return (
     <div
@@ -517,7 +517,7 @@ export function InlineFlowChart({
                 >
                   Edit source dialogue
                 </button> : null}
-                {data?.canEdit ? <button
+                {editable ? <button
                   role="menuitem"
                   disabled={busy}
                   onClick={() => void duplicateWhole()}
@@ -530,7 +530,7 @@ export function InlineFlowChart({
                 >
                   Copy selected nodes
                 </button> : null}
-                {data?.canEdit ? <button
+                {editable ? <button
                   role="menuitem"
                   disabled={!buffer.current || busy}
                   onClick={() => {
@@ -540,14 +540,14 @@ export function InlineFlowChart({
                 >
                   Paste nodes
                 </button> : null}
-                {data?.canEdit ? <button
+                {editable ? <button
                   role="menuitem"
                   disabled={busy}
                   onClick={() => void menuCopy(menu.id, true)}
                 >
                   Duplicate nodes
                 </button> : null}
-                {data?.canEdit && onInsertDialogue && (
+                {editable && onInsertDialogue && (
                   <button role="menuitem" onClick={() => setAdding((v) => !v)}>
                     Add dialogue after this node…
                   </button>

@@ -103,3 +103,110 @@ No Task 8 code concern remains. The only verification caveat is the expected env
 - Updated `src/components/script-system/ScriptDialogueView.module.css`
 - Updated `src/components/script-system/ScriptDialogueView.test.tsx`
 - Updated `tests/unit/script-system/script-split-wiring.test.ts`
+
+## Fix round 1 — semantic cards and diagnostic mutation guards
+
+### Root cause
+
+1. `projectFlowNodePresentations` classified the first graph node as `start` and any node without outgoing graph edges as `end` before examining production rows. That made graph ordering and resolved topology override authoritative choice rows, option-result edges, and `Commands: End`. The existing production model already exposes the required semantic primitives through `optionIndexes` and `commandTokens`; presentation was applying them too late.
+2. Adding source-dialogue navigation widened context-menu availability from `editable` to `editable || onFocusDialogue`, but persistence actions inside that menu and the `place()` mutation path still checked only `data.canEdit`. A diagnostic snapshot therefore reopened Duplicate Script, Paste, and Duplicate nodes, and native paste could reach the POST endpoint. The original invariant is `canEdit && diagnostics.length === 0`; it needed to remain authoritative at both the UI and function boundaries.
+
+The fix keeps semantic row kinds ahead of topology fallback, uses node position only as the explicit entry cue, renders a semantic entry as `Start · <kind>`, and recognizes exact `End` command tokens. `InlineFlowChart` now computes one diagnostic-aware `editable` predicate before its mutation functions, guards `place()` and Duplicate Script with it, and uses it for persistence-changing menu actions. Copy and Edit source dialogue remain available because they do not mutate flow persistence.
+
+### RED
+
+Focused command after correcting a jsdom-only `TextEncoder` fixture prerequisite, before any production change:
+
+```bash
+npm run test:unit -- --runInBand src/components/script-system/ScriptFlowView.test.tsx
+```
+
+Result:
+
+```text
+FAIL src/components/script-system/ScriptFlowView.test.tsx
+Test Suites: 1 failed, 1 total
+Tests:       5 failed, 7 passed, 12 total
+```
+
+The five expected failures were:
+
+- first-node unresolved choice received `kind: start` instead of `kind: choice` and `Start · Choice`;
+- terminal option destination received `kind: end` instead of `kind: result`;
+- an entry row containing `Score +1; End` received `kind: start` instead of `kind: end`;
+- Duplicate Script remained visible while diagnostics disabled editing;
+- native paste called `beforeOpen`, proving it entered the mutation path despite diagnostics.
+
+After fixing only semantic projection, the same command showed the intended incremental state:
+
+```text
+Test Suites: 1 failed, 1 total
+Tests:       2 failed, 10 passed, 12 total
+```
+
+Only the mutation-menu and native-paste authorization tests remained RED.
+
+### GREEN
+
+Focused command:
+
+```bash
+npm run test:unit -- --runInBand src/components/script-system/ScriptFlowView.test.tsx
+```
+
+Result:
+
+```text
+Test Suites: 1 passed, 1 total
+Tests:       12 passed, 12 total
+Snapshots:   0 total
+```
+
+Task 8 Flow and branch coverage:
+
+```bash
+npm run test:unit -- --runInBand src/components/script-system/ScriptFlowView.test.tsx src/components/script-system/FlowChartPanel.test.tsx src/components/script-system/ScriptSplitView.test.tsx tests/unit/api/script-flow-editing.test.ts tests/unit/database/script-flow-editing.behavior.test.ts tests/unit/database/script-flow-regeneration.behavior.test.ts
+```
+
+Result:
+
+```text
+Test Suites: 2 skipped, 4 passed, 4 of 6 total
+Tests:       8 skipped, 47 passed, 55 total
+Snapshots:   0 total
+```
+
+Boundary coverage:
+
+```bash
+npm run test:unit -- --runInBand tests/unit/script-system/storyboard-separation.test.ts tests/unit/script-system/demo-workspace-boundary.test.ts
+```
+
+Result: 2 suites passed, 6 tests passed, 0 failed.
+
+Full repository regression:
+
+```bash
+npm run test:unit -- --runInBand
+```
+
+Result:
+
+```text
+Test Suites: 38 skipped, 904 passed, 904 of 942 total
+Tests:       333 skipped, 6203 passed, 6536 total
+Snapshots:   0 total
+```
+
+Static verification:
+
+```bash
+npm run typecheck
+npx eslint src/components/script-system/ScriptFlowView.tsx src/components/script-system/ScriptFlowView.test.tsx src/components/script-system/InlineFlowChart.tsx
+npm run lint
+git diff --check
+```
+
+Results: typecheck passed with no diagnostics; scoped ESLint passed with no findings; repository lint exited 0 with 0 errors and the unchanged 463-warning baseline; diff whitespace validation passed.
+
+No fix-round concern remains. The two database behavior suites remain environment-skipped, and no production topology, persistence payload, endpoint, fingerprint, copy/paste semantics, or branch-generation logic changed.

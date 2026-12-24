@@ -1,10 +1,12 @@
 /** @jest-environment jsdom */
 
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { TextEncoder } from 'node:util';
 import type { FlowGraph } from '@/lib/script-system/buildScriptFlowGraph';
+import { copyRows } from '@/lib/script-system/flow-editing/clipboard';
 import type { FlowRow } from '@/lib/script-system/flow-editing/model';
-import { ScriptFlowView } from './ScriptFlowView';
+import { projectFlowNodePresentations, ScriptFlowView } from './ScriptFlowView';
 
 const graph: FlowGraph = {
   nodes: [
@@ -53,6 +55,7 @@ const snapshot = {
 };
 
 const originalFetch = globalThis.fetch;
+const originalTextEncoder = globalThis.TextEncoder;
 
 function response(body: unknown): Response {
   return {
@@ -81,6 +84,11 @@ function renderView(overrides: Partial<React.ComponentProps<typeof ScriptFlowVie
 
 beforeEach(() => {
   window.localStorage.clear();
+  Object.defineProperty(globalThis, 'TextEncoder', {
+    configurable: true,
+    writable: true,
+    value: TextEncoder,
+  });
   Object.defineProperty(globalThis, 'fetch', {
     configurable: true,
     writable: true,
@@ -90,6 +98,11 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  Object.defineProperty(globalThis, 'TextEncoder', {
+    configurable: true,
+    writable: true,
+    value: originalTextEncoder,
+  });
   Object.defineProperty(globalThis, 'fetch', {
     configurable: true,
     writable: true,
@@ -98,6 +111,58 @@ afterEach(() => {
 });
 
 describe('ScriptFlowView', () => {
+  it('keeps a first-node choice semantic while marking it as the entry', () => {
+    const entryChoiceGraph: FlowGraph = {
+      nodes: [{ id: 'EntryChoice', label: 'Choose', rowIndex: 0, rowIndexes: [0] }],
+      edges: [],
+    };
+    const entryChoiceRows: FlowRow[] = [{
+      id: 'entry-choice',
+      values: { Type: '2', Content: 'Choose now', Option0: 'Wait', Option0_Next: 'Missing' },
+    }];
+
+    expect(projectFlowNodePresentations(entryChoiceGraph, entryChoiceRows).EntryChoice)
+      .toEqual(expect.objectContaining({
+        kind: 'choice',
+        eyebrow: 'Start · Choice',
+        warning: 'missing-target',
+      }));
+  });
+
+  it('keeps a terminal option destination as a result instead of inferring End', () => {
+    const terminalResultGraph: FlowGraph = {
+      nodes: [
+        { id: 'Entry', label: 'Choose', rowIndex: 0, rowIndexes: [0] },
+        { id: 'Result', label: 'Outcome', rowIndex: 1, rowIndexes: [1] },
+      ],
+      edges: [{ from: 'Entry', to: 'Result', optionIndex: 0, optionText: 'Continue' }],
+    };
+    const terminalResultRows: FlowRow[] = [
+      { id: 'entry', values: { Option0: 'Continue', Option0_Next: 'Outcome' } },
+      { id: 'result', values: { Label: 'Outcome', Content: 'The consequence lands.' } },
+    ];
+
+    expect(projectFlowNodePresentations(terminalResultGraph, terminalResultRows).Result.kind)
+      .toBe('result');
+  });
+
+  it('recognizes an authoritative End command before topology fallback', () => {
+    const explicitEndGraph: FlowGraph = {
+      nodes: [
+        { id: 'ExplicitEnd', label: 'Stop', rowIndex: 0, rowIndexes: [0] },
+        { id: 'TopologyOnly', label: 'Unreachable', rowIndex: 1, rowIndexes: [1] },
+      ],
+      edges: [{ from: 'ExplicitEnd', to: 'TopologyOnly' }],
+    };
+    const explicitEndRows: FlowRow[] = [
+      { id: 'explicit-end', values: { Content: 'Stop here.', Commands: 'Score +1; End' } },
+      { id: 'topology-only', values: { Content: 'Should not define the first card.' } },
+    ];
+
+    expect(projectFlowNodePresentations(explicitEndGraph, explicitEndRows).ExplicitEnd.kind)
+      .toBe('end');
+  });
+
   it('projects production rows into scene, story, choice, result, start, and end cards', () => {
     renderView({ projectId: undefined });
 
@@ -197,6 +262,51 @@ describe('ScriptFlowView', () => {
     expect(beforeOpen).toHaveBeenCalledTimes(1);
     expect(beforeOpen.mock.invocationCallOrder[0])
       .toBeLessThan(onFocusDialogue.mock.invocationCallOrder[0]);
+  });
+
+  it('keeps source navigation but hides mutation actions when diagnostics disable editing', async () => {
+    renderView({ selectedNodeId: 'Choice' });
+    await screen.findByText('1 flow issue');
+
+    fireEvent.contextMenu(document.querySelector('[data-flow-node-id="Choice"]')!, {
+      clientX: 24,
+      clientY: 32,
+    });
+
+    expect(await screen.findByRole('menuitem', { name: 'Edit source dialogue' })).toBeTruthy();
+    expect(screen.queryByRole('menuitem', { name: 'Node properties' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: 'Duplicate Script…' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: 'Paste nodes' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: 'Duplicate nodes' })).toBeNull();
+  });
+
+  it('blocks native paste mutations when diagnostics disable editing', async () => {
+    const beforeOpen = jest.fn(async () => true);
+    const fetchMock = globalThis.fetch as jest.MockedFunction<typeof fetch>;
+    renderView({ beforeOpen });
+    await screen.findByText('1 flow issue');
+    const fragment = copyRows(
+      'project-1',
+      'script-1',
+      [{ id: 'copy-row', values: { Type: '1', Content: 'Copy me' } }],
+      ['copy-row'],
+    );
+    const surface = screen.getByRole('status').closest<HTMLElement>('[tabindex="0"]');
+    expect(surface).not.toBeNull();
+
+    await act(async () => {
+      fireEvent.paste(surface!, {
+        clipboardData: {
+          getData: (type: string) => type === 'application/x-keco-script'
+            ? JSON.stringify(fragment)
+            : '',
+        },
+      });
+      await Promise.resolve();
+    });
+
+    expect(beforeOpen).not.toHaveBeenCalled();
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0);
   });
 
   it('keeps preview graphs read-only instead of opening persisted editor actions', () => {
