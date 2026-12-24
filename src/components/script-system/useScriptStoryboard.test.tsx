@@ -201,4 +201,70 @@ describe('useScriptStoryboard', () => {
     expect(result.current.error).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
+
+  it('does not retry a failed creation when the board view is revisited', async () => {
+    const recovered = storyboard();
+    let getCount = 0;
+    const fetchMock = jest.fn((_: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        return Promise.resolve(response({ error: 'Creation unavailable' }, 503));
+      }
+      getCount += 1;
+      return Promise.resolve(response({
+        storyboards: getCount === 1 ? [] : [recovered],
+      }));
+    });
+    Object.defineProperty(globalThis, 'fetch', {
+      configurable: true,
+      writable: true,
+      value: fetchMock,
+    });
+    const input = {
+      projectId: PROJECT_ID,
+      libraryId: LIBRARY_ID,
+      libraryName: 'Quest',
+    };
+    const { result, rerender } = renderHook(
+      ({ enabled }) => useScriptStoryboard({ ...input, enabled }),
+      { initialProps: { enabled: true } },
+    );
+
+    await waitFor(() => expect(result.current.error).toBe('Creation unavailable'));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    rerender({ enabled: false });
+    expect(result.current.error).toBe('Creation unavailable');
+    rerender({ enabled: true });
+    await act(async () => Promise.resolve());
+    expect(result.current.error).toBe('Creation unavailable');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    act(() => result.current.retry());
+    await waitFor(() => expect(result.current.storyboard?.id).toBe(recovered.id));
+    expect(result.current.error).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('allows an explicit refresh to clear and retry a stable error', async () => {
+    const recovered = storyboard();
+    const fetchMock = jest.fn()
+      .mockRejectedValueOnce(new Error('Network unavailable'))
+      .mockResolvedValueOnce(response({ storyboards: [recovered] }));
+    Object.defineProperty(globalThis, 'fetch', {
+      configurable: true,
+      writable: true,
+      value: fetchMock,
+    });
+    const { result } = renderHook(() => useScriptStoryboard({
+      projectId: PROJECT_ID,
+      libraryId: LIBRARY_ID,
+      libraryName: 'Quest',
+      enabled: true,
+    }));
+
+    await waitFor(() => expect(result.current.error).toBe('Network unavailable'));
+    act(() => result.current.refresh());
+    await waitFor(() => expect(result.current.storyboard?.id).toBe(recovered.id));
+    expect(result.current.error).toBeNull();
+  });
 });

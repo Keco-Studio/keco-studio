@@ -6,6 +6,7 @@ import {
   getUserProjectRole,
 } from '@/lib/services/authorizationService';
 import {
+  createScriptStoryboard,
   createStoryboard,
   listStoryboards,
   StoryboardPermissionError,
@@ -92,12 +93,27 @@ export const POST = withAuth(async function POST(
           name: input.name,
         }
       : undefined;
+    if (content && input.scriptLibraryId) {
+      const result = await createScriptStoryboard(supabase, {
+        projectId: input.projectId,
+        folderId: input.folderId,
+        name: input.name,
+        scriptLibraryId: input.scriptLibraryId,
+        content,
+      });
+      return NextResponse.json(
+        {
+          storyboard: result.storyboard,
+          ...(result.reused ? { reused: true } : {}),
+        },
+        { status: result.reused ? 200 : 201 },
+      );
+    }
     const storyboard = await createStoryboard(supabase, {
       projectId: input.projectId,
       folderId: input.folderId,
       name: input.name,
       createdBy: user.id,
-      ...(content ? { content } : {}),
     });
     return NextResponse.json({ storyboard }, { status: 201 });
   } catch (error) {

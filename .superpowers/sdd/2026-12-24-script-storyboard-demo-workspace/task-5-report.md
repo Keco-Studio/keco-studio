@@ -98,3 +98,47 @@ All five failures are pre-existing future-task boundary expectations: missing `S
 - Confirmed two Strict Mode consumers share one POST.
 - Confirmed server reuse bypasses source reading, snapshot building, and creation.
 - Confirmed Dialogue and Flow render without Storyboard requests and do not expose board errors.
+
+## Fix round 1: stable errors and cross-process creation idempotency
+
+### Review findings
+
+- Disabling the hook cleared its error, so returning to the board view silently retried a failed POST.
+- Route-level list-then-create and the client in-flight map could not prevent duplicate Storyboards across concurrent server processes.
+
+### RED evidence
+
+The focused pre-fix command failed in the intended contracts:
+
+```text
+npm run test:unit -- --runInBand \
+  src/components/script-system/useScriptStoryboard.test.tsx \
+  tests/unit/api/storyboards-route.test.ts \
+  tests/unit/database/script-storyboard-idempotency-migration.test.ts \
+  tests/unit/database/storyboards.behavior.test.ts
+
+FAIL useScriptStoryboard.test.tsx
+Expected the creation error after disable; received null.
+
+FAIL storyboards-route.test.ts
+Concurrent linked creates both returned HTTP 201.
+
+FAIL script-storyboard-idempotency-migration.test.ts
+The atomic migration did not exist.
+```
+
+### Implementation
+
+- The hook preserves a same-resource error while disabled and refuses to fetch when re-enabled until `retry()` or `refresh()` explicitly clears the error and advances the request version. Resource identity changes still clear stale state.
+- Added `createScriptStoryboard` to validate content through `parseStoryboardContent` and invoke one atomic database RPC.
+- Added forward migration `20261225110000_script_storyboard_idempotency.sql`. The RPC authenticates a project writer, validates the Script-linked aggregate, takes a transaction advisory lock keyed by project and Script library, rechecks the latest matching row, and either returns it or inserts exactly one row before releasing the transaction.
+- The route retains its permission check, fast existing-row response, and source flow/snapshot construction. Concurrent misses converge in the RPC and map to HTTP 201 for the creator and HTTP 200 for the waiter.
+- No Storyboard table/index/constraint change was introduced, and existing duplicate rows are neither deleted nor rewritten.
+
+### Tests
+
+- Added a failed-POST transition regression covering enabled → disabled → enabled and explicit retry.
+- Added an explicit refresh recovery regression.
+- Added parallel route status mapping coverage.
+- Added migration assertions for lock-before-recheck-before-insert ordering, fixed search path, writer authority, grants, and absence of uniqueness/table alterations.
+- Added a live database behavior test that invokes the service concurrently and expects one ID, one created result, one reused result, and one stored matching row. This test remains protected by the existing local-RLS environment gate.

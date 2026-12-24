@@ -93,31 +93,41 @@ export function useScriptStoryboard({
   const [error, setError] = useState<string | null>(null);
   const [requestVersion, setRequestVersion] = useState(0);
   const identityRef = useRef<string | null>(null);
+  const errorRef = useRef<string | null>(null);
+  errorRef.current = error;
 
   const retry = useCallback(() => {
     setError(null);
     setRequestVersion((value) => value + 1);
   }, []);
   const refresh = useCallback(() => {
+    setError(null);
     setRequestVersion((value) => value + 1);
   }, []);
 
   useEffect(() => {
     const identity = projectId ? `${projectId}:${libraryId}` : null;
+    const identityChanged = identityRef.current !== identity;
     if (!enabled || !projectId) {
-      identityRef.current = identity;
+      if (identityChanged) {
+        identityRef.current = identity;
+        setError(null);
+      }
       setStoryboard(null);
       setLoading(false);
       setCreating(false);
-      setError(null);
       return;
     }
 
     let active = true;
-    if (identityRef.current !== identity) {
+    if (identityChanged) {
       identityRef.current = identity;
       setStoryboard(null);
       setError(null);
+    } else if (errorRef.current) {
+      setLoading(false);
+      setCreating(false);
+      return;
     }
     setLoading(true);
     setCreating(false);

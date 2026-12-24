@@ -2,6 +2,7 @@ import { NextRequest } from 'next/server';
 
 const listStoryboards = jest.fn();
 const createStoryboard = jest.fn();
+const createScriptStoryboard = jest.fn();
 const getStoryboard = jest.fn();
 const saveStoryboard = jest.fn();
 const updateStoryboardMetadata = jest.fn();
@@ -47,6 +48,7 @@ jest.mock('@/lib/storyboard-system/storyboardService', () => ({
   StoryboardNotFoundError,
   listStoryboards: (...args: unknown[]) => listStoryboards(...args),
   createStoryboard: (...args: unknown[]) => createStoryboard(...args),
+  createScriptStoryboard: (...args: unknown[]) => createScriptStoryboard(...args),
   getStoryboard: (...args: unknown[]) => getStoryboard(...args),
   saveStoryboard: (...args: unknown[]) => saveStoryboard(...args),
   updateStoryboardMetadata: (...args: unknown[]) =>
@@ -100,6 +102,7 @@ describe('Storyboard file API', () => {
     for (const mock of [
       listStoryboards,
       createStoryboard,
+      createScriptStoryboard,
       getStoryboard,
       saveStoryboard,
       updateStoryboardMetadata,
@@ -117,6 +120,7 @@ describe('Storyboard file API', () => {
     buildStoryboardSourceSnapshot.mockReset().mockReturnValue({ ...row.content, name: 'Current Script shots' });
     listStoryboards.mockResolvedValue([row]);
     createStoryboard.mockResolvedValue(row);
+    createScriptStoryboard.mockResolvedValue({ storyboard: row, reused: false });
     getStoryboard.mockResolvedValue(row);
     saveStoryboard.mockResolvedValue({ ...row, revision: 2 });
     updateStoryboardMetadata.mockResolvedValue({ ...row, revision: 2 });
@@ -191,10 +195,14 @@ describe('Storyboard file API', () => {
       projectId: PROJECT_ID,
       libraryId: scriptLibraryId,
     });
-    expect(createStoryboard).toHaveBeenCalledWith(mockSupabase, expect.objectContaining({
+    expect(createScriptStoryboard).toHaveBeenCalledWith(mockSupabase, expect.objectContaining({
+      projectId: PROJECT_ID,
+      folderId: null,
       name: 'Imported opening',
       content: expect.objectContaining({ name: 'Imported opening' }),
+      scriptLibraryId,
     }));
+    expect(createStoryboard).not.toHaveBeenCalled();
   });
 
   it('returns the latest Storyboard already linked to the Script without creating', async () => {
@@ -237,6 +245,41 @@ describe('Storyboard file API', () => {
     await expect(response.json()).resolves.toEqual({ storyboard: newer, reused: true });
     expect(readScriptFlow).not.toHaveBeenCalled();
     expect(buildStoryboardSourceSnapshot).not.toHaveBeenCalled();
+    expect(createStoryboard).not.toHaveBeenCalled();
+    expect(createScriptStoryboard).not.toHaveBeenCalled();
+  });
+
+  it('maps concurrent atomic create results to HTTP 201 and HTTP 200', async () => {
+    const scriptLibraryId = '44444444-4444-4444-8444-444444444444';
+    const linked = { ...row, source_script_library_id: scriptLibraryId };
+    listStoryboards.mockResolvedValue([]);
+    createScriptStoryboard
+      .mockResolvedValueOnce({ storyboard: linked, reused: false })
+      .mockResolvedValueOnce({ storyboard: linked, reused: true });
+    const request = () => POST(
+      new NextRequest('https://example.test/api/storyboards', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          projectId: PROJECT_ID,
+          folderId: null,
+          name: 'Imported opening',
+          scriptLibraryId,
+        }),
+      }),
+      undefined as never,
+    );
+
+    const responses = await Promise.all([request(), request()]);
+
+    expect(responses.map((response) => response.status).sort()).toEqual([200, 201]);
+    await expect(responses[0].json()).resolves.toEqual(expect.objectContaining({
+      storyboard: linked,
+    }));
+    await expect(responses[1].json()).resolves.toEqual(expect.objectContaining({
+      storyboard: linked,
+    }));
+    expect(createScriptStoryboard).toHaveBeenCalledTimes(2);
     expect(createStoryboard).not.toHaveBeenCalled();
   });
 
