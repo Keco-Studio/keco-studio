@@ -24,6 +24,7 @@ import {
   type ScriptSidebarTarget,
 } from './useScriptSidebarActions';
 import { DeleteConfirmDialog } from '@/components/layout/components/DeleteConfirmDialog';
+import { ScriptCreateDialog } from './ScriptCreateDialog';
 import styles from './ScriptSidebar.module.css';
 
 export type ScriptSidebarProps = {
@@ -95,6 +96,7 @@ export function ScriptSidebar({ projectId }: ScriptSidebarProps) {
     useSidebarFoldersLibraries(projectId);
 
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
+  const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const projectMenuRef = useRef<HTMLDivElement | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [editingKey, setEditingKey] = useState<string | null>(null);
@@ -429,6 +431,14 @@ export function ScriptSidebar({ projectId }: ScriptSidebarProps) {
       <nav className={styles.nav} aria-label="Script navigation">
         <button
           type="button"
+          className={styles.createButton}
+          onClick={() => setCreateDialogOpen(true)}
+        >
+          <span aria-hidden="true">＋</span>
+          <strong>New Script</strong>
+        </button>
+        <button
+          type="button"
           className={`${styles.importButton} ${
             onImportRoute ? styles.importButtonActive : ''
           }`}
@@ -645,6 +655,18 @@ export function ScriptSidebar({ projectId }: ScriptSidebarProps) {
         confirmLoading={deleteConfirmState.loading}
         onConfirm={handleDeleteConfirm}
         onCancel={closeDeleteConfirm}
+      />
+      <ScriptCreateDialog
+        open={createDialogOpen}
+        projectId={projectId}
+        onClose={() => setCreateDialogOpen(false)}
+        onCreated={({ documentId }) => {
+          setExpandedDocs((previous) => {
+            const next = new Set(previous);
+            next.add(documentId);
+            return next;
+          });
+        }}
       />
     </aside>
   );

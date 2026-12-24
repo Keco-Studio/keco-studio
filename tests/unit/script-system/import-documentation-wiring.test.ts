@@ -100,9 +100,11 @@ describe('Keco Script Import Documentation wiring', () => {
 
   it('projects imported flow charts deterministically without AI plot planning', () => {
     const route = read('src/app/api/import-script/route.ts');
+    const service = read('src/lib/server/scriptWorkspaceCreationService.ts');
 
-    expect(route).toContain('enableAiPlotPlanning: false');
-    expect(route).not.toContain('enableAiPlotPlanning: true');
+    expect(route).toContain('resolveAndPersistScript');
+    expect(service).toContain('enableAiPlotPlanning: false');
+    expect(service).not.toContain('enableAiPlotPlanning: true');
   });
 
   it('uses the same deterministic plot projection for Agent script imports', () => {

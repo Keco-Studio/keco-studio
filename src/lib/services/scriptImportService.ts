@@ -85,11 +85,22 @@ export async function importStoryDocument(
   return importCompiledScript(supabase, params, compiled.columns, compiled.rows);
 }
 
+export async function createEmptyDerivedScript(
+  supabase: SupabaseClient,
+  params: Omit<ImportStoryParams, 'document' | 'plotPlan'>
+): Promise<ImportScriptResult> {
+  if (params.documentSource?.exportType !== 'script') {
+    throw new Error('Empty derived libraries are only supported for Script exports');
+  }
+  return importCompiledScript(supabase, params, [...SCRIPT_COLUMNS], [], true);
+}
+
 async function importCompiledScript(
   supabase: SupabaseClient,
   params: ImportTableParams,
   columns: string[],
-  rows: string[][]
+  rows: string[][],
+  allowExplicitEmptyScript = false
 ): Promise<ImportScriptResult> {
   const {
     userId,
@@ -135,7 +146,7 @@ async function importCompiledScript(
     throw new Error('Library name is required');
   }
 
-  if (rows.length === 0) {
+  if (rows.length === 0 && !allowExplicitEmptyScript) {
     throw new Error('No valid content found in script');
   }
 

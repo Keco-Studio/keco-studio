@@ -1,14 +1,8 @@
 import { NextResponse } from 'next/server';
 import { withAuth } from '@/lib/auth/route-auth';
-import { createAuthenticatedAiUsageRecorder } from '@/lib/ai-usage/recorder';
-import { importStoryDocument } from '@/lib/services/scriptImportService';
-import { resolveStoryForImport } from '@/lib/services/scriptConversionService';
 import { getDocumentExportSource } from '@/lib/server/documentExportSourceService';
-import { syncConvertedScriptSource } from '@/lib/server/syncConvertedScriptSource';
 import { verifyDocumentExportSnapshotToken, type DocumentExportSnapshot } from '@/lib/server/documentExportSnapshotSigning';
-import { toScriptImportPlainText } from '@/lib/documents/scriptImportPlainText';
-import { getOrResolveStory } from '@/lib/import-script-conversion-cache';
-import type { StoryPlanProgressEvent as ImportProgressEvent } from '@/lib/story-plan/conversion';
+import { resolveAndPersistScript } from '@/lib/server/scriptWorkspaceCreationService';
 
 export const maxDuration = 300;
 
@@ -111,16 +105,6 @@ export const POST = withAuth(async function POST(
 
   const encoder = new TextEncoder();
   const conversionController = new AbortController();
-  const usageBinding = {
-    context: {
-      actorUserId: user.id,
-      projectId,
-      feature: 'script_import',
-      operation: 'extractor',
-      correlationId: `script_import:${crypto.randomUUID()}`,
-    },
-    recorder: createAuthenticatedAiUsageRecorder(supabase),
-  };
   let streamClosed = false;
   const abortFromRequest = () => conversionController.abort(request.signal.reason);
   if (request.signal.aborted) {
@@ -145,73 +129,24 @@ export const POST = withAuth(async function POST(
       void (async () => {
         try {
           const rawContent = verifiedSource?.markdown ?? await uploadedFile!.text();
-          const fileContent = toScriptImportPlainText(rawContent);
           const skipSemanticAuditAfterValidation = Boolean(sourceDocumentId);
-          const conversion = await getOrResolveStory(
-            fileContent,
-            (content) => resolveStoryForImport(content, {
-              sourceId: `modal:${crypto.randomUUID()}`,
-              signal: conversionController.signal,
-              skipSemanticAuditAfterValidation,
-              enableAiPlotPlanning: false,
-              scriptTextSyntax: true,
-              usageBinding,
-              onProgress: (progress: ImportProgressEvent) => send({ type: 'progress', progress }),
-              onLlmTelemetry: (event) => console.info('[import-script:llm]', event),
-            }),
-            {
-              shouldCache: (value) => !('fallback' in value && value.fallback),
-              variant: skipSemanticAuditAfterValidation
-                ? 'document-script-text-v3'
-                : 'import-script-text-v3',
-            }
-          );
-          if (conversion.cacheHit) {
-            send({
-              type: 'progress',
-              progress: {
-                phase: 'conversion',
-                message: 'Reusing converted script',
-              },
-            });
-          }
-          const resolved = conversion.value;
-          if ('fallback' in resolved && resolved.fallback) {
-            throw new Error('AI Script conversion could not be validated. The source document is unchanged; please retry.');
-          }
-          if (conversionController.signal.aborted) return;
-          send({
-            type: 'progress',
-            progress: { phase: 'table_compile', message: 'Compiling script table' },
-          });
-          send({
-            type: 'progress',
-            progress: { phase: 'database_write', message: 'Writing script library' },
-          });
-          const result = await importStoryDocument(supabase, {
+          const result = await resolveAndPersistScript(supabase, {
             userId: user.id,
             projectId,
             folderId: sourceDocumentId ? null : resolvedFolderId,
             libraryName,
-            document: resolved.document,
-            plotPlan: resolved.plotPlan,
+            sourceText: rawContent,
             fileName: uploadedFile
               ? uploadedFile.name
               : `${verifiedSource?.documentName ?? 'document'}.txt`,
-            ...(sourceDocumentId
-              ? { documentSource: { sourceDocumentId, exportType: documentExportType } }
-              : {}),
+            ...(sourceDocumentId ? {
+              documentSource: { sourceDocumentId, exportType: documentExportType },
+              sourceSnapshot: verifiedSource,
+            } : {}),
+            skipSemanticAuditAfterValidation,
+            signal: conversionController.signal,
+            onProgress: (progress) => send({ type: 'progress', progress }),
           });
-          if (verifiedSource && documentExportType === 'script' && 'scriptText' in resolved
-            && typeof resolved.scriptText === 'string') {
-            try {
-              await syncConvertedScriptSource(supabase, user.id, verifiedSource, resolved.scriptText);
-            } catch (error) {
-              const cleanup = await supabase.from('libraries').delete().eq('id', result.libraryId).eq('project_id', projectId);
-              if (cleanup.error) throw new Error('Source synchronization failed and the new Script could not be removed. Please retry after refreshing.');
-              throw error;
-            }
-          }
           send({ type: 'result', result });
         } catch (error) {
           if (!conversionController.signal.aborted) {
