@@ -137,7 +137,15 @@ export function buildScriptConversationItems(
 
     const options = choiceOptions(row, columns);
     if (options.length > 0) {
-      items.push({ kind: 'choice', id: row.id, rowIds: [row.id], options });
+      const sourceHasPrimaryItem = items.some(
+        (item) => item.kind !== 'choice' && item.rowIds.includes(row.id),
+      );
+      items.push({
+        kind: 'choice',
+        id: sourceHasPrimaryItem ? `${row.id}-choice` : row.id,
+        rowIds: [row.id],
+        options,
+      });
     }
   });
 
@@ -148,5 +156,6 @@ export function conversationItemForRowId(
   items: readonly ScriptConversationItem[],
   rowId: string,
 ): ScriptConversationItem | undefined {
-  return items.find((item) => item.rowIds.includes(rowId));
+  const matches = items.filter((item) => item.rowIds.includes(rowId));
+  return matches.find((item) => item.kind !== 'choice') ?? matches[0];
 }

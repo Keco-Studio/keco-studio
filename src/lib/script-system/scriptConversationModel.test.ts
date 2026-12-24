@@ -104,6 +104,74 @@ describe('script conversation model', () => {
     expect(conversationItemForRowId(items, 'missing')).toBeUndefined();
   });
 
+  it('keeps co-located scene and choice identities distinct and focuses the scene', () => {
+    const items = buildScriptConversationItems([
+      row('scene-choice', {
+        label: 'Crossroads',
+        type: '4',
+        'option-0': 'Take the bridge',
+        'option-0-next': 'BridgePath',
+      }),
+    ], columns);
+
+    expect(items).toEqual([
+      {
+        kind: 'scene',
+        id: 'scene-choice',
+        title: 'Crossroads',
+        rowIds: ['scene-choice'],
+      },
+      {
+        kind: 'choice',
+        id: 'scene-choice-choice',
+        rowIds: ['scene-choice'],
+        options: [{
+          index: 0,
+          text: 'Take the bridge',
+          targetLabel: 'BridgePath',
+          commands: '',
+        }],
+      },
+    ]);
+    expect(conversationItemForRowId([...items].reverse(), 'scene-choice')).toBe(items[0]);
+  });
+
+  it('keeps co-located dialogue and choice identities distinct and focuses the dialogue', () => {
+    const items = buildScriptConversationItems([
+      row('dialogue-choice', {
+        type: '2',
+        name: 'Ivo',
+        content: 'Which way?',
+        'option-0': 'Wait',
+        'option-0-next': 'WaitPath',
+      }),
+    ], columns);
+
+    expect(items).toEqual([
+      {
+        kind: 'dialogue',
+        id: 'dialogue-choice',
+        speaker: 'Ivo',
+        action: '',
+        dialogue: 'Which way?',
+        rowIds: ['dialogue-choice'],
+        speechType: '2',
+      },
+      {
+        kind: 'choice',
+        id: 'dialogue-choice-choice',
+        rowIds: ['dialogue-choice'],
+        options: [{
+          index: 0,
+          text: 'Wait',
+          targetLabel: 'WaitPath',
+          commands: '',
+        }],
+      },
+    ]);
+    expect(conversationItemForRowId([...items].reverse(), 'dialogue-choice')).toBe(items[0]);
+  });
+
   it('keeps sparse persisted choices and does not infer graph topology', () => {
     const sparseColumns: ScriptColumns = {
       ...columns,
