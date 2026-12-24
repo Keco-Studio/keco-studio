@@ -10,8 +10,10 @@
 }
 
 .dialog {
+  display: flex;
   width: min(660px, calc(100vw - 40px));
   max-height: min(760px, calc(100dvh - 40px));
+  flex-direction: column;
   overflow: hidden;
   border: 1px solid #e2e8f0;
   border-radius: 16px;
@@ -61,7 +63,13 @@
 
 .close:hover { background: #f1f5f9; color: #0f172a; }
 
-.form { display: flex; min-height: 0; flex-direction: column; }
+.form {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  overflow: hidden;
+}
 
 .modeTabs {
   display: grid;
@@ -96,6 +104,7 @@
   min-height: 0;
   max-height: 560px;
   padding: 20px 24px 4px;
+  flex: 1;
   flex-direction: column;
   gap: 18px;
   overflow-y: auto;

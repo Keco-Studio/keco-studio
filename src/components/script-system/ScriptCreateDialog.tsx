@@ -9,13 +9,13 @@ import { useSidebarDocuments } from '@/components/layout/hooks/useSidebarDocumen
 import { getDocument } from '@/lib/services/documentService';
 import { queryKeys } from '@/lib/utils/queryKeys';
 import {
-  SCRIPT_CREATION_TEMPLATES,
   createScriptWorkspace,
   readScriptSourceFile,
   summarizeScriptSource,
   type ScriptCreationMode,
   type ScriptCreationResult,
 } from '@/lib/script-system/scriptCreation';
+import { SCRIPT_CREATION_TEMPLATES } from '@/lib/script-system/scriptCreationTemplates';
 import styles from './ScriptCreateDialog.module.css';
 
 type ScriptCreateDialogProps = {
@@ -195,7 +195,6 @@ export function ScriptCreateDialog({
           projectId,
           name: name.trim(),
           templateId: selectedTemplate!.id,
-          sourceText: selectedTemplate!.sourceText,
         });
       } else if (mode === 'agent') {
         result = await createScriptWorkspace({

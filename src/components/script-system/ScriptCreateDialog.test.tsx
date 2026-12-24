@@ -3,6 +3,7 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { readFileSync } from 'node:fs';
 
 const push = jest.fn();
 const invalidateQueries = jest.fn(async (_options?: unknown) => undefined);
@@ -20,6 +21,13 @@ jest.mock('@/components/layout/hooks/useSidebarDocuments', () => ({
   }),
 }));
 jest.mock('@/lib/services/documentService', () => ({ getDocument: jest.fn() }));
+jest.mock('./ScriptCreateDialog.module.css', () => ({
+  backdrop: 'backdrop',
+  dialog: 'dialog',
+  form: 'form',
+  body: 'body',
+  footer: 'footer',
+}));
 jest.mock('@/lib/script-system/scriptCreation', () => {
   const actual = jest.requireActual('@/lib/script-system/scriptCreation') as object;
   return { ...actual, createScriptWorkspace: jest.fn() };
@@ -64,7 +72,7 @@ describe('ScriptCreateDialog', () => {
     expect(onClose).toHaveBeenCalled();
   });
 
-  it('requires and submits the selected template source', async () => {
+  it('submits only the selected template identity', async () => {
     const user = userEvent.setup();
     render(<ScriptCreateDialog open projectId={projectId} onClose={jest.fn()} />);
 
@@ -73,12 +81,12 @@ describe('ScriptCreateDialog', () => {
     await user.click(screen.getByRole('button', { name: /Dialogue scene/ }));
     await user.click(screen.getByRole('button', { name: 'Create from template' }));
 
-    await waitFor(() => expect(createScriptWorkspace).toHaveBeenCalledWith(expect.objectContaining({
+    await waitFor(() => expect(createScriptWorkspace).toHaveBeenCalledWith({
       mode: 'template',
       projectId,
+      name: 'Dialogue scene',
       templateId: 'dialogue',
-      sourceText: expect.stringContaining('Character A: Opening line'),
-    })));
+    }));
   });
 
   it('requires an Agent description and submits it without local generation', async () => {
@@ -133,5 +141,62 @@ describe('ScriptCreateDialog', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('Conversion failed');
     expect((screen.getByLabelText('Paste script text') as HTMLTextAreaElement).value).toBe('Guide: From file');
     expect(screen.getByText('scene.md')).not.toBeNull();
+  });
+
+  it('keeps the footer reachable by scrolling only the body on a short mobile viewport', () => {
+    Object.defineProperties(window, {
+      innerWidth: { configurable: true, value: 375 },
+      innerHeight: { configurable: true, value: 320 },
+    });
+    const style = document.createElement('style');
+    style.textContent = readFileSync(
+      'src/components/script-system/ScriptCreateDialog.module.css',
+      'utf8'
+    );
+    document.head.append(style);
+
+    try {
+      render(<ScriptCreateDialog open projectId={projectId} onClose={jest.fn()} />);
+      const dialog = screen.getByRole('dialog');
+      const form = dialog.querySelector('form')!;
+      const footer = dialog.querySelector('footer')!;
+      const nameField = screen.getByLabelText('Script name').closest('label')!;
+      const scrollBody = nameField.parentElement!;
+
+      const dialogStyle = window.getComputedStyle(dialog);
+      const formStyle = window.getComputedStyle(form);
+      const bodyStyle = window.getComputedStyle(scrollBody);
+
+      expect({
+        display: dialogStyle.display,
+        flexDirection: dialogStyle.flexDirection,
+        overflow: dialogStyle.overflow,
+      }).toEqual({
+        display: 'flex',
+        flexDirection: 'column',
+        overflow: 'hidden',
+      });
+      expect({
+        flexGrow: formStyle.flexGrow,
+        minHeight: formStyle.minHeight,
+        overflow: formStyle.overflow,
+      }).toEqual({
+        flexGrow: '1',
+        minHeight: '0',
+        overflow: 'hidden',
+      });
+      expect({
+        flexGrow: bodyStyle.flexGrow,
+        minHeight: bodyStyle.minHeight,
+        overflowY: bodyStyle.overflowY,
+      }).toEqual({
+        flexGrow: '1',
+        minHeight: '0',
+        overflowY: 'auto',
+      });
+      expect(scrollBody.contains(footer)).toBe(false);
+    } finally {
+      style.remove();
+    }
   });
 });

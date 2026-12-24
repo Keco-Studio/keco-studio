@@ -4,6 +4,10 @@ import { withAuth } from '@/lib/auth/route-auth';
 import { createScriptWorkspace } from '@/lib/server/scriptWorkspaceCreationService';
 import type { ScriptCreationRequest } from '@/lib/script-system/scriptCreation';
 import {
+  MAX_SCRIPT_CREATION_SOURCE_SIZE,
+  SCRIPT_CREATION_TEMPLATE_IDS,
+} from '@/lib/script-system/scriptCreationTemplates';
+import {
   AuthorizationError,
   getUserProjectRole,
 } from '@/lib/services/authorizationService';
@@ -14,9 +18,9 @@ const uuid = z.string().uuid();
 const name = z.string().trim().min(1).max(120);
 const createRequest = z.discriminatedUnion('mode', [
   z.object({ mode: z.literal('blank'), name, projectId: uuid }),
-  z.object({ mode: z.literal('template'), name, projectId: uuid, templateId: z.string().trim().min(1), sourceText: z.string().min(1) }),
+  z.object({ mode: z.literal('template'), name, projectId: uuid, templateId: z.enum(SCRIPT_CREATION_TEMPLATE_IDS) }).strict(),
   z.object({ mode: z.literal('agent'), name, projectId: uuid, prompt: z.string().trim().min(1).max(4000) }),
-  z.object({ mode: z.literal('import'), name, projectId: uuid, sourceText: z.string().min(1).max(10 * 1024 * 1024) }),
+  z.object({ mode: z.literal('import'), name, projectId: uuid, sourceText: z.string().min(1).max(MAX_SCRIPT_CREATION_SOURCE_SIZE) }),
 ]);
 
 const unauthorized = () => NextResponse.json({ error: 'unauthorized' }, { status: 401 });

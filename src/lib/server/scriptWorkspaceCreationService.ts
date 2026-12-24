@@ -4,6 +4,7 @@ import { createAuthenticatedAiUsageRecorder } from '@/lib/ai-usage/recorder';
 import { toScriptImportPlainText } from '@/lib/documents/scriptImportPlainText';
 import { getOrResolveStory } from '@/lib/import-script-conversion-cache';
 import type { ScriptCreationRequest } from '@/lib/script-system/scriptCreation';
+import { resolveScriptCreationTemplateSource } from '@/lib/script-system/scriptCreationTemplates';
 import {
   deleteScriptWorkspaceDocument,
   upsertScriptWorkspaceDocument,
@@ -135,7 +136,9 @@ export async function createScriptWorkspace(
   const { supabase, userId, projectId, name, mode } = input;
   const sourceText = mode === 'agent'
     ? input.prompt
-    : mode === 'template' || mode === 'import'
+    : mode === 'template'
+      ? resolveScriptCreationTemplateSource(input.templateId)
+      : mode === 'import'
       ? input.sourceText
       : '';
   const document = await createDocument(supabase, {

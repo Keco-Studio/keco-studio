@@ -67,3 +67,96 @@ The GREEN tests cover:
 ## Scope notes
 
 No Storyboard schema/API, graph persistence, branch/merge model, or Script synchronization contract was changed. No demo parsing, generation, cast, undo, or HTML-string state implementation was copied.
+
+## Fix round 1: server template authority and short-viewport containment
+
+### Root-cause analysis
+
+Template creation crossed the UI → route → service boundary with both `templateId` and caller-provided `sourceText`. The route accepted any nonempty ID and did not cap the template text, while `createScriptWorkspace` ignored the ID and converted the submitted text. The template label therefore described only a client convention: neither identity nor source was established by the server, and the import payload ceiling could be bypassed through template mode.
+
+The creation dialog capped its outer height and clipped overflow, but `.dialog` was not a column flex container. Although `.form` and `.body` had partial flex declarations, the form did not consume and constrain the remaining dialog height and the body did not flex into the remaining form height. On short viewports, content could therefore extend through the clipped dialog instead of only the body scrolling, making the footer unreachable.
+
+The fix moves the existing templates into one server-safe shared catalog. The client sends only a catalog ID; the strict route schema accepts only catalog IDs and rejects any template `sourceText`; the service resolves the canonical source before persistence and rejects unknown or over-10-MB catalog entries. The production converter remains the single resolver after that lookup. The layout fix completes the height chain with a column-flex dialog, a constrained/overflow-hidden flex form, and a flexing scroll body while keeping the footer outside that body.
+
+### Strict TDD command record
+
+Template identity/source RED:
+
+```text
+npm run test:unit -- --runInBand src/components/script-system/ScriptCreateDialog.test.tsx 'src/app/api/script-workspace/[projectId]/create/route.test.ts' src/lib/server/scriptWorkspaceCreationService.test.ts
+Result: exit 1; 2 suites failed, 2 tests failed, 8 passed. The dialog sent `sourceText`, and the service converted attacker-supplied text. Jest pattern selection did not include the bracketed route path.
+
+npm run test:unit -- --runInBand --runTestsByPath 'src/app/api/script-workspace/[projectId]/create/route.test.ts'
+Result: exit 1; 1 suite failed, 2 tests failed, 9 passed. A template request without source returned 400, while a source-bearing template request returned 201.
+```
+
+Minimal identity/source GREEN:
+
+```text
+npm run test:unit -- --runInBand src/components/script-system/ScriptCreateDialog.test.tsx src/lib/server/scriptWorkspaceCreationService.test.ts
+Result: exit 0; 2 suites passed, 10 tests passed.
+
+npm run test:unit -- --runInBand --runTestsByPath 'src/app/api/script-workspace/[projectId]/create/route.test.ts'
+Result: exit 0; 1 suite passed, 11 tests passed.
+```
+
+Unknown-template RED:
+
+```text
+npm run test:unit -- --runInBand src/lib/server/scriptWorkspaceCreationService.test.ts
+Result: exit 1; 1 suite failed, 1 test failed, 5 passed. The service threw an undefined-property error instead of an explicit unknown-template error.
+
+npm run test:unit -- --runInBand --runTestsByPath 'src/app/api/script-workspace/[projectId]/create/route.test.ts'
+Result: exit 1; 1 suite failed, 1 test failed, 11 passed. An invented template ID returned 201.
+```
+
+Unknown-template GREEN:
+
+```text
+npm run test:unit -- --runInBand src/lib/server/scriptWorkspaceCreationService.test.ts
+Result: exit 0; 1 suite passed, 6 tests passed.
+
+npm run test:unit -- --runInBand --runTestsByPath 'src/app/api/script-workspace/[projectId]/create/route.test.ts'
+Result: exit 0; 1 suite passed, 12 tests passed.
+```
+
+Oversized-template RED and GREEN:
+
+```text
+npm run test:unit -- --runInBand src/lib/server/scriptWorkspaceCreationService.test.ts
+RED result: exit 1; 1 suite failed, 1 test failed, 6 passed. A 10 MB + 1 catalog source resolved and persisted instead of rejecting.
+
+npm run test:unit -- --runInBand src/lib/server/scriptWorkspaceCreationService.test.ts
+GREEN result: exit 0; 1 suite passed, 7 tests passed.
+```
+
+Short-mobile layout RED and GREEN:
+
+```text
+npm run test:unit -- --runInBand src/components/script-system/ScriptCreateDialog.test.tsx
+Harness result 1: exit 1; `toMatchObject` could not inspect `CSSStyleDeclaration`; test corrected to compare extracted computed values without changing production.
+Harness result 2: exit 1; the global CSS stub removed class names; test corrected with explicit dialog/form/body/footer module mappings without changing production.
+RED result: exit 1; 1 suite failed, 1 test failed, 5 passed. Computed dialog style was `display: block` with no column flex direction.
+
+npm run test:unit -- --runInBand src/components/script-system/ScriptCreateDialog.test.tsx
+GREEN result: exit 0; 1 suite passed, 6 tests passed.
+```
+
+### Fix-round verification
+
+```text
+npm run test:unit -- --runInBand src/components/script-system/ScriptCreateDialog.test.tsx src/lib/script-system/scriptCreation.test.ts src/lib/server/scriptWorkspaceCreationService.test.ts tests/unit/api-import-script-route.test.ts tests/unit/script-conversion-service.test.ts tests/unit/agent/import-script-story-ir.test.ts
+Result: exit 0; 6 suites passed, 43 tests passed.
+
+npm run test:unit -- --runInBand --runTestsByPath 'src/app/api/script-workspace/[projectId]/create/route.test.ts'
+Result: exit 0; 1 suite passed, 12 tests passed.
+
+npm run typecheck
+Result: exit 0.
+
+npm run typecheck:api
+Result: exit 0.
+
+npx eslint 'src/app/api/script-workspace/[projectId]/create/route.ts' 'src/app/api/script-workspace/[projectId]/create/route.test.ts' src/components/script-system/ScriptCreateDialog.tsx src/components/script-system/ScriptCreateDialog.test.tsx src/lib/script-system/scriptCreation.ts src/lib/script-system/scriptCreationTemplates.ts src/lib/server/scriptWorkspaceCreationService.ts src/lib/server/scriptWorkspaceCreationService.test.ts
+Result: exit 0; no findings.
+```

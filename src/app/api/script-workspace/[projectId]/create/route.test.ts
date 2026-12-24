@@ -65,7 +65,7 @@ describe('POST /api/script-workspace/:projectId/create', () => {
 
   it.each([
     { mode: 'blank', projectId, name: 'Blank Scene' },
-    { mode: 'template', projectId, name: 'Template Scene', templateId: 'dialogue', sourceText: 'Guide: Hello' },
+    { mode: 'template', projectId, name: 'Template Scene', templateId: 'dialogue' },
     { mode: 'agent', projectId, name: 'Agent Scene', prompt: 'A guide greets the player.' },
     { mode: 'import', projectId, name: 'Imported Scene', sourceText: 'Guide: Hello' },
   ])('validates and creates $mode mode', async (body) => {
@@ -79,9 +79,33 @@ describe('POST /api/script-workspace/:projectId/create', () => {
     }));
   });
 
+  it('rejects caller-supplied source text for a template', async () => {
+    const response = await post({
+      mode: 'template',
+      projectId,
+      name: 'Template Scene',
+      templateId: 'dialogue',
+      sourceText: 'Attacker: This must never be converted',
+    });
+
+    expect(response.status).toBe(400);
+    expect(createScriptWorkspace).not.toHaveBeenCalled();
+  });
+
+  it('rejects a template identity outside the server catalog', async () => {
+    const response = await post({
+      mode: 'template',
+      projectId,
+      name: 'Unknown Template',
+      templateId: 'caller-invented-template',
+    });
+
+    expect(response.status).toBe(400);
+    expect(createScriptWorkspace).not.toHaveBeenCalled();
+  });
+
   it.each([
     { mode: 'blank', projectId, name: '   ' },
-    { mode: 'template', projectId, name: 'Scene', templateId: 'dialogue', sourceText: '' },
     { mode: 'agent', projectId, name: 'Scene', prompt: '   ' },
     { mode: 'import', projectId, name: 'Scene', sourceText: '' },
   ])('rejects malformed $mode input before persistence', async (body) => {

@@ -35,6 +35,7 @@ import {
 } from '@/lib/services/scriptImportService';
 import { syncConvertedScriptSource } from '@/lib/server/syncConvertedScriptSource';
 import { resetStoryConversionCache } from '@/lib/import-script-conversion-cache';
+import { SCRIPT_CREATION_TEMPLATES } from '@/lib/script-system/scriptCreationTemplates';
 import {
   createScriptWorkspace,
   type CreateScriptWorkspaceInput,
@@ -81,7 +82,6 @@ describe('scriptWorkspaceCreationService', () => {
   });
 
   it.each([
-    ['template', { templateId: 'dialogue', sourceText: 'Guide: Hello' }],
     ['agent', { prompt: 'A guide greets the player.' }],
     ['import', { sourceText: 'Guide: Hello' }],
   ] as const)('uses the single production resolver once for %s mode', async (mode, modeInput) => {
@@ -112,6 +112,73 @@ describe('scriptWorkspaceCreationService', () => {
       documentId,
       userId,
     });
+  });
+
+  it('resolves template source from the server catalog and ignores caller text', async () => {
+    const result = await createScriptWorkspace({
+      supabase: client,
+      userId,
+      projectId,
+      name: 'Dialogue scene',
+      mode: 'template',
+      templateId: 'dialogue',
+      sourceText: 'Attacker: This must never be converted',
+    } as CreateScriptWorkspaceInput);
+
+    expect(result).toEqual({ documentId, libraryId: 'library-1' });
+    expect(resolveStoryForImport).toHaveBeenCalledWith(
+      expect.stringContaining('Character A: Opening line'),
+      expect.objectContaining({ scriptTextSyntax: true })
+    );
+    expect(resolveStoryForImport).not.toHaveBeenCalledWith(
+      expect.stringContaining('Attacker:'),
+      expect.anything()
+    );
+    expect(createDocument).toHaveBeenCalledWith(client, expect.objectContaining({
+      content: expect.stringContaining('Character A: Opening line'),
+    }));
+  });
+
+  it('rejects an unknown template identity before persistence', async () => {
+    await expect(createScriptWorkspace({
+      supabase: client,
+      userId,
+      projectId,
+      name: 'Unknown Template',
+      mode: 'template',
+      templateId: 'caller-invented-template',
+    } as unknown as CreateScriptWorkspaceInput)).rejects.toThrow('Unknown Script template');
+
+    expect(createDocument).not.toHaveBeenCalled();
+    expect(resolveStoryForImport).not.toHaveBeenCalled();
+  });
+
+  it('rejects an oversized server template before persistence', async () => {
+    const template = SCRIPT_CREATION_TEMPLATES.find((candidate) => candidate.id === 'dialogue')!;
+    const originalSource = template.sourceText;
+    Object.defineProperty(template, 'sourceText', {
+      configurable: true,
+      value: 'x'.repeat((10 * 1024 * 1024) + 1),
+    });
+
+    try {
+      await expect(createScriptWorkspace({
+        supabase: client,
+        userId,
+        projectId,
+        name: 'Oversized Template',
+        mode: 'template',
+        templateId: 'dialogue',
+      })).rejects.toThrow('10 MB limit');
+    } finally {
+      Object.defineProperty(template, 'sourceText', {
+        configurable: true,
+        value: originalSource,
+      });
+    }
+
+    expect(createDocument).not.toHaveBeenCalled();
+    expect(resolveStoryForImport).not.toHaveBeenCalled();
   });
 
   it('creates blank mode through the explicit zero-row path without resolving source text', async () => {
