@@ -43,6 +43,8 @@ type DialogueEditor = Pick<ReturnType<typeof useScriptDialogueEditor>,
   | 'refreshAfterFlow'
   | 'insertAfterBlock'
   | 'insertSourceBlock'
+  | 'saveSourceBlock'
+  | 'deleteSourceBlock'
   | 'saveBlock'
   | 'deleteBlock'
   | 'reorderBlock'
@@ -246,7 +248,14 @@ export function useScriptConversationEditor(input: {
     if (values.kind === 'narration' && item.kind === 'narration') {
       return dialogueEditor.saveBlock(itemId, { action: '', dialogue: values.text });
     }
-    return fail('Scene text editing requires a source-edit production contract.');
+    if (values.kind === 'scene' && item.kind === 'scene') {
+      return dialogueEditor.saveSourceBlock({
+        blockId: item.id,
+        previousText: item.title,
+        nextText: values.title,
+      });
+    }
+    return fail('This conversation row cannot be edited with the supplied values.');
   }, [dialogueEditor, fail, items]);
 
   const remove = useCallback(async (itemId: string) => {
@@ -254,6 +263,12 @@ export function useScriptConversationEditor(input: {
     if (!item) return false;
     if (item.kind === 'dialogue' || item.kind === 'narration') {
       return dialogueEditor.deleteBlock(item.id);
+    }
+    if (item.kind === 'scene') {
+      return dialogueEditor.deleteSourceBlock({
+        blockId: item.id,
+        sourceText: item.title,
+      });
     }
     return fail('Remove scene and choice rows with their production-specific controls.');
   }, [dialogueEditor, fail, items]);

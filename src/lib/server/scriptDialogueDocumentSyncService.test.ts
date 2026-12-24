@@ -157,6 +157,53 @@ describe('syncScriptDialogueDocument', () => {
     expect(result.updatedLibraryIds).toEqual([LIBRARY_ID]);
   });
 
+  it('requires and forwards the origin operation for an atomic Script insert', async () => {
+    const operation = {
+      type: 'insert',
+      libraryId: LIBRARY_ID,
+      typeFieldId: '99999999-9999-4999-8999-999999999999',
+      nameFieldId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      contentFieldId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      afterRowId: ROW_A,
+      insertAtStart: false,
+      speaker: 'Ada',
+      action: '',
+      dialogue: 'Again',
+      speechType: '1',
+    };
+    prepareScriptDialogueDerivedTableOperations.mockResolvedValueOnce([operation]);
+
+    await syncScriptDialogueDocument({
+      supabase: originLibraryClient('script'),
+      actorUserId: USER_ID,
+      projectId: PROJECT_ID,
+      libraryId: LIBRARY_ID,
+      documentId: DOCUMENT_ID,
+      expected: { epoch: 1, revision: 2 },
+      originScriptFingerprint: 'a'.repeat(32),
+      command: {
+        type: 'insert',
+        blockId: '99999999-9999-4999-8999-999999999999',
+        text: 'Ada：Again',
+        afterText: 'Ada：Hello',
+      },
+    });
+
+    expect(prepareScriptDialogueDerivedTableOperations).toHaveBeenCalledWith(
+      expect.objectContaining({ includeScriptLibraries: true }),
+    );
+    expect(replaceDocumentAsAgent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        derivedTableOperations: [operation],
+        originScript: {
+          libraryId: LIBRARY_ID,
+          expectedFingerprint: 'a'.repeat(32),
+        },
+      }),
+      expect.any(Object),
+    );
+  });
+
   it('includes the linked Conversation operation when the edit originates in a Table', async () => {
     const single = jest.fn().mockResolvedValue({
       data: { id: LIBRARY_ID, document_export_type: 'table' },

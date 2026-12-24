@@ -20,6 +20,8 @@ function dialogueEditor(): DialogueEditorDouble {
     waitForIdle: jest.fn(async () => true),
     refreshAfterFlow: jest.fn(async () => undefined),
     insertSourceBlock: jest.fn(async () => true),
+    saveSourceBlock: jest.fn(async () => true),
+    deleteSourceBlock: jest.fn(async () => true),
     insertAfterBlock: jest.fn(async () => true),
     saveBlock: jest.fn(async () => true),
     deleteBlock: jest.fn(async () => true),
@@ -215,5 +217,38 @@ describe('useScriptConversationEditor', () => {
       kind: 'scene', text: 'Roof', afterText: 'Mara（waits）：Hello',
     });
     expect(dialogue.insertAfterBlock).not.toHaveBeenCalled();
+  });
+
+  it('delegates scene edit and delete to atomic source synchronization', async () => {
+    const scene = {
+      kind: 'scene' as const,
+      id: '22222222-2222-4222-8222-222222222222',
+      title: 'Moonlit dock',
+      rowIds: ['22222222-2222-4222-8222-222222222222'],
+    };
+    const dialogue = dialogueEditor();
+    const queryClient = new QueryClient();
+    const { result } = renderHook(() => useScriptConversationEditor({
+      projectId: 'project-1',
+      libraryId: 'library-1',
+      items: [scene],
+      dialogueEditor: dialogue,
+    }), { wrapper: wrapper(queryClient) });
+
+    await act(async () => {
+      await expect(result.current.save(scene.id, { kind: 'scene', title: 'Upper hall' }))
+        .resolves.toBe(true);
+      await expect(result.current.remove(scene.id)).resolves.toBe(true);
+    });
+
+    expect(dialogue.saveSourceBlock).toHaveBeenCalledWith({
+      blockId: scene.id,
+      previousText: 'Moonlit dock',
+      nextText: 'Upper hall',
+    });
+    expect(dialogue.deleteSourceBlock).toHaveBeenCalledWith({
+      blockId: scene.id,
+      sourceText: 'Moonlit dock',
+    });
   });
 });

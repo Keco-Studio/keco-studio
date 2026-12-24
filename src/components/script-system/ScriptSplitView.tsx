@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -37,7 +38,7 @@ import {
 } from '@/lib/script-system/scriptWorkspaceView';
 import { useScriptDialogueEditor } from './useScriptDialogueEditor';
 import { useScriptConversationEditor } from './useScriptConversationEditor';
-import { ScriptDialogueView } from './ScriptDialogueView';
+import { ScriptDialogueView, type ScriptDialogueViewHandle } from './ScriptDialogueView';
 import { FlowChartPanel } from './FlowChartPanel';
 import { ScriptWorkspaceTabs } from './ScriptWorkspaceTabs';
 import { ScriptWorkspaceToolbar } from './ScriptWorkspaceToolbar';
@@ -123,6 +124,7 @@ export function ScriptSplitView({
   onOpenCharacter,
 }: ScriptSplitViewProps) {
   const router = useRouter();
+  const dialogueViewRef = useRef<ScriptDialogueViewHandle>(null);
   const searchParams = useSearchParams();
   const view = parseScriptWorkspaceView(searchParams.get('view'));
   const initialGraph = useMemo(
@@ -211,6 +213,7 @@ export function ScriptSplitView({
 
   const changeView = useCallback(async (nextView: ScriptWorkspaceView) => {
     if (!projectId || conversationEditor.busy || nextView === view) return;
+    if (await dialogueViewRef.current?.flushDraft() === false) return;
     if (!await conversationEditor.flush()) return;
     router.replace(scriptWorkspaceHref({ projectId, libraryId, view: nextView }));
   }, [conversationEditor, libraryId, projectId, router, view]);
@@ -270,6 +273,7 @@ export function ScriptSplitView({
         {view === 'dialogue' ? (
           <section className={`${styles.surface} ${styles.dialogueSurface}`} aria-label="Dialogue">
             <ScriptDialogueView
+              ref={dialogueViewRef}
               items={conversationItems}
               characters={dialogueEditor.characters}
               editor={conversationEditor}

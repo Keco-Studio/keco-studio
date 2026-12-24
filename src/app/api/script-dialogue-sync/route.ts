@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { withAuth } from '@/lib/auth/route-auth';
 import { isUuid } from '@/lib/utils/uuid';
 import { syncScriptDialogueDocument, mapScriptDialogueSyncError } from '@/lib/server/scriptDialogueDocumentSyncService';
+import { readScriptDialogueOriginFingerprint } from '@/lib/server/scriptDialogueOriginSnapshot';
 
 function isToken(value: unknown): value is { epoch: number; revision: number } {
   return Boolean(value) && typeof value === 'object'
@@ -25,6 +26,9 @@ export const POST = withAuth(async function POST(request, _context, { supabase, 
     return NextResponse.json({ code: 'INVALID_COMMAND', error: 'Invalid dialogue synchronization command' }, { status: 400 });
   }
   try {
+    const originScriptFingerprint = body.synchronizeOriginScript === true
+      ? await readScriptDialogueOriginFingerprint(libraryId)
+      : undefined;
     const result = await syncScriptDialogueDocument({
       supabase,
       actorUserId: user.id,
@@ -33,6 +37,7 @@ export const POST = withAuth(async function POST(request, _context, { supabase, 
       documentId,
       expected,
       command: command as never,
+      ...(originScriptFingerprint ? { originScriptFingerprint } : {}),
     });
     return NextResponse.json(result, { status: 200 });
   } catch (error) {

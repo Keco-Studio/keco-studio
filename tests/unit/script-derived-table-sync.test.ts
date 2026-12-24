@@ -88,4 +88,18 @@ describe('Script dialogue derived table synchronization', () => {
       "library.document_export_type in ('table', 'script')",
     );
   });
+
+  it('forward-upgrades origin CAS for dialogue insert/delete and Type 4 scene edits', () => {
+    const upgradePath = resolve(
+      root,
+      'supabase/migrations/20261225090000_atomic_origin_script_scene_sync.sql',
+    );
+
+    expect(existsSync(upgradePath)).toBe(true);
+    const upgrade = existsSync(upgradePath) ? readFileSync(upgradePath, 'utf8') : '';
+    expect(upgrade).toContain('pg_get_functiondef');
+    expect(upgrade).toContain("v_speech_type not in ('1', '2', '3', '4')");
+    expect(upgrade).toContain("operation.value ->> 'type' not in ('edit', 'insert', 'delete')");
+    expect(upgrade).not.toMatch(/grant execute[\s\S]+to authenticated/i);
+  });
 });

@@ -136,6 +136,67 @@ describe('ScriptDialogueView', () => {
     }));
   });
 
+  it('edits existing choice text and target', async () => {
+    const api = editor();
+    render(<ScriptDialogueView items={items} characters={characters} editor={api} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit option Stay' }));
+    fireEvent.change(screen.getByLabelText('Edit option Stay'), {
+      target: { value: 'Leave now' },
+    });
+    fireEvent.change(screen.getByLabelText('Destination for Stay'), {
+      target: { value: 'UpperHall' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save option Stay' }));
+
+    await waitFor(() => expect(api.saveChoice).toHaveBeenCalledWith('line-1', {
+      index: 0,
+      text: 'Leave now',
+      targetLabel: 'UpperHall',
+      commands: '',
+    }));
+  });
+
+  it('enters editing by keyboard, splits at the caret, and navigates edit controls', async () => {
+    const api = editor();
+    render(<ScriptDialogueView items={items} characters={characters} editor={api} />);
+    const sceneEntry = screen.getByRole('button', { name: 'Edit scene Moonlit dock' });
+    const dialogueEntry = screen.getByRole('button', { name: 'Edit Mara dialogue' });
+
+    sceneEntry.focus();
+    fireEvent.keyDown(sceneEntry, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(dialogueEntry);
+    fireEvent.keyDown(dialogueEntry, { key: 'Enter' });
+    const input = screen.getByLabelText('Edit Mara dialogue');
+    (input as HTMLTextAreaElement).setSelectionRange(4, 4);
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    await waitFor(() => expect(api.save).toHaveBeenCalledWith('line-1', {
+      kind: 'dialogue', speaker: 'Mara', action: '', text: 'Wait',
+    }));
+    expect(api.insert).toHaveBeenCalledWith({
+      kind: 'dialogue', speaker: 'Mara', text: 'here.', afterItemId: 'line-1',
+    });
+  });
+
+  it('edits and deletes a scene through production editor calls', async () => {
+    const api = editor();
+    render(<ScriptDialogueView items={items} characters={characters} editor={api} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit scene Moonlit dock' }));
+    const input = screen.getByLabelText('Edit scene');
+    fireEvent.change(input, { target: { value: 'Upper hall' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(api.save).toHaveBeenCalledWith('scene-1', {
+      kind: 'scene', title: 'Upper hall',
+    }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit scene Upper hall' }));
+    const empty = screen.getByLabelText('Edit scene');
+    fireEvent.change(empty, { target: { value: '' } });
+    fireEvent.keyDown(empty, { key: 'Backspace' });
+    await waitFor(() => expect(api.remove).toHaveBeenCalledWith('scene-1'));
+  });
+
   it('changes the speaker of an existing dialogue from its row control', async () => {
     const api = editor();
     render(<ScriptDialogueView items={items} characters={characters} editor={api} />);

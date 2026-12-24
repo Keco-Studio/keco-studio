@@ -5,7 +5,12 @@ import {
   planDerivedDialogueCommand,
 } from './scriptDialogueDerivedTableSync';
 
-const fields = { typeKey: 'type', nameKey: 'name', contentKey: 'content' };
+const fields = {
+  typeKey: 'type',
+  nameKey: 'name',
+  contentKey: 'content',
+  labelKey: 'label',
+};
 
 function row(
   id: string,
@@ -238,6 +243,58 @@ describe('planDerivedDialogueCommand', () => {
       actionRowId: null,
       speechRowId: 'rain',
       dialogue: 'Rain stops.',
+    });
+  });
+
+  it('maps a scene edit by stable row identity and preserves its compiled content', () => {
+    const scene = {
+      ...row('scene-row', '4', 'Speaker', 'Night exterior', 1),
+      propertyValues: {
+        type: '4', name: 'Speaker', content: 'Night exterior', label: 'Moonlit dock',
+      },
+    };
+
+    expect(buildDerivedDialogueTableOperation('table-id', [scene], fields, {
+      type: 'edit',
+      role: 'narration',
+      blockId: 'scene-row',
+      previousText: 'Moonlit dock',
+      nextText: 'Upper hall',
+    })).toEqual({
+      type: 'edit',
+      libraryId: 'table-id',
+      typeFieldId: 'type',
+      nameFieldId: 'label',
+      contentFieldId: 'content',
+      actionRowId: null,
+      speechRowId: 'scene-row',
+      speaker: 'Upper hall',
+      action: '',
+      dialogue: 'Night exterior',
+      speechType: '4',
+    });
+  });
+
+  it('maps a scene delete by stable row identity', () => {
+    const scene = {
+      ...row('scene-row', '4', 'Speaker', 'Night exterior', 1),
+      propertyValues: {
+        type: '4', name: 'Speaker', content: 'Night exterior', label: 'Moonlit dock',
+      },
+    };
+
+    expect(buildDerivedDialogueTableOperation('table-id', [scene], fields, {
+      type: 'delete',
+      blockId: 'scene-row',
+      previousTexts: ['Moonlit dock'],
+    })).toEqual({
+      type: 'delete',
+      libraryId: 'table-id',
+      typeFieldId: 'type',
+      nameFieldId: 'name',
+      contentFieldId: 'content',
+      actionRowId: null,
+      speechRowId: 'scene-row',
     });
   });
 });

@@ -111,3 +111,87 @@ The normal repository `tsc --noEmit` path remains blocked by the known stale gen
 - Choice target editing is not exposed in this view, although `saveChoice` can persist target and text changes.
 - Dialogue composer insertion now writes source-backed content, but its inherited dialogue `insert` undo/redo history remains row-oriented. A future source-history contract should make dialogue-insert undo/redo authoritative in the source document, as already done for scene/narration source insertions.
 - The database regression suites require their database environment and were skipped by the current environment guard.
+
+## Fix round 1: atomic Script dialogue edits
+
+This round supersedes the scene-edit, choice-target, and dialogue-insert history limitations listed above. It adds the smallest Script-only extension to the existing synchronization contract:
+
+- Derived dialogue inserts use one canonical source `insert` command and synchronize the origin Script in the same source/table transaction.
+- Source-backed dialogue insert undo/redo uses source `delete`/`insert` while preserving the source block ID and both before/after anchors.
+- Scene edit/delete uses the same atomic transaction. Type 4 edits update Label while preserving compiled Content; deletes remove the stable scene row.
+- Choice text and target are editable through the existing Flow edit path.
+- Scene, dialogue, and narration rows support keyboard edit entry, adjacent-row navigation, caret splitting, anchored composer focus, and draft flushing before view replacement.
+- The forward migration is `supabase/migrations/20261225090000_atomic_origin_script_scene_sync.sql`; historical migrations were not changed.
+
+### Fix-round RED evidence
+
+Atomic synchronization contract before implementation:
+
+```text
+npm run test:unit -- --runInBand \
+  src/lib/script-system/scriptDialogueDerivedTableSync.test.ts \
+  src/app/api/script-dialogue-sync/route.test.ts \
+  src/lib/server/scriptDialogueDocumentSyncService.test.ts \
+  src/components/script-system/useScriptDialogueEditor.test.ts \
+  tests/unit/script-derived-table-sync.test.ts
+
+Test Suites: 4 failed, 1 passed, 5 total
+Tests:       5 failed, 33 passed, 38 total
+```
+
+Dialogue interaction contract before implementation:
+
+```text
+npm run test:unit -- --runInBand \
+  src/components/script-system/ScriptDialogueView.test.tsx \
+  src/components/script-system/useScriptConversationEditor.test.tsx \
+  src/components/script-system/ScriptSplitView.test.tsx
+
+Test Suites: 3 failed, 3 total
+Tests:       5 failed, 30 passed, 35 total
+```
+
+### Fix-round GREEN evidence
+
+Final focused Task 4 gate after the last scene synchronization regression:
+
+```text
+npm run test:unit -- --runInBand \
+  src/components/script-system/ScriptDialogueView.test.tsx \
+  src/components/script-system/useScriptConversationEditor.test.tsx \
+  src/components/script-system/useScriptDialogueEditor.test.ts \
+  src/components/script-system/ScriptSplitView.test.tsx
+
+Test Suites: 4 passed, 4 total
+Tests:       48 passed, 48 total
+Snapshots:   0 total
+```
+
+Synchronization contract gate:
+
+```text
+Test Suites: 7 passed, 7 total
+Tests:       36 passed, 36 total
+```
+
+Branch regression gate:
+
+```text
+Test Suites: 2 skipped, 1 passed, 1 of 3 total
+Tests:       8 skipped, 14 passed, 22 total
+```
+
+The two database suites were skipped by their existing environment guards.
+
+Fresh final static verification after the last source change:
+
+- `npx tsc --noEmit`: passed with exit 0.
+- ESLint over all 16 changed TypeScript/TSX files: passed with exit 0.
+- `git diff --check`: passed with exit 0.
+
+### Fix-round self-review
+
+- Confirmed the route captures the current origin Script fingerprint only when atomic origin synchronization is requested, and the service requires a matching origin operation before entering the transaction.
+- Confirmed Type 4 scene edits reuse the existing atomic `edit` operation with Label as the name field and preserve compiled Content.
+- Confirmed the forward migration uses the existing guarded `pg_get_functiondef` upgrade pattern and fails closed on an unexpected function body.
+- Confirmed branch parsing, graph topology, Storyboard schema, and historical migrations remain unchanged.

@@ -1,7 +1,9 @@
 'use client';
 
 import {
+  forwardRef,
   useMemo,
+  useImperativeHandle,
   useRef,
   useState,
   type KeyboardEvent,
@@ -23,6 +25,10 @@ export type ScriptDialogueViewProps = {
   editor: ScriptConversationEditor;
   branchName?: string;
   onOpenCharacter?: (character: ScriptDialogueCharacter) => void;
+};
+
+export type ScriptDialogueViewHandle = {
+  flushDraft(): Promise<boolean>;
 };
 
 type ComposerKind = ConversationInsert['kind'];
@@ -49,13 +55,13 @@ function Avatar({ character, speaker }: {
   );
 }
 
-export function ScriptDialogueView({
+export const ScriptDialogueView = forwardRef<ScriptDialogueViewHandle, ScriptDialogueViewProps>(function ScriptDialogueView({
   items,
   characters,
   editor,
   branchName,
   onOpenCharacter,
-}: ScriptDialogueViewProps) {
+}: ScriptDialogueViewProps, ref) {
   const defaultSpeaker = characters[0]?.name
     ?? items.find((item): item is Extract<ScriptConversationItem, { kind: 'dialogue' }> => (
       item.kind === 'dialogue'
@@ -72,7 +78,17 @@ export function ScriptDialogueView({
   const [newOptionFor, setNewOptionFor] = useState<string | null>(null);
   const [newOptionText, setNewOptionText] = useState('');
   const [insertAfterId, setInsertAfterId] = useState<string | null>(null);
+  const [choiceDraft, setChoiceDraft] = useState<{
+    itemId: string;
+    rowId: string;
+    index: number;
+    originalText: string;
+    text: string;
+    targetLabel: string;
+    commands: string;
+  } | null>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
+  const editEntryRefs = useRef(new Map<string, HTMLButtonElement>());
 
   const characterByName = useMemo(
     () => new Map(characters.map((character) => [character.name, character])),
@@ -82,10 +98,14 @@ export function ScriptDialogueView({
     () => items.filter((item) => item.kind === 'dialogue' || item.kind === 'narration'),
     [items],
   );
+  const editable = useMemo(
+    () => items.filter((item) => item.kind !== 'choice'),
+    [items],
+  );
 
-  const submitComposer = async () => {
+  const submitComposer = async (): Promise<boolean> => {
     const text = composerText.trim();
-    if (!text || editor.busy) return;
+    if (!text || editor.busy) return !text;
     const position = insertAfterId ? { afterItemId: insertAfterId } : {};
     const input: ConversationInsert = composerKind === 'dialogue'
       ? { kind: 'dialogue', speaker, text, ...position }
@@ -98,7 +118,9 @@ export function ScriptDialogueView({
       setComposerText('');
       setComposerKind('dialogue');
       setInsertAfterId(null);
+      return true;
     }
+    return false;
   };
 
   const composerKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -107,8 +129,10 @@ export function ScriptDialogueView({
     void submitComposer();
   };
 
-  const saveInline = async (item: ScriptConversationItem) => {
-    const text = editingText;
+  const saveInline = async (
+    item: ScriptConversationItem,
+    text = editingText,
+  ): Promise<boolean> => {
     const saved = item.kind === 'dialogue'
       ? await editor.save(item.id, {
         kind: 'dialogue',
@@ -118,11 +142,25 @@ export function ScriptDialogueView({
       })
       : item.kind === 'narration'
         ? await editor.save(item.id, { kind: 'narration', text })
-        : false;
+        : item.kind === 'scene'
+          ? await editor.save(item.id, { kind: 'scene', title: text })
+          : false;
     if (saved) {
       setLocalText((current) => ({ ...current, [item.id]: text }));
       setEditingId(null);
     }
+    return saved;
+  };
+
+  const focusAdjacentEntry = (itemId: string, direction: -1 | 1) => {
+    const index = editable.findIndex((item) => item.id === itemId);
+    const target = editable[index + direction];
+    if (target) editEntryRefs.current.get(target.id)?.focus();
+  };
+
+  const beginEditing = (item: ScriptConversationItem, text: string) => {
+    setEditingId(item.id);
+    setEditingText(text);
   };
 
   const inlineKeyDown = (
@@ -144,7 +182,28 @@ export function ScriptDialogueView({
     }
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
-      void saveInline(item);
+      const caret = event.currentTarget.selectionStart;
+      const before = editingText.slice(0, caret).trimEnd();
+      const after = editingText.slice(caret).trim();
+      void (async () => {
+        if (!await saveInline(item, before || editingText)) return;
+        if (after) {
+          const inserted = item.kind === 'dialogue'
+            ? await editor.insert({
+              kind: 'dialogue', speaker: item.speaker, text: after, afterItemId: item.id,
+            })
+            : item.kind === 'scene'
+              ? await editor.insert({ kind: 'scene', title: after, afterItemId: item.id })
+              : item.kind === 'narration'
+                ? await editor.insert({ kind: 'narration', text: after, afterItemId: item.id })
+                : false;
+          if (!inserted) return;
+        } else {
+          setInsertAfterId(item.id);
+          setComposerKind(item.kind === 'dialogue' ? 'dialogue' : item.kind);
+          requestAnimationFrame(() => composerRef.current?.focus());
+        }
+      })();
     }
   };
 
@@ -160,11 +219,43 @@ export function ScriptDialogueView({
     }
   };
 
+  const saveChoiceDraft = async (): Promise<boolean> => {
+    if (!choiceDraft) return true;
+    const saved = await editor.saveChoice(choiceDraft.rowId, {
+      index: choiceDraft.index,
+      text: choiceDraft.text,
+      ...(choiceDraft.targetLabel.trim() ? { targetLabel: choiceDraft.targetLabel.trim() } : {}),
+      commands: choiceDraft.commands,
+    });
+    if (saved) setChoiceDraft(null);
+    return saved;
+  };
+
   const chooseComposerKind = (kind: ComposerKind) => {
     setComposerKind(kind);
     setAddMenu(false);
     requestAnimationFrame(() => composerRef.current?.focus());
   };
+
+  useImperativeHandle(ref, () => ({
+    async flushDraft() {
+      if (editingId) {
+        const item = items.find((candidate) => candidate.id === editingId);
+        if (item && !await saveInline(item)) return false;
+      }
+      if (choiceDraft && !await saveChoiceDraft()) return false;
+      if (newOptionFor && newOptionText.trim()) {
+        const item = items.find((candidate): candidate is Extract<ScriptConversationItem, { kind: 'choice' }> => (
+          candidate.kind === 'choice' && candidate.id === newOptionFor
+        ));
+        if (item) {
+          await addChoiceOption(item);
+          if (editor.error) return false;
+        }
+      }
+      return composerText.trim() ? submitComposer() : true;
+    },
+  }));
 
   return (
     <div className={styles.root} onKeyDown={(event) => {
@@ -216,10 +307,39 @@ export function ScriptDialogueView({
           ) : null}
           {items.map((item) => {
             if (item.kind === 'scene') {
+              const displayText = localText[item.id] ?? item.title;
+              const isEditing = editingId === item.id;
               return (
-                <section key={item.id} className={styles.sceneCard} aria-label={`Scene ${item.title}`}>
+                <section key={item.id} className={styles.sceneCard} aria-label={`Scene ${displayText}`}>
                   <span>Scene</span>
-                  <h2>{item.title}</h2>
+                  {isEditing ? (
+                    <textarea
+                      autoFocus
+                      aria-label="Edit scene"
+                      value={editingText}
+                      onChange={(event) => setEditingText(event.target.value)}
+                      onKeyDown={(event) => inlineKeyDown(event, item)}
+                      onBlur={() => void saveInline(item)}
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      aria-label={`Edit scene ${displayText}`}
+                      ref={(node) => {
+                        if (node) editEntryRefs.current.set(item.id, node);
+                        else editEntryRefs.current.delete(item.id);
+                      }}
+                      onClick={() => beginEditing(item, displayText)}
+                      onDoubleClick={() => beginEditing(item, displayText)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter' || event.key === ' ') beginEditing(item, displayText);
+                        if (event.key === 'ArrowUp') focusAdjacentEntry(item.id, -1);
+                        if (event.key === 'ArrowDown') focusAdjacentEntry(item.id, 1);
+                      }}
+                    >
+                      <h2>{displayText}</h2>
+                    </button>
+                  )}
                 </section>
               );
             }
@@ -233,16 +353,55 @@ export function ScriptDialogueView({
                   <div className={styles.choiceOptions}>
                     {item.options.map((option) => (
                       <div key={option.index} className={styles.choiceOption}>
-                        <span>{option.text}</span>
-                        {option.targetLabel ? <small>→ {option.targetLabel}</small> : <small>→ End</small>}
-                        <button
-                          type="button"
-                          aria-label={`Remove option ${option.text}`}
-                          disabled={editor.busy}
-                          onClick={() => void editor.saveChoice(item.rowIds[0], { ...option, text: '' })}
-                        >
-                          ×
-                        </button>
+                        {choiceDraft?.itemId === item.id && choiceDraft.index === option.index ? (
+                          <>
+                            <input
+                              autoFocus
+                              aria-label={`Edit option ${choiceDraft.originalText}`}
+                              value={choiceDraft.text}
+                              onChange={(event) => setChoiceDraft((current) => (
+                                current ? { ...current, text: event.target.value } : current
+                              ))}
+                            />
+                            <input
+                              aria-label={`Destination for ${choiceDraft.originalText}`}
+                              value={choiceDraft.targetLabel}
+                              onChange={(event) => setChoiceDraft((current) => (
+                                current ? { ...current, targetLabel: event.target.value } : current
+                              ))}
+                            />
+                            <button
+                              type="button"
+                              aria-label={`Save option ${choiceDraft.originalText}`}
+                              onClick={() => void saveChoiceDraft()}
+                            >Save</button>
+                          </>
+                        ) : (
+                          <>
+                            <span>{option.text}</span>
+                            {option.targetLabel ? <small>→ {option.targetLabel}</small> : <small>→ End</small>}
+                            <button
+                              type="button"
+                              aria-label={`Edit option ${option.text}`}
+                              disabled={editor.busy}
+                              onClick={() => setChoiceDraft({
+                                itemId: item.id,
+                                rowId: item.rowIds[0],
+                                index: option.index,
+                                originalText: option.text,
+                                text: option.text,
+                                targetLabel: option.targetLabel ?? '',
+                                commands: option.commands,
+                              })}
+                            >Edit</button>
+                            <button
+                              type="button"
+                              aria-label={`Remove option ${option.text}`}
+                              disabled={editor.busy}
+                              onClick={() => void editor.saveChoice(item.rowIds[0], { ...option, text: '' })}
+                            >×</button>
+                          </>
+                        )}
                       </div>
                     ))}
                     {newOptionFor === item.id ? (
@@ -283,7 +442,21 @@ export function ScriptDialogueView({
                       onBlur={() => void saveInline(item)}
                     />
                   ) : (
-                    <p onDoubleClick={() => { setEditingId(item.id); setEditingText(displayText); }}>{displayText}</p>
+                    <button
+                      type="button"
+                      aria-label="Edit narration"
+                      ref={(node) => {
+                        if (node) editEntryRefs.current.set(item.id, node);
+                        else editEntryRefs.current.delete(item.id);
+                      }}
+                      onClick={() => beginEditing(item, displayText)}
+                      onDoubleClick={() => beginEditing(item, displayText)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter' || event.key === ' ') beginEditing(item, displayText);
+                        if (event.key === 'ArrowUp') focusAdjacentEntry(item.id, -1);
+                        if (event.key === 'ArrowDown') focusAdjacentEntry(item.id, 1);
+                      }}
+                    >{displayText}</button>
                   )}
                   <RowActions
                     label={label}
@@ -341,7 +514,21 @@ export function ScriptDialogueView({
                         onBlur={() => void saveInline(item)}
                       />
                     ) : (
-                      <p onDoubleClick={() => { setEditingId(item.id); setEditingText(displayText); }}>{displayText}</p>
+                      <button
+                        type="button"
+                        aria-label={`Edit ${item.speaker} dialogue`}
+                        ref={(node) => {
+                          if (node) editEntryRefs.current.set(item.id, node);
+                          else editEntryRefs.current.delete(item.id);
+                        }}
+                        onClick={() => beginEditing(item, displayText)}
+                        onDoubleClick={() => beginEditing(item, displayText)}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter' || event.key === ' ') beginEditing(item, displayText);
+                          if (event.key === 'ArrowUp') focusAdjacentEntry(item.id, -1);
+                          if (event.key === 'ArrowDown') focusAdjacentEntry(item.id, 1);
+                        }}
+                      >{displayText}</button>
                     )}
                   </div>
                   <RowActions
@@ -435,7 +622,7 @@ export function ScriptDialogueView({
       </footer>
     </div>
   );
-}
+});
 
 function RowActions({
   label,

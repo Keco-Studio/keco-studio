@@ -8,6 +8,7 @@ export type ScriptDialogueDocumentSyncInput = {
   documentId: string;
   expected: DocumentStateToken;
   command: ScriptDialogueDocumentCommand;
+  synchronizeOriginScript?: boolean;
 };
 
 export type ScriptDialogueDocumentSyncResult = {

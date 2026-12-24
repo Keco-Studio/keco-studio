@@ -15,6 +15,7 @@ export type DerivedDialogueFieldKeys = {
   typeKey: string;
   nameKey: string;
   contentKey: string;
+  labelKey?: string;
 };
 
 export type DerivedDialogueCommandPlan =
@@ -47,7 +48,7 @@ export type DerivedDialogueTableOperation =
       speaker: string;
       action: string;
       dialogue: string;
-      speechType: '1' | '2' | '3';
+      speechType: '1' | '2' | '3' | '4';
     })
   | (DerivedDialogueTableOperationFields & {
       type: 'insert';
@@ -93,6 +94,61 @@ function blockMatchesSourceText(block: ScriptDialogueBlock, value: string): bool
     sourceTextForDialogueBlock(block, 'first'),
     sourceTextForDialogueBlock(block, 'last'),
   ].some((candidate) => normalized(candidate) === target);
+}
+
+function buildSceneOperation(
+  libraryId: string,
+  rows: AssetRow[],
+  fields: DerivedDialogueFieldKeys,
+  command: ScriptDialogueDocumentCommand,
+): DerivedDialogueTableOperation | null | undefined {
+  const labelKey = fields.labelKey;
+  if (!labelKey || (command.type !== 'edit' && command.type !== 'delete')) return undefined;
+  if (command.type === 'edit' && command.role !== 'narration') return undefined;
+
+  const scenes = rows.filter((row) => (
+    String(row.propertyValues[fields.typeKey] ?? '').trim() === '4'
+  ));
+  const stable = command.blockId
+    ? scenes.filter((row) => row.id === command.blockId)
+    : [];
+  const previousTexts = command.type === 'edit'
+    ? [command.previousText]
+    : command.previousTexts;
+  const labels = previousTexts.map(normalized).filter(Boolean);
+  const byLabel = labels.length === 1
+    ? scenes.filter((row) => normalized(String(row.propertyValues[labelKey] ?? '')) === labels[0])
+    : [];
+  const matches = stable.length > 0 ? stable : byLabel;
+  if (matches.length === 0) return undefined;
+  if (matches.length !== 1) return null;
+  const scene = matches[0];
+
+  const operationFields: DerivedDialogueTableOperationFields = {
+    libraryId,
+    typeFieldId: fields.typeKey,
+    nameFieldId: fields.nameKey,
+    contentFieldId: fields.contentKey,
+  };
+  if (command.type === 'delete') {
+    return {
+      ...operationFields,
+      type: 'delete',
+      actionRowId: null,
+      speechRowId: scene.id,
+    };
+  }
+  return {
+    ...operationFields,
+    type: 'edit',
+    nameFieldId: labelKey,
+    actionRowId: null,
+    speechRowId: scene.id,
+    speaker: command.nextText.trim(),
+    action: '',
+    dialogue: String(scene.propertyValues[fields.contentKey] ?? ''),
+    speechType: '4',
+  };
 }
 
 export function planDerivedDialogueCommand(
@@ -272,6 +328,8 @@ export function buildDerivedDialogueTableOperation(
   fields: DerivedDialogueFieldKeys,
   command: ScriptDialogueDocumentCommand,
 ): DerivedDialogueTableOperation | null {
+  const sceneOperation = buildSceneOperation(libraryId, rows, fields, command);
+  if (sceneOperation !== undefined) return sceneOperation;
   const plan = planDerivedDialogueCommand(rows, fields, command);
   if (!plan) return null;
 

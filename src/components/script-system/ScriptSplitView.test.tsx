@@ -8,6 +8,7 @@ import type { AssetRow } from '@/lib/types/libraryAssets';
 
 const replace = jest.fn();
 const waitForIdle = jest.fn(async () => true);
+const insertSourceBlock = jest.fn(async (_input: unknown) => true);
 let mockSearchParams = new URLSearchParams();
 
 jest.mock('next/navigation', () => ({
@@ -31,7 +32,9 @@ jest.mock('./useScriptDialogueEditor', () => ({
     canRedo: false,
     waitForIdle,
     refreshAfterFlow: async () => {},
-    insertSourceBlock: async () => true,
+    insertSourceBlock,
+    saveSourceBlock: async () => true,
+    deleteSourceBlock: async () => true,
     insertAfterBlock: async () => {},
     saveBlock: async () => {},
     deleteBlock: async () => {},
@@ -58,6 +61,7 @@ beforeEach(() => {
   replace.mockReset();
   waitForIdle.mockClear();
   waitForIdle.mockResolvedValue(true);
+  insertSourceBlock.mockClear();
 });
 
 afterEach(cleanup);
@@ -420,6 +424,23 @@ describe('Script workspace views', () => {
     rerender(workspace());
     fireEvent.click(screen.getByRole('button', { name: 'Dialogue' }));
     await waitFor(() => expect(replace).toHaveBeenCalledWith('/script-system/project-1/script/lib'));
+  });
+
+  it('flushes a local composer draft before switching views', async () => {
+    render(workspace());
+    fireEvent.click(screen.getByRole('button', { name: 'Add block' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Narration' }));
+    fireEvent.change(screen.getByLabelText('Write the next line'), {
+      target: { value: 'A bell rings.' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Flow Chart' }));
+
+    await waitFor(() => expect(insertSourceBlock).toHaveBeenCalledWith(expect.objectContaining({
+      kind: 'narration', text: 'A bell rings.',
+    })));
+    expect(insertSourceBlock.mock.invocationCallOrder[0])
+      .toBeLessThan(replace.mock.invocationCallOrder[0]);
   });
 
   it('keeps the selected graph node when switching back to Dialogue', () => {
