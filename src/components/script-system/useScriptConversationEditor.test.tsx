@@ -20,6 +20,9 @@ function dialogueEditor(): DialogueEditorDouble {
     waitForIdle: jest.fn(async () => true),
     refreshAfterFlow: jest.fn(async () => undefined),
     insertSourceBlock: jest.fn(async () => true),
+    rollbackSourceInsert: jest.fn(async (_input: Parameters<
+      DialogueEditorDouble['rollbackSourceInsert']
+    >[0]) => true),
     saveSourceBlock: jest.fn(async () => true),
     deleteSourceBlock: jest.fn(async () => true),
     convertSourceBlock: jest.fn(async () => true),
@@ -74,6 +77,48 @@ function response(body: unknown, status = 200): Response {
 }
 
 describe('useScriptConversationEditor', () => {
+  it('removes an inserted split tail when shortening the original fails', async () => {
+    const dialogue = dialogueEditor();
+    const rollbackSourceInsert = jest.fn(async (_input: Parameters<
+      DialogueEditorDouble['rollbackSourceInsert']
+    >[0]) => true);
+    Object.assign(dialogue, { rollbackSourceInsert });
+    (dialogue.saveBlock as jest.MockedFunction<typeof dialogue.saveBlock>)
+      .mockResolvedValueOnce(false);
+    const queryClient = new QueryClient();
+    const { result } = renderHook(() => useScriptConversationEditor({
+      projectId: 'project-1',
+      libraryId: 'library-1',
+      items,
+      dialogueEditor: dialogue,
+    }), { wrapper: wrapper(queryClient) });
+
+    await act(async () => {
+      await expect((result.current as unknown as {
+        split(itemId: string, before: string, after: string): Promise<boolean>;
+      }).split(items[0].id, 'Wait', 'here.')).resolves.toBe(false);
+    });
+
+    expect(dialogue.insertAfterBlock).toHaveBeenCalledWith(
+      items[0].id,
+      'Mara',
+      { action: '', dialogue: 'here.' },
+      { sourceBlockId: expect.any(String) },
+    );
+    const sourceBlockId = (dialogue.insertAfterBlock as jest.MockedFunction<
+      typeof dialogue.insertAfterBlock
+    >).mock.calls[0]?.[3]?.sourceBlockId;
+    expect(dialogue.saveBlock).toHaveBeenCalledWith(items[0].id, {
+      action: 'waits',
+      dialogue: 'Wait',
+    });
+    expect(rollbackSourceInsert).toHaveBeenCalledWith({
+      blockId: sourceBlockId,
+      sourceText: 'Mara：here.',
+      synchronizeOriginScript: true,
+    });
+  });
+
   it('delegates dialogue mutations to the production dialogue editor', async () => {
     const dialogue = dialogueEditor();
     const queryClient = new QueryClient();
@@ -249,11 +294,16 @@ describe('useScriptConversationEditor', () => {
     });
     expect(dialogue.deleteSourceBlock).toHaveBeenCalledWith({
       blockId: scene.id,
-      sourceText: 'Moonlit dock',
+      sourceText: 'Upper hall',
     });
   });
 
   it('converts dialogue and narration through stable source block synchronization', async () => {
+    const legacyCueId = '33333333-3333-4333-8333-333333333333';
+    const legacyDialogue: Extract<ScriptConversationItem, { kind: 'dialogue' }> = {
+      ...items[0] as Extract<ScriptConversationItem, { kind: 'dialogue' }>,
+      rowIds: [legacyCueId, items[0].id],
+    };
     const narration = {
       kind: 'narration' as const,
       id: '22222222-2222-4222-8222-222222222222',
@@ -265,12 +315,12 @@ describe('useScriptConversationEditor', () => {
     const { result } = renderHook(() => useScriptConversationEditor({
       projectId: 'project-1',
       libraryId: 'library-1',
-      items: [items[0], narration],
+      items: [legacyDialogue, narration],
       dialogueEditor: dialogue,
     }), { wrapper: wrapper(queryClient) });
 
     await act(async () => {
-      await expect(result.current.convert(items[0].id, 'narration')).resolves.toBe(true);
+      await expect(result.current.convert(legacyDialogue.id, 'narration')).resolves.toBe(true);
       await expect(result.current.convert(narration.id, 'dialogue', 'Ivo')).resolves.toBe(true);
     });
 
@@ -282,6 +332,9 @@ describe('useScriptConversationEditor', () => {
       nextKind: 'narration',
       previousSpeaker: 'Mara',
       previousSpeechType: '2',
+      pairedCueBlockId: legacyCueId,
+      pairedCueText: 'waits',
+      pairedSpeechText: 'Mara：Hello',
     });
     expect(dialogue.convertSourceBlock).toHaveBeenNthCalledWith(2, {
       blockId: narration.id,

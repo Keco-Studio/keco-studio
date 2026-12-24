@@ -15,6 +15,7 @@ export type ScriptDialogueDocumentSyncResult = {
   state: { markdown: string; token: DocumentStateToken };
   plotPlan?: StoryPlotPlan;
   updatedLibraryIds?: string[];
+  changedBlockIds?: string[];
 };
 
 export type ScriptDialogueDocumentSyncError = Error & {

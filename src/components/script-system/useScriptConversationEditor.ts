@@ -29,6 +29,7 @@ export type ScriptConversationEditor = {
   retryable: boolean;
   flush(): Promise<boolean>;
   insert(input: ConversationInsert): Promise<boolean>;
+  split(itemId: string, before: string, after: string): Promise<boolean>;
   save(itemId: string, values: ConversationDraft): Promise<boolean>;
   saveChoice(rowId: string, option: ScriptChoiceOption): Promise<boolean>;
   remove(itemId: string): Promise<boolean>;
@@ -44,6 +45,7 @@ type DialogueEditor = Pick<ReturnType<typeof useScriptDialogueEditor>,
   | 'refreshAfterFlow'
   | 'insertAfterBlock'
   | 'insertSourceBlock'
+  | 'rollbackSourceInsert'
   | 'saveSourceBlock'
   | 'deleteSourceBlock'
   | 'convertSourceBlock'
@@ -118,6 +120,7 @@ export function useScriptConversationEditor(input: {
 }): ScriptConversationEditor {
   const { projectId, libraryId, items, dialogueEditor } = input;
   const locked = useRef(false);
+  const persistedSceneTitles = useRef(new Map<string, string>());
   const [flowBusy, setFlowBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [retryable, setRetryable] = useState(false);
@@ -263,13 +266,55 @@ export function useScriptConversationEditor(input: {
       return dialogueEditor.saveBlock(itemId, { action: '', dialogue: values.text });
     }
     if (values.kind === 'scene' && item.kind === 'scene') {
-      return dialogueEditor.saveSourceBlock({
+      const saved = await dialogueEditor.saveSourceBlock({
         blockId: item.id,
-        previousText: item.title,
+        previousText: persistedSceneTitles.current.get(item.id) ?? item.title,
         nextText: values.title,
       });
+      if (saved) persistedSceneTitles.current.set(item.id, values.title);
+      return saved;
     }
     return fail('This conversation row cannot be edited with the supplied values.');
+  }, [dialogueEditor, fail, items]);
+
+  const split = useCallback(async (itemId: string, before: string, after: string) => {
+    const item = items.find((candidate) => candidate.id === itemId);
+    if (!item || item.kind === 'choice') return fail('This conversation row cannot be split.');
+    const sourceBlockId = requestId();
+    const inserted = item.kind === 'dialogue'
+      ? await dialogueEditor.insertAfterBlock(
+        item.id,
+        item.speaker,
+        { action: '', dialogue: after },
+        { sourceBlockId },
+      )
+      : await dialogueEditor.insertSourceBlock({
+        kind: item.kind,
+        text: after,
+        afterText: sourceText(item)!,
+        sourceBlockId,
+      });
+    if (!inserted) return false;
+
+    const saved = item.kind === 'dialogue'
+      ? await dialogueEditor.saveBlock(item.id, { action: item.action, dialogue: before })
+      : item.kind === 'narration'
+        ? await dialogueEditor.saveBlock(item.id, { action: '', dialogue: before })
+        : await dialogueEditor.saveSourceBlock({
+          blockId: item.id,
+          previousText: item.title,
+          nextText: before,
+        });
+    if (saved) return true;
+
+    await dialogueEditor.rollbackSourceInsert({
+      blockId: sourceBlockId,
+      sourceText: item.kind === 'dialogue'
+        ? `${item.speaker}：${after}`
+        : item.kind === 'scene' ? `**${after}**` : `*${after}*`,
+      synchronizeOriginScript: item.kind !== 'narration',
+    });
+    return false;
   }, [dialogueEditor, fail, items]);
 
   const remove = useCallback(async (itemId: string) => {
@@ -286,12 +331,14 @@ export function useScriptConversationEditor(input: {
       const beforeText = items.slice(itemIndex + 1)
         .map(sourceFirstText)
         .find((text): text is string => Boolean(text));
-      return dialogueEditor.deleteSourceBlock({
+      const removed = await dialogueEditor.deleteSourceBlock({
         blockId: item.id,
-        sourceText: item.title,
+        sourceText: persistedSceneTitles.current.get(item.id) ?? item.title,
         ...(afterText ? { afterText } : {}),
         ...(beforeText ? { beforeText } : {}),
       });
+      if (removed) persistedSceneTitles.current.delete(item.id);
+      return removed;
     }
     return fail('Remove scene and choice rows with their production-specific controls.');
   }, [dialogueEditor, fail, items]);
@@ -309,6 +356,9 @@ export function useScriptConversationEditor(input: {
     if (kind === 'dialogue' && !speaker?.trim()) {
       return fail('Choose a speaker before converting narration to dialogue.');
     }
+    const pairedCueBlockId = item.kind === 'dialogue' && item.action.trim()
+      ? item.rowIds.find((rowId) => rowId !== item.id)
+      : undefined;
     return dialogueEditor.convertSourceBlock({
       blockId: item.id,
       previousText: sourceText(item)!,
@@ -320,6 +370,11 @@ export function useScriptConversationEditor(input: {
         previousSpeechType: item.speechType,
       } : {}),
       ...(kind === 'dialogue' ? { nextSpeaker: speaker!.trim() } : {}),
+      ...(item.kind === 'dialogue' && pairedCueBlockId ? {
+        pairedCueBlockId,
+        pairedCueText: item.action.trim(),
+        pairedSpeechText: `${item.speaker}：${item.dialogue}`,
+      } : {}),
     });
   }, [dialogueEditor, fail, items]);
 
@@ -339,6 +394,7 @@ export function useScriptConversationEditor(input: {
     retryable,
     flush: dialogueEditor.waitForIdle,
     insert,
+    split,
     save,
     saveChoice,
     remove,

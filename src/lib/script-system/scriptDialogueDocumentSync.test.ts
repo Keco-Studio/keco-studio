@@ -1,8 +1,10 @@
 import { applyScriptDialogueCommand } from './scriptDialogueDocumentSync';
+import { listScriptSourceBlocks } from './scriptDocumentBlocks';
 
 const A = '22222222-2222-4222-8222-222222222222';
 const B = '33333333-3333-4333-8333-333333333333';
 const C = '44444444-4444-4444-8444-444444444444';
+const D = '55555555-5555-4555-8555-555555555555';
 const source = [
   `<BlockAnchor id="${A}" />Ada：Hello`,
   `<BlockAnchor id="${B}" />Rain falls.`,
@@ -54,6 +56,53 @@ describe('script dialogue document sync', () => {
     } as never);
     expect(restored.markdown).toContain(`<BlockAnchor id="${A}" />Ada：Hello`);
     expect(restored.markdown).not.toContain('*Ada：Hello*');
+  });
+
+  it('deletes and exactly restores a legacy standalone dialogue cue', () => {
+    const legacy = [
+      `<BlockAnchor id="${D}" />waits`,
+      `<BlockAnchor id="${A}" />Mara：Hello`,
+    ].join('\n\n');
+    const toNarration = {
+      type: 'edit' as const,
+      role: 'narration' as const,
+      blockId: A,
+      previousText: 'Mara（waits）：Hello',
+      nextText: 'Hello',
+      sourceFormat: 'emphasis' as const,
+      speechType: '3' as const,
+      speaker: 'Narrator',
+      pairedCueBlockId: D,
+      pairedCueText: 'waits',
+      pairedSpeechText: 'Mara：Hello',
+    };
+    const narration = applyScriptDialogueCommand(legacy, toNarration as never);
+    expect(listScriptSourceBlocks(narration.markdown).map(({ blockId, text }) => (
+      { blockId, text }
+    ))).toEqual([{ blockId: A, text: 'Hello' }]);
+
+    const toDialogue = {
+      ...toNarration,
+      previousText: 'Hello',
+      nextText: 'Mara（waits）：Hello',
+      sourceFormat: 'plain' as const,
+      speechType: '2' as const,
+      speaker: 'Mara',
+    };
+    const restored = applyScriptDialogueCommand(narration.markdown, toDialogue as never);
+    expect(listScriptSourceBlocks(restored.markdown).map(({ blockId, text }) => (
+      { blockId, text }
+    ))).toEqual([
+      { blockId: D, text: 'waits' },
+      { blockId: A, text: 'Mara：Hello' },
+    ]);
+
+    const restoredAgain = applyScriptDialogueCommand(restored.markdown, toDialogue as never);
+    expect(listScriptSourceBlocks(restoredAgain.markdown).map(({ blockId }) => blockId))
+      .toEqual([D, A]);
+    const redone = applyScriptDialogueCommand(restored.markdown, toNarration as never);
+    expect(listScriptSourceBlocks(redone.markdown).map(({ blockId }) => blockId))
+      .toEqual([A]);
   });
 
   it('deletes only the matching source block', () => {

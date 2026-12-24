@@ -1,7 +1,7 @@
 /** @jest-environment jsdom */
 
 import React, { type PropsWithChildren } from 'react';
-import { describe, expect, it, jest } from '@jest/globals';
+import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import { act, renderHook } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -34,6 +34,26 @@ import {
 } from './useScriptDialogueEditor';
 import { queryKeys } from '@/lib/utils/queryKeys';
 import { syncScriptDialogueDocumentWithConflictRetry } from '@/lib/script-system/scriptDialogueDocumentSyncClient';
+import { applyScriptDialogueCommand } from '@/lib/script-system/scriptDialogueDocumentSync';
+
+if (!globalThis.structuredClone) {
+  Object.defineProperty(globalThis, 'structuredClone', {
+    configurable: true,
+    value: <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T,
+  });
+}
+
+afterEach(() => {
+  const sync = syncScriptDialogueDocumentWithConflictRetry as jest.MockedFunction<
+    typeof syncScriptDialogueDocumentWithConflictRetry
+  >;
+  sync.mockReset();
+  sync.mockImplementation(async (input) => ({
+    state: { markdown: '', token: { epoch: 1, revision: 2 } },
+    updatedLibraryIds: ['current-script'],
+    input,
+  } as never));
+});
 
 function row(id: string, type: string, speaker: string): AssetRow {
   return {
@@ -258,6 +278,60 @@ describe('useScriptDialogueEditor character side', () => {
 });
 
 describe('useScriptDialogueEditor source-backed insertion', () => {
+  it('removes a compensated split tail and its insert history', async () => {
+    const existingId = '11111111-1111-4111-8111-111111111111';
+    const tailId = '22222222-2222-4222-8222-222222222222';
+    const rows = [row(existingId, '2', 'Hero')];
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(queryKeys.libraryAssets('current-script'), rows);
+    const sync = syncScriptDialogueDocumentWithConflictRetry as jest.MockedFunction<
+      typeof syncScriptDialogueDocumentWithConflictRetry
+    >;
+    let markdown = `<BlockAnchor id="${existingId}" />Hero：${existingId}`;
+    sync.mockReset();
+    sync.mockImplementation(async (input) => {
+      const transformed = applyScriptDialogueCommand(markdown, input.command);
+      markdown = transformed.markdown;
+      return {
+        state: { markdown, token: { epoch: 1, revision: 2 } },
+        updatedLibraryIds: ['current-script'],
+        changedBlockIds: transformed.changedBlockIds,
+      };
+    });
+    const { result } = renderHook(() => useScriptDialogueEditor({
+      supabase: {} as SupabaseClient,
+      libraryId: 'current-script',
+      rows,
+      selectedRows: rows,
+      fields: { typeKey: 'type', nameKey: 'name', contentKey: 'content' },
+      projectId: 'project-1',
+      sourceDocumentId: 'document-1',
+      sourceToken: { epoch: 1, revision: 1 },
+    }), { wrapper: queryWrapper(queryClient) });
+
+    await act(async () => {
+      await expect(result.current.insertAfterBlock(existingId, 'Hero', {
+        action: '', dialogue: 'here.',
+      }, { sourceBlockId: tailId })).resolves.toBe(true);
+    });
+    expect(result.current.canUndo).toBe(true);
+    await act(async () => {
+      await expect(result.current.rollbackSourceInsert({
+        blockId: tailId,
+        sourceText: 'Hero：here.',
+        synchronizeOriginScript: true,
+      })).resolves.toBe(true);
+    });
+
+    expect(markdown).toContain(`<BlockAnchor id="${existingId}" />Hero：${existingId}`);
+    expect(markdown).not.toContain(tailId);
+    expect(result.current.canUndo).toBe(false);
+    expect(sync.mock.calls[1][0]).toMatchObject({
+      synchronizeOriginScript: true,
+      command: { type: 'delete', blockId: tailId, previousTexts: ['Hero：here.'] },
+    });
+  });
+
   it('inserts scene and narration source blocks through document synchronization', async () => {
     const rows = [row('11111111-1111-4111-8111-111111111111', '2', 'Hero')];
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -397,6 +471,9 @@ describe('useScriptDialogueEditor source-backed insertion', () => {
         sourceText: 'Upper hall',
       })).resolves.toBe(true);
     });
+    await act(async () => {
+      await expect(result.current.undo()).resolves.toBe(true);
+    });
 
     expect(sync.mock.calls[0][0]).toMatchObject({
       synchronizeOriginScript: true,
@@ -409,6 +486,16 @@ describe('useScriptDialogueEditor source-backed insertion', () => {
       synchronizeOriginScript: true,
       command: {
         type: 'delete', blockId: rows[0].id, previousTexts: ['Upper hall'],
+      },
+    });
+    expect(sync.mock.calls[2][0]).toMatchObject({
+      synchronizeOriginScript: true,
+      command: {
+        type: 'insert',
+        blockId: rows[0].id,
+        text: '**Upper hall**',
+        speechType: '4',
+        derivedContent: rows[0].id,
       },
     });
   });
@@ -539,6 +626,77 @@ describe('useScriptDialogueEditor source-backed insertion', () => {
       synchronizeOriginScript: true,
       command: sync.mock.calls[0][0].command,
     });
+  });
+
+  it('records a legacy source cue for exact conversion undo and redo', async () => {
+    const actionId = '11111111-1111-4111-8111-111111111111';
+    const speechId = '22222222-2222-4222-8222-222222222222';
+    const rows = [row(actionId, '3', 'Hero'), row(speechId, '2', 'Hero')];
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(queryKeys.libraryAssets('current-script'), rows);
+    const sync = syncScriptDialogueDocumentWithConflictRetry as jest.MockedFunction<
+      typeof syncScriptDialogueDocumentWithConflictRetry
+    >;
+    sync.mockReset();
+    sync.mockResolvedValue({
+      state: { markdown: '', token: { epoch: 1, revision: 2 } },
+      updatedLibraryIds: ['current-script'],
+      changedBlockIds: [actionId, speechId],
+    } as never);
+    const { result } = renderHook(() => useScriptDialogueEditor({
+      supabase: {} as SupabaseClient,
+      libraryId: 'current-script',
+      rows,
+      selectedRows: rows,
+      fields: { typeKey: 'type', nameKey: 'name', contentKey: 'content' },
+      projectId: 'project-1',
+      sourceDocumentId: 'document-1',
+      sourceToken: { epoch: 1, revision: 1 },
+    }), { wrapper: queryWrapper(queryClient) });
+
+    await act(async () => {
+      await expect((result.current.convertSourceBlock as (input: {
+        blockId: string;
+        previousText: string;
+        text: string;
+        previousKind: 'dialogue';
+        nextKind: 'narration';
+        previousSpeaker: string;
+        previousSpeechType: '2';
+        pairedCueBlockId: string;
+        pairedCueText: string;
+        pairedSpeechText: string;
+      }) => Promise<boolean>)({
+        blockId: speechId,
+        previousText: 'Hero（waits）：Hello',
+        text: 'Hello',
+        previousKind: 'dialogue',
+        nextKind: 'narration',
+        previousSpeaker: 'Hero',
+        previousSpeechType: '2',
+        pairedCueBlockId: actionId,
+        pairedCueText: 'waits',
+        pairedSpeechText: 'Hero：Hello',
+      })).resolves.toBe(true);
+    });
+    await act(async () => {
+      await expect(result.current.undo()).resolves.toBe(true);
+    });
+    await act(async () => {
+      await expect(result.current.redo()).resolves.toBe(true);
+    });
+
+    expect(sync.mock.calls[0][0].command).toMatchObject({
+      pairedCueBlockId: actionId,
+      pairedCueText: 'waits',
+      pairedSpeechText: 'Hero：Hello',
+    });
+    expect(sync.mock.calls[1][0].command).toMatchObject({
+      pairedCueBlockId: actionId,
+      pairedCueText: 'waits',
+      pairedSpeechText: 'Hero：Hello',
+    });
+    expect(sync.mock.calls[2][0].command).toEqual(sync.mock.calls[0][0].command);
   });
 });
 

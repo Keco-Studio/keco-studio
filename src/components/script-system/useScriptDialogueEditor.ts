@@ -371,6 +371,7 @@ export function useScriptDialogueEditor({
     blockId: string | null,
     speaker: string,
     draft?: { action: string; dialogue: string },
+    options?: { sourceBlockId?: string },
   ) => {
     if (!supabase || !fields || busyRef.current) return false;
     busyRef.current = true;
@@ -397,7 +398,7 @@ export function useScriptDialogueEditor({
         const sourceText = draft.action.trim()
           ? `${speaker}（${draft.action.trim()}）：${draft.dialogue.trim()}`
           : `${speaker}：${draft.dialogue.trim()}`;
-        const sourceBlockId = createClientUuid();
+        const sourceBlockId = options?.sourceBlockId ?? createClientUuid();
         const afterText = previous ? sourceTextForDialogueBlock(previous, 'last') : undefined;
         const beforeText = next ? sourceTextForDialogueBlock(next, 'first') : undefined;
         await syncSource({
@@ -539,10 +540,11 @@ export function useScriptDialogueEditor({
     kind: 'scene' | 'narration';
     text: string;
     afterText?: string;
+    sourceBlockId?: string;
   }) => {
     if (!isDerivedScript || !input.text.trim() || busyRef.current) return false;
     busyRef.current = true;
-    const blockId = createClientUuid();
+    const blockId = input.sourceBlockId ?? createClientUuid();
     const sourceText = input.kind === 'scene'
       ? `**${input.text.trim()}**`
       : `*${input.text.trim()}*`;
@@ -574,6 +576,36 @@ export function useScriptDialogueEditor({
       busyRef.current = false;
     }
   }, [isDerivedScript, pushHistory, refresh, syncSource]);
+
+  const rollbackSourceInsert = useCallback(async (input: {
+    blockId: string;
+    sourceText: string;
+    synchronizeOriginScript: boolean;
+  }) => {
+    if (!isDerivedScript || busyRef.current) return false;
+    busyRef.current = true;
+    try {
+      await syncSource({
+        type: 'delete',
+        blockId: input.blockId,
+        previousTexts: [input.sourceText],
+      }, input.synchronizeOriginScript);
+      setHistoryPast((previous) => {
+        const latest = previous[previous.length - 1];
+        return latest?.type === 'source-insert' && latest.blockId === input.blockId
+          ? previous.slice(0, -1)
+          : previous;
+      });
+      void refresh();
+      return true;
+    } catch (error) {
+      console.error(error);
+      showErrorToast('Failed to roll back split insertion');
+      return false;
+    } finally {
+      busyRef.current = false;
+    }
+  }, [isDerivedScript, refresh, syncSource]);
 
   const saveSourceBlock = useCallback(async (input: {
     blockId: string;
@@ -618,6 +650,9 @@ export function useScriptDialogueEditor({
     previousSpeaker?: string;
     nextSpeaker?: string;
     previousSpeechType?: '1' | '2';
+    pairedCueBlockId?: string;
+    pairedCueText?: string;
+    pairedSpeechText?: string;
   }) => {
     if (!isDerivedScript || busyRef.current) return false;
     const nextSpeaker = input.nextKind === 'dialogue' ? input.nextSpeaker?.trim() : 'Narrator';
@@ -631,7 +666,7 @@ export function useScriptDialogueEditor({
     const previousSpeechType = input.previousKind === 'dialogue'
       ? input.previousSpeechType ?? resolveSpeechTypeForSpeaker(input.previousSpeaker ?? '', rows, fields ?? {})
       : '3';
-    const redo: Extract<ScriptDialogueDocumentCommand, { type: 'edit' }> = {
+    const redoBase: Extract<ScriptDialogueDocumentCommand, { type: 'edit' }> = {
       type: 'edit',
       role: 'narration',
       blockId: input.blockId,
@@ -641,19 +676,39 @@ export function useScriptDialogueEditor({
       speechType: nextSpeechType,
       speaker: nextSpeaker,
     };
-    const undo: Extract<ScriptDialogueDocumentCommand, { type: 'edit' }> = {
-      type: 'edit',
-      role: 'narration',
-      blockId: input.blockId,
-      previousText: nextText,
-      nextText: input.previousText,
-      sourceFormat: input.previousKind === 'dialogue' ? 'plain' : 'emphasis',
-      speechType: previousSpeechType,
-      speaker: input.previousKind === 'dialogue' ? input.previousSpeaker : 'Narrator',
-    };
+    const cueMetadata = input.pairedCueBlockId
+      && input.pairedCueText
+      && input.pairedSpeechText
+      ? {
+        pairedCueBlockId: input.pairedCueBlockId,
+        pairedCueText: input.pairedCueText,
+        pairedSpeechText: input.pairedSpeechText,
+      }
+      : {};
+    const candidateRedo = { ...redoBase, ...cueMetadata };
     busyRef.current = true;
     try {
-      await syncSource(redo, true);
+      const result = await syncSource(candidateRedo, true);
+      const cueWasChanged = Boolean(
+        input.pairedCueBlockId
+        && result?.changedBlockIds?.includes(input.pairedCueBlockId),
+      );
+      const persistedCueMetadata = cueWasChanged ? cueMetadata : {};
+      const redo: Extract<ScriptDialogueDocumentCommand, { type: 'edit' }> = {
+        ...redoBase,
+        ...persistedCueMetadata,
+      };
+      const undo: Extract<ScriptDialogueDocumentCommand, { type: 'edit' }> = {
+        type: 'edit',
+        role: 'narration',
+        blockId: input.blockId,
+        previousText: nextText,
+        nextText: input.previousText,
+        sourceFormat: input.previousKind === 'dialogue' ? 'plain' : 'emphasis',
+        speechType: previousSpeechType,
+        speaker: input.previousKind === 'dialogue' ? input.previousSpeaker : 'Narrator',
+        ...persistedCueMetadata,
+      };
       pushHistory({ type: 'source-edit', undo, redo });
       void refresh();
       return true;
@@ -1291,8 +1346,13 @@ export function useScriptDialogueEditor({
   }, [applySpeakerSideHistory, fields, historyFuture, libraryId, queryClient, refresh, rows, supabase, syncSource]);
 
   const queuedInsertAfterBlock = useCallback(
-    (blockId: string | null, speaker: string, draft?: { action: string; dialogue: string }) => enqueueCommand(
-      () => insertAfterBlock(blockId, speaker, draft),
+    (
+      blockId: string | null,
+      speaker: string,
+      draft?: { action: string; dialogue: string },
+      options?: { sourceBlockId?: string },
+    ) => enqueueCommand(
+      () => insertAfterBlock(blockId, speaker, draft, options),
     ),
     [enqueueCommand, insertAfterBlock],
   );
@@ -1303,10 +1363,21 @@ export function useScriptDialogueEditor({
     [enqueueCommand, saveBlock],
   );
   const queuedInsertSourceBlock = useCallback(
-    (input: { kind: 'scene' | 'narration'; text: string; afterText?: string }) => (
+    (input: {
+      kind: 'scene' | 'narration';
+      text: string;
+      afterText?: string;
+      sourceBlockId?: string;
+    }) => (
       enqueueCommand(() => insertSourceBlock(input))
     ),
     [enqueueCommand, insertSourceBlock],
+  );
+  const queuedRollbackSourceInsert = useCallback(
+    (input: Parameters<typeof rollbackSourceInsert>[0]) => (
+      enqueueCommand(() => rollbackSourceInsert(input))
+    ),
+    [enqueueCommand, rollbackSourceInsert],
   );
   const queuedSaveSourceBlock = useCallback(
     (input: { blockId: string; previousText: string; nextText: string }) => (
@@ -1383,6 +1454,7 @@ export function useScriptDialogueEditor({
     canRedo: !isBusy && historyFuture.length > 0,
     insertAfterBlock: queuedInsertAfterBlock,
     insertSourceBlock: queuedInsertSourceBlock,
+    rollbackSourceInsert: queuedRollbackSourceInsert,
     saveSourceBlock: queuedSaveSourceBlock,
     deleteSourceBlock: queuedDeleteSourceBlock,
     convertSourceBlock: queuedConvertSourceBlock,

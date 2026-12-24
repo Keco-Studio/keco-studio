@@ -36,6 +36,7 @@ function editor(overrides: Partial<ScriptConversationEditor> = {}): ScriptConver
     retryable: false,
     flush: jest.fn(async () => true),
     insert: jest.fn(async () => true),
+    split: jest.fn(async () => true),
     save: jest.fn(async () => true),
     saveChoice: jest.fn(async () => true),
     remove: jest.fn(async () => true),
@@ -172,14 +173,7 @@ describe('ScriptDialogueView', () => {
     (input as HTMLTextAreaElement).setSelectionRange(4, 4);
     fireEvent.keyDown(input, { key: 'Enter' });
 
-    await waitFor(() => expect(api.save).toHaveBeenCalledWith('line-1', {
-      kind: 'dialogue', speaker: 'Mara', action: '', text: 'Wait',
-    }));
-    expect(api.insert).toHaveBeenCalledWith({
-      kind: 'dialogue', speaker: 'Mara', text: 'here.', afterItemId: 'line-1',
-    });
-    expect((api.insert as jest.Mock).mock.invocationCallOrder[0])
-      .toBeLessThan((api.save as jest.Mock).mock.invocationCallOrder[0]);
+    await waitFor(() => expect(api.split).toHaveBeenCalledWith('line-1', 'Wait', 'here.'));
   });
 
   it('edits and deletes a scene through production editor calls', async () => {

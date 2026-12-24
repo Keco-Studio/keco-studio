@@ -23,6 +23,9 @@ export type ScriptDialogueDocumentCommand =
       dialogue?: string;
       sourceFormat?: ScriptSourceFormat;
       speechType?: '1' | '2' | '3';
+      pairedCueBlockId?: string;
+      pairedCueText?: string;
+      pairedSpeechText?: string;
     }
   | { type: 'delete'; blockId?: string; previousTexts: string[] }
   | {
@@ -299,15 +302,53 @@ export function applyScriptDialogueCommand(
       const parsedNext = parseSourceDialogue(nextText);
       if (parsedNext) nextText = formatSourceDialogue(parsedNext);
     }
-    return {
-      markdown: replaceScriptSourceBlock(
-        markdown,
-        block.blockId,
-        nextText,
-        command.sourceFormat,
-      ),
-      changedBlockIds: [block.blockId],
-    };
+    const pairedCueBlock = command.pairedCueBlockId
+      ? blocks.find((candidate) => candidate.blockId === command.pairedCueBlockId)
+      : undefined;
+    const restoringPairedCue = Boolean(
+      command.pairedCueBlockId
+      && command.pairedCueText
+      && command.speechType
+      && command.speechType !== '3',
+    );
+    let nextMarkdown = replaceScriptSourceBlock(
+      markdown,
+      block.blockId,
+      restoringPairedCue ? command.pairedSpeechText ?? nextText : nextText,
+      command.sourceFormat,
+    );
+    const changedBlockIds = [block.blockId];
+    if (
+      command.pairedCueBlockId
+      && command.pairedCueText
+      && command.pairedCueBlockId !== block.blockId
+    ) {
+      if (command.speechType === '3' && pairedCueBlock) {
+        nextMarkdown = deleteScriptSourceBlocks(nextMarkdown, [command.pairedCueBlockId]);
+        changedBlockIds.push(command.pairedCueBlockId);
+      } else if (restoringPairedCue) {
+        if (pairedCueBlock) {
+          if (pairedCueBlock.text !== command.pairedCueText) {
+            nextMarkdown = replaceScriptSourceBlock(
+              nextMarkdown,
+              command.pairedCueBlockId,
+              command.pairedCueText,
+              'plain',
+            );
+            changedBlockIds.push(command.pairedCueBlockId);
+          }
+        } else {
+          nextMarkdown = insertScriptSourceBlock(nextMarkdown, {
+            blockId: command.pairedCueBlockId,
+            text: command.pairedCueText,
+            anchorBlockId: block.blockId,
+            edge: 'before',
+          });
+          changedBlockIds.push(command.pairedCueBlockId);
+        }
+      }
+    }
+    return { markdown: nextMarkdown, changedBlockIds };
   }
 
   if (command.type === 'delete') {

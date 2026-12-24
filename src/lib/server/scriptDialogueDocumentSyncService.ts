@@ -32,6 +32,7 @@ export async function syncScriptDialogueDocument(input: {
   state: Awaited<ReturnType<typeof replaceDocumentAsAgent>>;
   plotPlan?: SynchronizedStoryPlotPlan;
   updatedLibraryIds: string[];
+  changedBlockIds: string[];
 }> {
   const current = await documentStateGateway.read(input.supabase, input.documentId);
   if (current.projectId !== input.projectId) throw new Error('FORBIDDEN');
@@ -117,6 +118,7 @@ export async function syncScriptDialogueDocument(input: {
   }, { current });
   return {
     state,
+    changedBlockIds: transformed.changedBlockIds,
     ...(plotPlan ? { plotPlan } : {}),
     updatedLibraryIds: scriptReorder
       ? [input.libraryId]

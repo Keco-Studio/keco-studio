@@ -187,17 +187,9 @@ export const ScriptDialogueView = forwardRef<ScriptDialogueViewHandle, ScriptDia
       const after = editingText.slice(caret).trim();
       void (async () => {
         if (after) {
-          const inserted = item.kind === 'dialogue'
-            ? await editor.insert({
-              kind: 'dialogue', speaker: item.speaker, text: after, afterItemId: item.id,
-            })
-            : item.kind === 'scene'
-              ? await editor.insert({ kind: 'scene', title: after, afterItemId: item.id })
-              : item.kind === 'narration'
-                ? await editor.insert({ kind: 'narration', text: after, afterItemId: item.id })
-                : false;
-          if (!inserted) return;
-          if (!await saveInline(item, before || editingText)) return;
+          if (!await editor.split(item.id, before || editingText, after)) return;
+          setLocalText((current) => ({ ...current, [item.id]: before || editingText }));
+          setEditingId(null);
         } else {
           if (!await saveInline(item, before || editingText)) return;
           setInsertAfterId(item.id);

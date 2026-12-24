@@ -266,3 +266,58 @@ Fresh static verification after the final source changes:
 - Confirmed split tests assert the trailing insert occurs before the source save, and both persistence calls complete.
 - Confirmed failed choice persistence returns `false`, retains the draft, and prevents `router.replace` without consulting stale render-time error state.
 - Confirmed branch parsing, graph topology, Storyboard schema, and historical migrations remain unchanged.
+
+## Fix round 3: preserve Script dialogue consistency
+
+This round addresses the three remaining review findings without expanding the row-operation scope:
+
+- Failed split shortening now compensates the preinserted source/derived tail by its preallocated block ID and removes the matching source-insert history entry.
+- Dialogue-to-narration conversion removes a legacy standalone cue when present; undo restores that cue with the same ID/text exactly once, while combined-cue source documents retain no standalone-cue metadata.
+- A scene edited and immediately deleted uses the successfully persisted title, so delete history and undo restore the latest title.
+
+### Fix-round-3 RED evidence
+
+The targeted regressions failed before implementation:
+
+- Split compensation: `result.current.split is not a function`.
+- Legacy conversion: the standalone source cue remained after dialogue-to-narration conversion.
+- Conversion history: the paired cue ID/text/speech metadata was absent.
+- Immediate scene edit/delete: deletion sent `Moonlit dock` instead of the persisted `Upper hall`.
+
+### Fix-round-3 GREEN evidence
+
+Final focused Task 4 gate:
+
+```text
+npm run test:unit -- --runInBand \
+  src/components/script-system/ScriptDialogueView.test.tsx \
+  src/components/script-system/useScriptConversationEditor.test.tsx \
+  src/components/script-system/useScriptDialogueEditor.test.ts \
+  src/components/script-system/ScriptSplitView.test.tsx
+
+Test Suites: 4 passed, 4 total
+Tests:       56 passed, 56 total
+Snapshots:   0 total
+```
+
+Synchronization gate:
+
+```text
+Test Suites: 9 passed, 9 total
+Tests:       79 passed, 79 total
+Snapshots:   0 total
+```
+
+Fresh static verification after the final source changes:
+
+- `npx tsc --noEmit`: passed with exit 0.
+- Scoped ESLint over all 10 changed TypeScript/TSX files: passed with exit 0.
+- `git diff --check`: passed with exit 0 before this report update.
+
+### Fix-round-3 self-review
+
+- Confirmed split rollback deletes the exact preallocated tail block, synchronizes the derived Script consistently with the corresponding insert, and removes only the matching latest source-insert history entry.
+- Confirmed cue history is retained only when the synchronization result reports that cue ID as changed; combined-cue documents therefore do not acquire a standalone cue on undo.
+- Confirmed legacy cue undo restores the same cue ID/text immediately before the speech block, is idempotent, and redo removes it again.
+- Confirmed immediate scene deletion uses the last successfully persisted title and undo restores `**Upper hall**` with the stable scene ID.
+- Confirmed no migration, action-row UUID, graph topology, Storyboard schema, or historical migration changes are included.
