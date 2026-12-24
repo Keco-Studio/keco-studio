@@ -1,11 +1,18 @@
 /** @jest-environment jsdom */
 
-import { afterEach, beforeAll, describe, expect, it, jest } from '@jest/globals';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AssetRow } from '@/lib/types/libraryAssets';
 
+const replace = jest.fn();
+let mockSearchParams = new URLSearchParams();
+
+jest.mock('next/navigation', () => ({
+  useRouter: () => ({ replace }),
+  useSearchParams: () => mockSearchParams,
+}));
 jest.mock('./ScriptSplitView.module.css', () => ({}));
 jest.mock('../libraries/components/VisualNovelScriptView.module.css', () => ({
   choicePanel: 'choicePanel',
@@ -35,10 +42,16 @@ import {
   resolveOptionTargetPlotNodeId,
   ScriptSplitView,
 } from './ScriptSplitView';
+import { ScriptWorkspaceTabs } from './ScriptWorkspaceTabs';
 
 beforeAll(() => {
   const getComputedStyle = window.getComputedStyle.bind(window);
   window.getComputedStyle = (element: Element) => getComputedStyle(element);
+});
+
+beforeEach(() => {
+  mockSearchParams = new URLSearchParams();
+  replace.mockReset();
 });
 
 afterEach(cleanup);
@@ -98,8 +111,8 @@ describe('ScriptSplitView plot selection', () => {
       .toBeUndefined();
   });
 
-  it('renders only the entry plot rows in the left pane and all plot nodes in the chart', () => {
-    const markup = renderToStaticMarkup(
+  it('renders only the entry plot rows in Dialogue and all plot nodes in Flow Chart', () => {
+    const dialogueMarkup = renderToStaticMarkup(
       <ScriptSplitView
         libraryId="lib"
         rows={rows}
@@ -115,14 +128,34 @@ describe('ScriptSplitView plot selection', () => {
       />
     );
 
-    expect(markup).toContain('FIRST_PLOT_CONTENT');
-    expect(markup).not.toContain('SECOND_PLOT_CONTENT');
-    expect(markup.match(/data-flow-node-id=/g)).toHaveLength(2);
-    expect(markup).toContain('Plot background');
-    expect(markup).toContain('Opening dialogue');
-    expect(markup).toContain('data-testid="script-branch-name"');
-    expect(markup).not.toContain('choicePanel');
-    expect(markup).not.toContain('Restart');
+    expect(dialogueMarkup).toContain('FIRST_PLOT_CONTENT');
+    expect(dialogueMarkup).not.toContain('SECOND_PLOT_CONTENT');
+    expect(dialogueMarkup).toContain('data-testid="script-branch-name"');
+    expect(dialogueMarkup).not.toContain('data-flow-node-id');
+    expect(dialogueMarkup).not.toContain('choicePanel');
+    expect(dialogueMarkup).not.toContain('Restart');
+
+    mockSearchParams = new URLSearchParams('view=flow');
+    const flowMarkup = renderToStaticMarkup(
+      <ScriptSplitView
+        libraryId="lib"
+        rows={rows}
+        scriptColumns={{ typeKey: 'type', nameKey: 'name', contentKey: 'content' }}
+        flowRows={[]}
+        persistedGraph={{
+          nodes: [
+            { id: 'Start', label: 'Plot background', rowIndex: 0, rowIndexes: [0, 1] },
+            { id: 'Opening', label: 'Opening dialogue', rowIndex: 2, rowIndexes: [2, 3] },
+          ],
+          edges: [{ from: 'Start', to: 'Opening' }],
+        }}
+      />
+    );
+
+    expect(flowMarkup.match(/data-flow-node-id=/g)).toHaveLength(2);
+    expect(flowMarkup).toContain('Plot background');
+    expect(flowMarkup).toContain('Opening dialogue');
+    expect(flowMarkup).not.toContain('FIRST_PLOT_CONTENT');
   });
 
   it('keeps content-bearing Speaker rows visible in plot-node mode', () => {
@@ -160,27 +193,33 @@ describe('ScriptSplitView plot selection', () => {
   });
 
   it('prefers the persisted plot graph over row-derived branch edges', () => {
-    const markup = renderToStaticMarkup(
+    const props = {
+      libraryId: 'lib',
+      rows,
+      scriptColumns: { typeKey: 'type', nameKey: 'name', contentKey: 'content' },
+      flowRows: [],
+      persistedGraph: {
+        nodes: [
+          { id: 'Suspense', label: 'Suspense intro', rowIndex: 2, rowIndexes: [2, 3] },
+          { id: 'Route', label: 'Careful route', rowIndex: 0, rowIndexes: [0, 1] },
+        ],
+        edges: [{ from: 'Suspense', to: 'Route', optionText: 'East guest room', optionIndex: 0 }],
+      },
+    };
+    const dialogueMarkup = renderToStaticMarkup(
       <ScriptSplitView
-        libraryId="lib"
-        rows={rows}
-        scriptColumns={{ typeKey: 'type', nameKey: 'name', contentKey: 'content' }}
-        flowRows={[]}
-        persistedGraph={{
-          nodes: [
-            { id: 'Suspense', label: 'Suspense intro', rowIndex: 2, rowIndexes: [2, 3] },
-            { id: 'Route', label: 'Careful route', rowIndex: 0, rowIndexes: [0, 1] },
-          ],
-          edges: [{ from: 'Suspense', to: 'Route', optionText: 'East guest room', optionIndex: 0 }],
-        }}
+        {...props}
       />
     );
 
-    expect(markup).toContain('SECOND_PLOT_CONTENT');
-    expect(markup).not.toContain('FIRST_PLOT_CONTENT');
-    expect(markup).toContain('Suspense intro');
-    expect(markup).toContain('Careful route');
-    expect(markup).toContain('East guest room');
+    expect(dialogueMarkup).toContain('SECOND_PLOT_CONTENT');
+    expect(dialogueMarkup).not.toContain('FIRST_PLOT_CONTENT');
+
+    mockSearchParams = new URLSearchParams('view=flow');
+    const flowMarkup = renderToStaticMarkup(<ScriptSplitView {...props} />);
+    expect(flowMarkup).toContain('Suspense intro');
+    expect(flowMarkup).toContain('Careful route');
+    expect(flowMarkup).toContain('East guest room');
   });
 
   it('shows filled choices at the bottom of a plot node without a Restart toolbar', () => {
@@ -272,6 +311,7 @@ describe('ScriptSplitView plot selection', () => {
   });
 
   it('renders the workspace without template actions', () => {
+    mockSearchParams = new URLSearchParams('view=flow');
     const markup = renderToStaticMarkup(
       <ScriptSplitView
         libraryId="lib"
@@ -301,6 +341,7 @@ describe('ScriptSplitView plot selection', () => {
   });
 
   it('keeps the branch structure read-only when a project context is available', () => {
+    mockSearchParams = new URLSearchParams('view=flow');
     const markup = renderToStaticMarkup(
       <ScriptSplitView
         projectId="project-1"
@@ -320,4 +361,93 @@ describe('ScriptSplitView plot selection', () => {
     expect(markup).not.toContain('role="status"');
   });
 
+});
+
+describe('Script workspace views', () => {
+  const workspace = () => (
+    <ScriptSplitView
+      projectId="project-1"
+      libraryId="lib"
+      libraryName="Midnight Guest Room"
+      rows={rows}
+      scriptColumns={{ typeKey: 'type', nameKey: 'name', contentKey: 'content' }}
+      flowRows={[]}
+      persistedGraph={{
+        nodes: [
+          { id: 'Start', label: 'Guest Room', rowIndex: 0, rowIndexes: [0, 1] },
+          { id: 'Ending', label: 'Hallway', rowIndex: 2, rowIndexes: [2, 3] },
+        ],
+        edges: [{ from: 'Start', to: 'Ending' }],
+      }}
+    />
+  );
+
+  it('renders all view labels and only the default Dialogue surface', () => {
+    const markup = renderToStaticMarkup(workspace());
+
+    expect(markup).toContain('Dialogue');
+    expect(markup).toContain('Flow Chart');
+    expect(markup).toContain('Storyboard');
+    expect(markup).toContain('FIRST_PLOT_CONTENT');
+    expect(markup).not.toContain('aria-label="Script flow chart"');
+    expect(markup).not.toContain('role="separator"');
+  });
+
+  it('renders a labelled Storyboard loading surface without a client-only board', () => {
+    mockSearchParams = new URLSearchParams('view=board');
+    const markup = renderToStaticMarkup(workspace());
+
+    expect(markup).toContain('Storyboard');
+    expect(markup).toContain('Loading Storyboard');
+    expect(markup).not.toContain('FIRST_PLOT_CONTENT');
+    expect(markup).not.toContain('aria-label="Script flow chart"');
+  });
+
+  it('replaces the route with the canonical selected-view URL', () => {
+    const { rerender } = render(workspace());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Flow Chart' }));
+    expect(replace).toHaveBeenCalledWith('/script-system/project-1/script/lib?view=flow');
+    mockSearchParams = new URLSearchParams('view=flow');
+    rerender(workspace());
+    fireEvent.click(screen.getByRole('button', { name: 'Dialogue' }));
+    expect(replace).toHaveBeenCalledWith('/script-system/project-1/script/lib');
+  });
+
+  it('keeps the selected graph node when switching back to Dialogue', () => {
+    mockSearchParams = new URLSearchParams('view=flow');
+    const { rerender } = render(workspace());
+    const endingNode = document.querySelector('[data-flow-node-id="Ending"]');
+    expect(endingNode).not.toBeNull();
+    fireEvent.click(endingNode!);
+
+    mockSearchParams = new URLSearchParams();
+    rerender(workspace());
+    expect(screen.getByText('SECOND_PLOT_CONTENT')).not.toBeNull();
+    expect(screen.queryByText('FIRST_PLOT_CONTENT')).toBeNull();
+  });
+});
+
+describe('ScriptWorkspaceTabs', () => {
+  it('moves focus with arrow keys and activates the focused view from the keyboard', () => {
+    const onChange = jest.fn();
+    render(<ScriptWorkspaceTabs value="dialogue" onChange={onChange} />);
+    const dialogue = screen.getByRole('button', { name: 'Dialogue' });
+    const flow = screen.getByRole('button', { name: 'Flow Chart' });
+
+    expect(dialogue.getAttribute('aria-pressed')).toBe('true');
+    dialogue.focus();
+    fireEvent.keyDown(dialogue, { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(flow);
+    expect(flow.getAttribute('aria-pressed')).toBe('false');
+    fireEvent.keyDown(flow, { key: 'Enter' });
+    expect(onChange).toHaveBeenCalledWith('flow');
+  });
+
+  it('disables every view while dialogue persistence is busy', () => {
+    render(<ScriptWorkspaceTabs value="dialogue" onChange={() => {}} disabled />);
+    expect(screen.getAllByRole('button').every((button) => (
+      (button as HTMLButtonElement).disabled
+    ))).toBe(true);
+  });
 });

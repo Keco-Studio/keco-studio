@@ -4,20 +4,14 @@ import {
   useCallback,
   useEffect,
   useMemo,
-  useRef,
   useState,
-  type MouseEvent as ReactMouseEvent,
 } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AssetRow } from '@/lib/types/libraryAssets';
 import type { DocumentStateToken } from '@/lib/documents/documentStateTypes';
 import type { ScriptColumns } from '@/components/libraries/components/VisualNovelScriptView';
 import { VisualNovelScriptView } from '@/components/libraries/components/VisualNovelScriptView';
-import {
-  clampSplitRatio,
-  readSplitRatio,
-  writeSplitRatio,
-} from '@/lib/script-system/splitRatioStorage';
 import {
   SCRIPT_FLOW_CHART_TOGGLE_EVENT,
   broadcastScriptFlowChartState,
@@ -35,8 +29,14 @@ import {
   type FlowGraph,
 } from '@/lib/script-system/buildScriptFlowGraph';
 import { reconcileScriptFlowGraph } from '@/lib/script-system/reconcileScriptFlowGraph';
+import {
+  parseScriptWorkspaceView,
+  scriptWorkspaceHref,
+  type ScriptWorkspaceView,
+} from '@/lib/script-system/scriptWorkspaceView';
 import { useScriptDialogueEditor } from './useScriptDialogueEditor';
 import { FlowChartPanel } from './FlowChartPanel';
+import { ScriptWorkspaceTabs } from './ScriptWorkspaceTabs';
 import { ScriptWorkspaceToolbar } from './ScriptWorkspaceToolbar';
 import styles from './ScriptSplitView.module.css';
 
@@ -53,9 +53,6 @@ export type ScriptSplitViewProps = {
   sourceDocumentId?: string | null;
   sourceToken?: DocumentStateToken | null;
 };
-
-const MIN_PANE_PX = 240;
-const DIVIDER_WIDTH = 6;
 
 export function resolveOptionTargetPlotNodeId(
   targetLabel: string,
@@ -120,6 +117,9 @@ export function ScriptSplitView({
   sourceDocumentId,
   sourceToken,
 }: ScriptSplitViewProps) {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const view = parseScriptWorkspaceView(searchParams.get('view'));
   const initialGraph = useMemo(
     () => displayScriptFlowGraph(persistedGraph, flowRows),
     [flowRows, persistedGraph]
@@ -158,12 +158,6 @@ export function ScriptSplitView({
     rows,
     graph,
   });
-  const [ratio, setRatio] = useState(() => readSplitRatio());
-  const [collapsed, setCollapsed] = useState(false);
-  const [dragging, setDragging] = useState(false);
-  const bodyRef = useRef<HTMLDivElement>(null);
-  const ratioRef = useRef(ratio);
-
   const displayedGraph = graphPreview?.graph ?? graph;
 
   const selectedRows = useMemo(() => {
@@ -232,23 +226,24 @@ export function ScriptSplitView({
       }
     : undefined;
 
-  useEffect(() => {
-    ratioRef.current = ratio;
-  }, [ratio]);
+  const changeView = useCallback((nextView: ScriptWorkspaceView) => {
+    if (!projectId || dialogueEditor.isBusy || nextView === view) return;
+    router.replace(scriptWorkspaceHref({ projectId, libraryId, view: nextView }));
+  }, [dialogueEditor.isBusy, libraryId, projectId, router, view]);
 
   useEffect(() => {
-    broadcastScriptFlowChartState({ libraryId, collapsed });
-  }, [libraryId, collapsed]);
+    broadcastScriptFlowChartState({ libraryId, collapsed: view !== 'flow' });
+  }, [libraryId, view]);
 
   useEffect(() => {
     const onToggle = () => {
-      setCollapsed((prev) => !prev);
+      changeView(view === 'flow' ? 'dialogue' : 'flow');
     };
     window.addEventListener(SCRIPT_FLOW_CHART_TOGGLE_EVENT, onToggle);
     return () => {
       window.removeEventListener(SCRIPT_FLOW_CHART_TOGGLE_EVENT, onToggle);
     };
-  }, []);
+  }, [changeView, view]);
 
   useEffect(() => {
     const onShow = (event: Event) => {
@@ -268,44 +263,6 @@ export function ScriptSplitView({
       window.removeEventListener(STORY_GRAPH_PREVIEW_CLEAR_EVENT, onClear);
     };
   }, [libraryId]);
-
-  useEffect(() => {
-    if (!dragging) return;
-
-    const onMouseMove = (event: MouseEvent) => {
-      const body = bodyRef.current;
-      if (!body) return;
-      const rect = body.getBoundingClientRect();
-      const usable = rect.width - DIVIDER_WIDTH;
-      if (usable <= 0) return;
-
-      const minRatio = Math.max(MIN_PANE_PX / usable, 0.35);
-      const maxRatio = Math.min(1 - MIN_PANE_PX / usable, 0.8);
-      const next = (event.clientX - rect.left) / usable;
-      const clamped = clampSplitRatio(
-        Math.min(maxRatio, Math.max(minRatio, next))
-      );
-      ratioRef.current = clamped;
-      setRatio(clamped);
-    };
-
-    const onMouseUp = () => {
-      setDragging(false);
-      writeSplitRatio(ratioRef.current);
-    };
-
-    window.addEventListener('mousemove', onMouseMove);
-    window.addEventListener('mouseup', onMouseUp);
-    return () => {
-      window.removeEventListener('mousemove', onMouseMove);
-      window.removeEventListener('mouseup', onMouseUp);
-    };
-  }, [dragging]);
-
-  const startDrag = useCallback((event: ReactMouseEvent) => {
-    event.preventDefault();
-    setDragging(true);
-  }, []);
 
   const selectPlotNode = useCallback((nodeId: string) => {
     const node = graph.nodes.find((item) => item.id === nodeId);
@@ -330,18 +287,14 @@ export function ScriptSplitView({
   return (
     <div className={styles.root}>
       <ScriptWorkspaceToolbar libraryName={libraryName} />
-      <div
-        ref={bodyRef} data-script-copy-scope
-        className={`${styles.body} ${dragging ? styles.dragging : ''}`}
-      >
-          <div
-            className={styles.leftPane}
-            style={
-              collapsed
-                ? { flex: '1 1 auto' }
-                : { flex: `${ratio} 1 0%` }
-            }
-          >
+      <ScriptWorkspaceTabs
+        value={view}
+        onChange={changeView}
+        disabled={dialogueEditor.isBusy}
+      />
+      <div data-script-copy-scope className={styles.body}>
+        {view === 'dialogue' ? (
+          <section className={`${styles.surface} ${styles.dialogueSurface}`} aria-label="Dialogue">
             <div className={styles.leftBody} tabIndex={0} onKeyDown={e=>{
               if ((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==='z' && !e.altKey && !(e.target as Element).closest('textarea,input,[contenteditable=true]')) {
                 e.preventDefault(); if(e.shiftKey)void dialogueEditor.redo();else void dialogueEditor.undo();
@@ -357,32 +310,27 @@ export function ScriptSplitView({
                   editing={editingProps}
                 />
             </div>
-          </div>
-
-          {!collapsed ? (
-            <>
-              <div
-                className={styles.divider}
-                role="separator"
-                aria-orientation="vertical"
-                aria-label="Resize script panes"
-                onMouseDown={startDrag}
-              />
-              <div
-                className={styles.rightPane}
-                style={{ flex: `${1 - ratio} 1 0%` }}
-              >
-                <FlowChartPanel
-                  graph={displayedGraph}
-                  title="Branch Structure"
-                  selectedPlotNodeId={selectedPlotNodeId}
-                  previewNodeIds={graphPreview?.graph.createdNodeIds}
-                  onSelectPlotNode={selectPlotNode}
-                  onClose={() => setCollapsed(true)}
-                />
-              </div>
-            </>
-          ) : null}
+          </section>
+        ) : null}
+        {view === 'flow' ? (
+          <section className={`${styles.surface} ${styles.flowSurface}`} aria-label="Flow Chart">
+            <FlowChartPanel
+              graph={displayedGraph}
+              title="Branch Structure"
+              selectedPlotNodeId={selectedPlotNodeId}
+              previewNodeIds={graphPreview?.graph.createdNodeIds}
+              onSelectPlotNode={selectPlotNode}
+            />
+          </section>
+        ) : null}
+        {view === 'board' ? (
+          <section className={`${styles.surface} ${styles.storyboardSurface}`} aria-label="Storyboard">
+            <div className={styles.storyboardLoading} role="status" aria-live="polite">
+              <h2>Loading Storyboard</h2>
+              <p>Preparing the Storyboard workspace…</p>
+            </div>
+          </section>
+        ) : null}
       </div>
     </div>
   );
