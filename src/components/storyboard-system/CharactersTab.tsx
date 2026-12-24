@@ -10,20 +10,24 @@ export function CharactersTab({
   onChange,
   onGenerate,
   onGenerateMissing,
+  onUpload,
   busyKey,
   storyboardId,
   revision,
   generationError,
+  uploadError,
   onContinue,
 }: {
   content: StoryboardContent;
   onChange: (content: StoryboardContent) => void;
   onGenerate: (characterId: string) => void;
   onGenerateMissing: (characterIds: string[]) => void;
+  onUpload: (characterId: string, file: File) => void | Promise<void>;
   busyKey: string;
   storyboardId: string;
   revision: number;
   generationError: string;
+  uploadError: string;
   onContinue: () => void;
 }) {
   const [selectedName, setSelectedName] = useState(content.characters[0]?.name ?? '');
@@ -56,10 +60,12 @@ export function CharactersTab({
         onSelect={setSelectedName}
         onChangeProfile={changeProfile}
         onGenerateReference={onGenerate}
+        onUploadReference={onUpload}
         storyboardId={storyboardId}
         revision={revision}
         busyKey={busyKey}
         generationError={generationError}
+        uploadError={uploadError}
         openByDefault
         showInlineActions
         generateLabel="Generate reference"

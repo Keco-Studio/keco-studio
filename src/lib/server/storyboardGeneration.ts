@@ -28,6 +28,11 @@ import {
   generateShotArtwork,
   type GeneratedStoryboardImage,
 } from './storyboardArtwork';
+import {
+  removeStoryboardAsset,
+  storeStoryboardImage,
+  StoryboardAssetStorageError,
+} from './storyboardAssetStorage';
 
 const directionSchema = z.object({
   id: z.string().min(1),
@@ -127,52 +132,25 @@ async function uploadImage(
   dependencies: Pick<GenerationDependencies,
     'reserveProjectStorage' | 'finalizeProjectStorage' | 'releaseProjectStorage'>,
 ): Promise<StoryboardAssetReference> {
-  const reservation = await dependencies.reserveProjectStorage(supabase, {
-    projectId: scope.projectId,
-    bucketId: 'project-assets',
-    objectPath: path,
-    expectedBytes: image.bytes.byteLength,
-    displayName: path.slice(path.lastIndexOf('/') + 1),
-    mimeType: image.mimeType,
-    sourceKind: 'project_asset',
-    sourceEntityId: scope.storyboardId,
-  });
-  const { error } = await supabase.storage.from('project-assets').upload(
-    path,
-    image.bytes,
-    { contentType: image.mimeType, upsert: false },
-  );
-  if (error) {
-    await dependencies.releaseProjectStorage(
-      supabase,
-      reservation.reservationId,
-    ).catch(() => undefined);
-    throw new StoryboardGenerationError('Could not store generated artwork', 502);
-  }
   try {
-    await dependencies.finalizeProjectStorage(supabase, {
-      reservationId: reservation.reservationId,
-      actualBytes: image.bytes.byteLength,
-      sourceEntityId: scope.storyboardId,
-    });
-  } catch {
-    await removeImage(supabase, path);
-    await dependencies.releaseProjectStorage(
+    return await storeStoryboardImage({
       supabase,
-      reservation.reservationId,
-    ).catch(() => undefined);
-    throw new StoryboardGenerationError('Could not finalize generated artwork', 502);
+      path,
+      image,
+      projectId: scope.projectId,
+      storyboardId: scope.storyboardId,
+    }, dependencies);
+  } catch (error) {
+    if (error instanceof StoryboardAssetStorageError) {
+      throw new StoryboardGenerationError(
+        error.code === 'upload_failed'
+          ? 'Could not store generated artwork'
+          : 'Could not finalize generated artwork',
+        502,
+      );
+    }
+    throw error;
   }
-  return {
-    path,
-    mimeType: image.mimeType,
-    width: image.width,
-    height: image.height,
-  };
-}
-
-async function removeImage(supabase: SupabaseClient, path: string) {
-  await supabase.storage.from('project-assets').remove([path]).catch(() => undefined);
 }
 
 export async function generateStoryboardAction(
@@ -251,11 +229,11 @@ export async function generateStoryboardAction(
       content: parseStoryboardContent(candidate),
     });
     if (previousPath && previousPath !== uploadedPath) {
-      await removeImage(scope.supabase, previousPath);
+      await removeStoryboardAsset(scope.supabase, previousPath);
     }
     return saved;
   } catch (error) {
-    if (uploadedPath) await removeImage(scope.supabase, uploadedPath);
+    if (uploadedPath) await removeStoryboardAsset(scope.supabase, uploadedPath);
     throw error;
   }
 }

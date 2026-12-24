@@ -23,6 +23,7 @@ export type StoryboardEditorController = {
   message: string;
   busyKey: string;
   generationError: string;
+  referenceUploadError: string;
   canUndo: boolean;
   canRedo: boolean;
   importPreview: StoryboardImportPreview | null;
@@ -33,6 +34,7 @@ export type StoryboardEditorController = {
   undo(): void;
   redo(): void;
   generate(body: Record<string, unknown>, key: string): Promise<void>;
+  uploadCharacterReference(characterId: string, file: File): Promise<void>;
   previewImport(scriptLibraryId: string): Promise<void>;
   applyImport(): Promise<void>;
   cancelImport(): void;
@@ -58,6 +60,7 @@ export function useStoryboardEditorController(
   const busyKeyRef = useRef('');
   const [message, setMessageState] = useState('');
   const [generationError, setGenerationError] = useState('');
+  const [referenceUploadError, setReferenceUploadError] = useState('');
   const [previewShotId, setPreviewShotId] = useState<string | undefined>();
   const [previewOpen, setPreviewOpen] = useState(false);
   const [importPreview, setImportPreview] = useState<StoryboardImportPreview | null>(null);
@@ -132,6 +135,7 @@ export function useStoryboardEditorController(
     busyKeyRef.current = key;
     setBusyKey(key);
     setGenerationError('');
+    setReferenceUploadError('');
     setMessageState('Generating…');
     try {
       const response = await fetch(`/api/storyboards/${initialStoryboard.id}/generate`, {
@@ -154,6 +158,43 @@ export function useStoryboardEditorController(
         : 'Generation failed. The previous file was preserved.';
       setMessageState(nextMessage);
       if (body.action === 'character-reference') setGenerationError(nextMessage);
+    } finally {
+      busyKeyRef.current = '';
+      setBusyKey('');
+    }
+  }, [initialStoryboard.id, persistDraft]);
+
+  const uploadCharacterReference = useCallback(async (characterId: string, file: File) => {
+    if (busyKeyRef.current) return;
+    const key = `reference-upload:${characterId}`;
+    busyKeyRef.current = key;
+    setBusyKey(key);
+    setReferenceUploadError('');
+    setGenerationError('');
+    setMessageState('Uploading portrait…');
+    try {
+      const form = new FormData();
+      form.set('revision', String(revisionRef.current));
+      form.set('file', file);
+      const response = await fetch(
+        `/api/storyboards/${initialStoryboard.id}/characters/${encodeURIComponent(characterId)}/reference`,
+        { method: 'POST', body: form },
+      );
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Portrait upload failed');
+      const content = parseStoryboardContent(result.storyboard.content);
+      lastPersistedContentRef.current = JSON.stringify(content);
+      revisionRef.current = result.storyboard.revision;
+      setRevision(result.storyboard.revision);
+      historyRef.current.replace(content);
+      persistDraft(content);
+      setMessageState('Portrait uploaded.');
+    } catch (error) {
+      const nextMessage = error instanceof Error
+        ? error.message
+        : 'Portrait upload failed. The previous portrait was preserved.';
+      setReferenceUploadError(nextMessage);
+      setMessageState(nextMessage);
     } finally {
       busyKeyRef.current = '';
       setBusyKey('');
@@ -264,6 +305,7 @@ export function useStoryboardEditorController(
     message,
     busyKey,
     generationError,
+    referenceUploadError,
     canUndo: history.canUndo,
     canRedo: history.canRedo,
     importPreview,
@@ -274,6 +316,7 @@ export function useStoryboardEditorController(
     undo,
     redo,
     generate,
+    uploadCharacterReference,
     previewImport,
     applyImport,
     cancelImport,

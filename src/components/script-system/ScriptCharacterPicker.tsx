@@ -13,10 +13,12 @@ export type ScriptCharacterPickerProps = {
   onSelect(name: string): void;
   onChangeProfile?: (character: ScriptCharacterProfile) => void | Promise<void>;
   onGenerateReference?: (characterId: string) => void | Promise<void>;
+  onUploadReference?: (characterId: string, file: File) => void | Promise<void>;
   storyboardId?: string;
   revision?: number;
   busyKey?: string;
   generationError?: string;
+  uploadError?: string;
   openByDefault?: boolean;
   showInlineActions?: boolean;
   generateLabel?: string;
@@ -40,10 +42,12 @@ export function ScriptCharacterPicker({
   onSelect,
   onChangeProfile,
   onGenerateReference,
+  onUploadReference,
   storyboardId,
   revision,
   busyKey = '',
   generationError = '',
+  uploadError = '',
   openByDefault = false,
   showInlineActions = false,
   generateLabel = 'Generate portrait',
@@ -156,6 +160,10 @@ export function ScriptCharacterPicker({
     character.reference ? generateLabel.replace(/^Generate\b/, 'Regenerate') : generateLabel
   );
 
+  const referenceBusy = (characterId: string) => (
+    busyKey === characterId || busyKey === `reference-upload:${characterId}`
+  );
+
   return (
     <div className={styles.root}>
       <button
@@ -222,7 +230,7 @@ export function ScriptCharacterPicker({
                           <button
                             type="button"
                             aria-label={`${generateLabel} for ${character.name}`}
-                            disabled={busyKey === character.id}
+                            disabled={referenceBusy(character.id)}
                             onClick={() => void onGenerateReference(character.id)}
                           >
                             {busyKey === character.id ? 'Generating…' : portraitLabel(character)}
@@ -259,10 +267,32 @@ export function ScriptCharacterPicker({
               ) : null}
               <label>Name<input value={name} onChange={(event) => setName(event.target.value)} /></label>
               <label>Appearance<textarea rows={4} value={appearance} onChange={(event) => setAppearance(event.target.value)} /></label>
-              {generationError && editing ? <p className={styles.error} role="alert">{generationError}</p> : null}
+              {(uploadError || generationError) && editing ? (
+                <p className={styles.error} role="alert">{uploadError || generationError}</p>
+              ) : null}
               <div className={styles.panelActions}>
                 <button type="button" className={styles.primary} data-variant="primary" onClick={saveProfile}>Save profile</button>
                 <button type="button" data-variant="secondary" onClick={() => setProfileId(null)}>Cancel</button>
+                {editing && onUploadReference ? (
+                  <label
+                    className={styles.upload}
+                    data-disabled={busyKey === `reference-upload:${editing.id}` || undefined}
+                  >
+                    {busyKey === `reference-upload:${editing.id}` ? 'Uploading…' : 'Upload portrait'}
+                    <input
+                      className={styles.fileInput}
+                      type="file"
+                      aria-label="Upload portrait"
+                      accept="image/png,image/jpeg,image/webp"
+                      disabled={referenceBusy(editing.id)}
+                      onChange={(event) => {
+                        const file = event.currentTarget.files?.[0];
+                        event.currentTarget.value = '';
+                        if (file) void onUploadReference(editing.id, file);
+                      }}
+                    />
+                  </label>
+                ) : null}
                 {editing && onGenerateReference ? (
                   <>
                     <button
@@ -270,7 +300,7 @@ export function ScriptCharacterPicker({
                       aria-label={busyKey === editing.id
                         ? `${generateLabel.replace(/^Generate\b/, 'Generating')} for ${editing.name}`
                         : `${portraitLabel(editing)} for ${editing.name}`}
-                      disabled={busyKey === editing.id}
+                      disabled={referenceBusy(editing.id)}
                       onClick={() => void onGenerateReference(editing.id)}
                     >
                       {busyKey === editing.id ? 'Generating…' : portraitLabel(editing)}

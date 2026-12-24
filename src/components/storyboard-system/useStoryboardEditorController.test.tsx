@@ -187,4 +187,62 @@ describe('useStoryboardEditorController', () => {
     expect(fetchMock.mock.calls[1]?.[0]).toBe(`/api/storyboards/${board.id}/export`);
     expect(saveBlob).toHaveBeenCalledWith(expect.any(Blob), 'Door scene.html', 'text/html');
   });
+
+  it('uploads a character portrait as multipart and adopts the CAS-saved revision without a duplicate autosave', async () => {
+    const uploaded = {
+      ...board.content,
+      characters: [{ ...board.content.characters[0], reference: {
+        path: 'private/uploaded.webp', mimeType: 'image/webp' as const, width: 640, height: 960,
+      } }],
+    };
+    const fetchMock = jest.fn().mockResolvedValue(jsonResponse({
+      storyboard: { ...board, revision: 3, content: uploaded },
+    }));
+    Object.defineProperty(globalThis, 'fetch', { configurable: true, value: fetchMock });
+    const { result } = renderHook(() => useStoryboardEditorController(board, 'user-1'));
+    const file = new File(['portrait'], 'visitor.webp', { type: 'image/webp' });
+
+    await act(async () => result.current.uploadCharacterReference('visitor', file));
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      `/api/storyboards/${board.id}/characters/visitor/reference`,
+    );
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ method: 'POST' });
+    expect(fetchMock.mock.calls[0]?.[1]?.headers).toBeUndefined();
+    const body = fetchMock.mock.calls[0]?.[1]?.body as FormData;
+    expect(body.get('revision')).toBe('2');
+    expect(body.get('file')).toBe(file);
+    expect(result.current.content.characters[0]?.reference?.path).toBe('private/uploaded.webp');
+    expect(result.current.revision).toBe(3);
+    expect(result.current.message).toBe('Portrait uploaded.');
+    expect(window.localStorage.getItem(
+      `keco.storyboard.draft.v1:user-1:${board.id}`,
+    )).toContain('private/uploaded.webp');
+
+    await act(async () => jest.advanceTimersByTime(700));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('exposes portrait upload busy and error state while preserving current content', async () => {
+    let resolveFetch!: (response: Response) => void;
+    const fetchMock = jest.fn(() => new Promise<Response>((resolve) => { resolveFetch = resolve; }));
+    Object.defineProperty(globalThis, 'fetch', { configurable: true, value: fetchMock });
+    const { result } = renderHook(() => useStoryboardEditorController(board, 'user-1'));
+    const file = new File(['portrait'], 'visitor.png', { type: 'image/png' });
+
+    let upload!: Promise<void>;
+    act(() => { upload = result.current.uploadCharacterReference('visitor', file); });
+    expect(result.current.busyKey).toBe('reference-upload:visitor');
+
+    resolveFetch(jsonResponse({
+      error: 'Storyboard changed elsewhere. Reload before uploading again.',
+    }, 409));
+    await act(async () => upload);
+
+    expect(result.current.busyKey).toBe('');
+    expect(result.current.referenceUploadError).toMatch(/changed elsewhere/i);
+    expect(result.current.content.characters[0]?.reference).toBeUndefined();
+    expect(result.current.revision).toBe(2);
+  });
 });

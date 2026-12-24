@@ -28,6 +28,7 @@ export function StoryboardEditor({ initialStoryboard, userId }: {
     busyKey,
     message,
     generationError,
+    referenceUploadError,
     importPreview,
     recoverableDraft,
     previewOpen,
@@ -115,10 +116,12 @@ export function StoryboardEditor({ initialStoryboard, userId }: {
               await generate({ action: 'character-reference', characterId }, characterId);
             }
           })()}
+          onUpload={controller.uploadCharacterReference}
           busyKey={busyKey}
           storyboardId={initialStoryboard.id}
           revision={revision}
           generationError={generationError}
+          uploadError={referenceUploadError}
           onContinue={() => switchTab('shots')}
         /> : null}
         {tab === 'shots' ? <ShotScriptTab

@@ -130,4 +130,39 @@ describe('ScriptCharacterPicker', () => {
     />);
     expect(screen.getByRole('alert').textContent).toContain('Portrait generation failed. Try again.');
   });
+
+  it('passes a selected portrait file to the authenticated upload callback', () => {
+    const onUploadReference = jest.fn();
+    render(<ScriptCharacterPicker
+      characters={characters}
+      selectedName="Mara"
+      onSelect={jest.fn()}
+      onChangeProfile={jest.fn()}
+      onUploadReference={onUploadReference}
+      openByDefault
+    />);
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit profile' })[0]);
+    const file = new File(['portrait'], 'mara.webp', { type: 'image/webp' });
+    fireEvent.change(screen.getByLabelText('Upload portrait'), { target: { files: [file] } });
+
+    expect(onUploadReference).toHaveBeenCalledWith('mara', file);
+  });
+
+  it('disables portrait upload while busy and announces upload errors', () => {
+    render(<ScriptCharacterPicker
+      characters={characters}
+      selectedName="Mara"
+      onSelect={jest.fn()}
+      onChangeProfile={jest.fn()}
+      onUploadReference={jest.fn()}
+      busyKey="reference-upload:mara"
+      uploadError="Portrait upload failed. The previous portrait was preserved."
+      openByDefault
+    />);
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit profile' })[0]);
+    expect(screen.getByLabelText('Upload portrait').hasAttribute('disabled')).toBe(true);
+    expect(screen.getByRole('alert').textContent).toContain('previous portrait was preserved');
+  });
 });
