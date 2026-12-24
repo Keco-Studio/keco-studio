@@ -61,6 +61,18 @@ export const POST = withAuth(async function POST(
     if (!['owner', 'admin', 'editor'].includes(role)) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
+    if (input.scriptLibraryId) {
+      const existing = (await listStoryboards(supabase, input.projectId))
+        .filter((storyboard) => (
+          storyboard.source_script_library_id === input.scriptLibraryId
+        ))
+        .sort((left, right) => (
+          Date.parse(right.updated_at) - Date.parse(left.updated_at)
+        ))[0];
+      if (existing) {
+        return NextResponse.json({ storyboard: existing, reused: true });
+      }
+    }
     const flow = input.scriptLibraryId
       ? await readScriptFlow({
           supabase,

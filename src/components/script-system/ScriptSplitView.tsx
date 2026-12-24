@@ -38,6 +38,7 @@ import {
 } from '@/lib/script-system/scriptWorkspaceView';
 import { useScriptDialogueEditor } from './useScriptDialogueEditor';
 import { useScriptConversationEditor } from './useScriptConversationEditor';
+import { useScriptStoryboard } from './useScriptStoryboard';
 import { ScriptDialogueView, type ScriptDialogueViewHandle } from './ScriptDialogueView';
 import { FlowChartPanel } from './FlowChartPanel';
 import { ScriptWorkspaceTabs } from './ScriptWorkspaceTabs';
@@ -127,6 +128,12 @@ export function ScriptSplitView({
   const dialogueViewRef = useRef<ScriptDialogueViewHandle>(null);
   const searchParams = useSearchParams();
   const view = parseScriptWorkspaceView(searchParams.get('view'));
+  const scriptStoryboard = useScriptStoryboard({
+    projectId,
+    libraryId,
+    libraryName,
+    enabled: view === 'board' && Boolean(projectId),
+  });
   const initialGraph = useMemo(
     () => displayScriptFlowGraph(persistedGraph, flowRows),
     [flowRows, persistedGraph]
@@ -295,10 +302,23 @@ export function ScriptSplitView({
         ) : null}
         {view === 'board' ? (
           <section className={`${styles.surface} ${styles.storyboardSurface}`} aria-label="Storyboard">
-            <div className={styles.storyboardLoading} role="status" aria-live="polite">
-              <h2>Loading Storyboard</h2>
-              <p>Preparing the Storyboard workspace…</p>
-            </div>
+            {scriptStoryboard.error ? (
+              <div className={styles.storyboardLoading} role="alert">
+                <h2>Storyboard unavailable</h2>
+                <p>{scriptStoryboard.error}</p>
+                <button type="button" onClick={scriptStoryboard.retry}>Retry</button>
+              </div>
+            ) : scriptStoryboard.storyboard ? (
+              <div className={styles.storyboardLoading} role="status" aria-live="polite">
+                <h2>Storyboard ready</h2>
+                <p>{scriptStoryboard.storyboard.name}</p>
+              </div>
+            ) : (
+              <div className={styles.storyboardLoading} role="status" aria-live="polite">
+                <h2>{scriptStoryboard.creating ? 'Creating Storyboard' : 'Loading Storyboard'}</h2>
+                <p>Preparing the Storyboard workspace…</p>
+              </div>
+            )}
           </section>
         ) : null}
       </div>

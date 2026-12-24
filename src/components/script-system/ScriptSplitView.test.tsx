@@ -5,10 +5,24 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AssetRow } from '@/lib/types/libraryAssets';
+import type {
+  ScriptStoryboardInput,
+  ScriptStoryboardState,
+} from './useScriptStoryboard';
 
 const replace = jest.fn();
 const waitForIdle = jest.fn(async () => true);
 const insertSourceBlock = jest.fn(async (_input: unknown) => true);
+const retryStoryboard = jest.fn();
+const refreshStoryboard = jest.fn();
+const useScriptStoryboard = jest.fn((_: ScriptStoryboardInput): ScriptStoryboardState => ({
+  storyboard: null,
+  loading: true,
+  creating: false,
+  error: null,
+  retry: retryStoryboard,
+  refresh: refreshStoryboard,
+}));
 let mockSearchParams = new URLSearchParams();
 
 jest.mock('next/navigation', () => ({
@@ -44,6 +58,9 @@ jest.mock('./useScriptDialogueEditor', () => ({
     redo: async () => {},
   }),
 }));
+jest.mock('./useScriptStoryboard', () => ({
+  useScriptStoryboard: (input: ScriptStoryboardInput) => useScriptStoryboard(input),
+}));
 
 import {
   resolveSelectedPlotNodeId,
@@ -63,6 +80,17 @@ beforeEach(() => {
   waitForIdle.mockClear();
   waitForIdle.mockResolvedValue(true);
   insertSourceBlock.mockClear();
+  retryStoryboard.mockClear();
+  refreshStoryboard.mockClear();
+  useScriptStoryboard.mockClear();
+  useScriptStoryboard.mockReturnValue({
+    storyboard: null,
+    loading: true,
+    creating: false,
+    error: null,
+    retry: retryStoryboard,
+    refresh: refreshStoryboard,
+  });
 });
 
 afterEach(cleanup);
@@ -402,6 +430,12 @@ describe('Script workspace views', () => {
     expect(markup).toContain('FIRST_PLOT_CONTENT');
     expect(markup).not.toContain('aria-label="Script flow chart"');
     expect(markup).not.toContain('role="separator"');
+    expect(useScriptStoryboard).toHaveBeenCalledWith({
+      projectId: 'project-1',
+      libraryId: 'lib',
+      libraryName: 'Midnight Guest Room',
+      enabled: false,
+    });
   });
 
   it('renders a labelled Storyboard loading surface without a client-only board', () => {
@@ -412,6 +446,68 @@ describe('Script workspace views', () => {
     expect(markup).toContain('Loading Storyboard');
     expect(markup).not.toContain('FIRST_PLOT_CONTENT');
     expect(markup).not.toContain('aria-label="Script flow chart"');
+    expect(useScriptStoryboard).toHaveBeenCalledWith(expect.objectContaining({
+      enabled: true,
+    }));
+  });
+
+  it('keeps Storyboard resolution failures inside the board surface and retries explicitly', () => {
+    useScriptStoryboard.mockReturnValue({
+      storyboard: null,
+      loading: false,
+      creating: false,
+      error: 'Unable to prepare this board.',
+      retry: retryStoryboard,
+      refresh: refreshStoryboard,
+    });
+    const dialogueMarkup = renderToStaticMarkup(workspace());
+    expect(dialogueMarkup).toContain('FIRST_PLOT_CONTENT');
+    expect(dialogueMarkup).not.toContain('Unable to prepare this board.');
+
+    mockSearchParams = new URLSearchParams('view=board');
+    render(workspace());
+    expect(screen.getByRole('heading', { name: 'Storyboard unavailable' })).toBeTruthy();
+    expect(screen.getByText('Unable to prepare this board.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(retryStoryboard).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the resolved Storyboard on the temporary board surface', () => {
+    useScriptStoryboard.mockReturnValue({
+      storyboard: {
+        id: 'board-1',
+        project_id: 'project-1',
+        folder_id: null,
+        name: 'Midnight Guest Room board',
+        source_script_library_id: 'lib',
+        source_version: '1',
+        source_fingerprint: 'script-v1',
+        content: {
+          version: 1,
+          name: 'Midnight Guest Room board',
+          directorNotes: '',
+          dialogue: [],
+          characters: [],
+          shots: [],
+          source: null,
+        },
+        revision: 1,
+        created_by: 'user-1',
+        created_at: '2026-12-25T00:00:00.000Z',
+        updated_at: '2026-12-25T00:00:00.000Z',
+      },
+      loading: false,
+      creating: false,
+      error: null,
+      retry: retryStoryboard,
+      refresh: refreshStoryboard,
+    });
+    mockSearchParams = new URLSearchParams('view=board');
+
+    const markup = renderToStaticMarkup(workspace());
+
+    expect(markup).toContain('Storyboard ready');
+    expect(markup).toContain('Midnight Guest Room board');
   });
 
   it('replaces the route with the canonical selected-view URL', async () => {

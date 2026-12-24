@@ -197,6 +197,49 @@ describe('Storyboard file API', () => {
     }));
   });
 
+  it('returns the latest Storyboard already linked to the Script without creating', async () => {
+    const scriptLibraryId = '44444444-4444-4444-8444-444444444444';
+    const older = {
+      ...row,
+      id: '55555555-5555-4555-8555-555555555555',
+      source_script_library_id: scriptLibraryId,
+      updated_at: '2026-12-20T00:00:00.000Z',
+    };
+    const newer = {
+      ...row,
+      id: '66666666-6666-4666-8666-666666666666',
+      source_script_library_id: scriptLibraryId,
+      updated_at: '2026-12-25T00:00:00.000Z',
+    };
+    const unrelated = {
+      ...row,
+      id: '77777777-7777-4777-8777-777777777777',
+      source_script_library_id: '88888888-8888-4888-8888-888888888888',
+      updated_at: '2026-12-26T00:00:00.000Z',
+    };
+    listStoryboards.mockResolvedValue([older, unrelated, newer]);
+
+    const response = await POST(
+      new NextRequest('https://example.test/api/storyboards', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          projectId: PROJECT_ID,
+          folderId: null,
+          name: 'Imported opening',
+          scriptLibraryId,
+        }),
+      }),
+      undefined as never,
+    );
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ storyboard: newer, reused: true });
+    expect(readScriptFlow).not.toHaveBeenCalled();
+    expect(buildStoryboardSourceSnapshot).not.toHaveBeenCalled();
+    expect(createStoryboard).not.toHaveBeenCalled();
+  });
+
   it('reads and saves one file with its expected revision', async () => {
     const read = await GET(
       new NextRequest(`https://example.test/api/storyboards/${STORYBOARD_ID}`),
