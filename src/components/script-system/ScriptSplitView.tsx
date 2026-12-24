@@ -43,10 +43,12 @@ import { ScriptDialogueView, type ScriptDialogueViewHandle } from './ScriptDialo
 import { FlowChartPanel } from './FlowChartPanel';
 import { ScriptWorkspaceTabs } from './ScriptWorkspaceTabs';
 import { ScriptWorkspaceToolbar } from './ScriptWorkspaceToolbar';
+import { ScriptStoryboardView } from './ScriptStoryboardView';
 import styles from './ScriptSplitView.module.css';
 
 
 export type ScriptSplitViewProps = {
+  userId?: string;
   projectId?: string;
   libraryId: string;
   libraryName?: string;
@@ -112,6 +114,7 @@ function sameRowIds(left: readonly string[], right: readonly string[]): boolean 
 }
 
 export function ScriptSplitView({
+  userId,
   libraryId,
   libraryName = 'Untitled Script',
   projectId,
@@ -309,10 +312,10 @@ export function ScriptSplitView({
                 <button type="button" onClick={scriptStoryboard.retry}>Retry</button>
               </div>
             ) : scriptStoryboard.storyboard ? (
-              <div className={styles.storyboardLoading} role="status" aria-live="polite">
-                <h2>Storyboard ready</h2>
-                <p>{scriptStoryboard.storyboard.name}</p>
-              </div>
+              <ScriptStoryboardView
+                storyboard={scriptStoryboard.storyboard}
+                userId={userId ?? scriptStoryboard.storyboard.created_by}
+              />
             ) : (
               <div className={styles.storyboardLoading} role="status" aria-live="polite">
                 <h2>{scriptStoryboard.creating ? 'Creating Storyboard' : 'Loading Storyboard'}</h2>

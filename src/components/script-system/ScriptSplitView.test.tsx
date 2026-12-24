@@ -75,6 +75,7 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
+  window.localStorage.clear();
   mockSearchParams = new URLSearchParams();
   replace.mockReset();
   waitForIdle.mockClear();
@@ -403,8 +404,11 @@ describe('ScriptSplitView plot selection', () => {
 });
 
 describe('Script workspace views', () => {
-  const workspace = () => (
+  const workspace = (userId?: string) => {
+    const currentUserProps = userId ? { userId } : {};
+    return (
     <ScriptSplitView
+      {...currentUserProps}
       projectId="project-1"
       libraryId="lib"
       libraryName="Midnight Guest Room"
@@ -419,7 +423,8 @@ describe('Script workspace views', () => {
         edges: [{ from: 'Start', to: 'Ending' }],
       }}
     />
-  );
+    );
+  };
 
   it('renders all view labels and only the default Dialogue surface', () => {
     const markup = renderToStaticMarkup(workspace());
@@ -472,7 +477,7 @@ describe('Script workspace views', () => {
     expect(retryStoryboard).toHaveBeenCalledTimes(1);
   });
 
-  it('shows the resolved Storyboard on the temporary board surface', () => {
+  it('embeds the resolved Storyboard workspace on the board surface', () => {
     useScriptStoryboard.mockReturnValue({
       storyboard: {
         id: 'board-1',
@@ -506,8 +511,53 @@ describe('Script workspace views', () => {
 
     const markup = renderToStaticMarkup(workspace());
 
-    expect(markup).toContain('Storyboard ready');
+    expect(markup).toContain('Storyboard · revision 1');
     expect(markup).toContain('Midnight Guest Room board');
+  });
+
+  it('namespaces embedded Storyboard recovery by the current user', () => {
+    const storyboard = {
+      id: 'board-1',
+      project_id: 'project-1',
+      folder_id: null,
+      name: 'Midnight Guest Room board',
+      source_script_library_id: 'lib',
+      source_version: '1',
+      source_fingerprint: 'script-v1',
+      content: {
+        version: 1 as const,
+        name: 'Midnight Guest Room board',
+        directorNotes: '',
+        dialogue: [],
+        characters: [],
+        shots: [],
+        source: null,
+      },
+      revision: 1,
+      created_by: 'storyboard-creator',
+      created_at: '2026-12-25T00:00:00.000Z',
+      updated_at: '2026-12-25T00:00:00.000Z',
+    };
+    useScriptStoryboard.mockReturnValue({
+      storyboard,
+      loading: false,
+      creating: false,
+      error: null,
+      retry: retryStoryboard,
+      refresh: refreshStoryboard,
+    });
+    window.localStorage.setItem('keco.storyboard.draft.v1:current-user:board-1', JSON.stringify({
+      storyboardId: 'board-1',
+      userId: 'current-user',
+      baseRevision: 1,
+      content: { ...storyboard.content, name: 'Recovered current-user edit' },
+      savedAt: '2026-12-25T00:01:00.000Z',
+    }));
+    mockSearchParams = new URLSearchParams('view=board');
+
+    render(workspace('current-user'));
+
+    expect(screen.getByRole('alert').textContent).toContain('newer browser recovery draft');
   });
 
   it('replaces the route with the canonical selected-view URL', async () => {

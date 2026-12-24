@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { useSupabase } from '@/lib/SupabaseContext';
+import { useAuth } from '@/lib/contexts/AuthContext';
 import { queryKeys } from '@/lib/utils/queryKeys';
 import { getLibrary } from '@/lib/services/libraryService';
 import {
@@ -46,6 +47,7 @@ export default function ScriptLibraryPage() {
   const params = useParams();
   const router = useRouter();
   const supabase = useSupabase();
+  const { userProfile } = useAuth();
   const projectId = params.projectId as string;
   const libraryId = params.libraryId as string;
   const { isMember, isLoading, isFetching, isFetched, isError } =
@@ -273,6 +275,7 @@ export default function ScriptLibraryPage() {
   return (
     <ScriptSplitView
       key={openingKey}
+      userId={userProfile?.id}
       libraryId={libraryId}
       libraryName={library.name}
       rows={assetRows}

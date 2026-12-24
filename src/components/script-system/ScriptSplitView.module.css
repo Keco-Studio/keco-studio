@@ -52,9 +52,6 @@
 }
 
 .storyboardSurface {
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
   background: var(--script-surface-1);
 }
 
@@ -70,6 +67,10 @@
   background: var(--script-surface-0);
   color: var(--script-ink-500);
   text-align: center;
+}
+
+.storyboardSurface > .storyboardLoading {
+  margin: auto;
 }
 
 .storyboardLoading h2,

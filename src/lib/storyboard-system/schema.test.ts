@@ -41,16 +41,16 @@ describe('Storyboard content contract', () => {
     );
   });
 
-  it('normalizes legacy shot presentation to a static three-second fade-in', () => {
+  it('preserves editable shot presentation fields after validation', () => {
     const input = structuredClone(valid);
     input.shots[0].durationSeconds = 12;
     input.shots[0].cameraMovement = 'pan-left';
     input.shots[0].effects = ['camera-shake'];
 
     expect(parseStoryboardContent(input).shots[0]).toMatchObject({
-      durationSeconds: 3,
-      cameraMovement: 'static',
-      effects: ['fade-in'],
+      durationSeconds: 12,
+      cameraMovement: 'pan-left',
+      effects: ['camera-shake'],
     });
   });
 });
