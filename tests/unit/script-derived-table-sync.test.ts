@@ -102,4 +102,19 @@ describe('Script dialogue derived table synchronization', () => {
     expect(upgrade).toContain("operation.value ->> 'type' not in ('edit', 'insert', 'delete')");
     expect(upgrade).not.toMatch(/grant execute[\s\S]+to authenticated/i);
   });
+
+  it('forward-upgrades atomic Type 4 restore and dialogue conversion', () => {
+    const upgradePath = resolve(
+      root,
+      'supabase/migrations/20261225100000_atomic_script_scene_restore_and_conversion.sql',
+    );
+
+    expect(existsSync(upgradePath)).toBe(true);
+    const upgrade = existsSync(upgradePath) ? readFileSync(upgradePath, 'utf8') : '';
+    expect(upgrade).toContain('pg_get_functiondef');
+    expect(upgrade).toContain("v_speech_type not in ('1', '2', '4')");
+    expect(upgrade).toContain("v_operation ->> 'removeActionRow'");
+    expect(upgrade).toContain("v_speech_type = '4'");
+    expect(upgrade).not.toMatch(/grant execute[\s\S]+to authenticated/i);
+  });
 });

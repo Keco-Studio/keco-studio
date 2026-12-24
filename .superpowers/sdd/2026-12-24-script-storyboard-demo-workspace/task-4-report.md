@@ -195,3 +195,74 @@ Fresh final static verification after the last source change:
 - Confirmed Type 4 scene edits reuse the existing atomic `edit` operation with Label as the name field and preserve compiled Content.
 - Confirmed the forward migration uses the existing guarded `pg_get_functiondef` upgrade pattern and fails closed on an unexpected function body.
 - Confirmed branch parsing, graph topology, Storyboard schema, and historical migrations remain unchanged.
+
+## Fix round 2: complete Script dialogue row operations
+
+This round closes the remaining Script dialogue row-operation gaps and two persistence-order regressions:
+
+- Scene, dialogue, and narration rows expose delete controls; dialogue and narration rows expose conversion controls.
+- Dialogue↔narration conversion preserves the stable source/speech row ID and updates source plus derived rows atomically. Dialogue→narration removes the obsolete paired action row; undo restores the dialogue type and recreates its cue/action row when required.
+- Scene delete history records the source position, stable block ID, and compiled Content. Undo restores the Type 4 row with the same ID and position; redo removes it again.
+- Enter splitting inserts the trailing block while the source anchor is unchanged, then shortens the original block.
+- New-choice draft flushing uses the explicit persistence result, so failed saves preserve the draft and block view navigation.
+- The forward migration is `supabase/migrations/20261225100000_atomic_script_scene_restore_and_conversion.sql`; historical migrations remain unchanged.
+
+### Fix-round-2 RED evidence
+
+The targeted pre-implementation gate failed in exactly the new contracts:
+
+```text
+Test Suites: 5 failed, 5 total
+Tests:       7 failed, 85 passed, 92 total
+```
+
+The failures covered split persistence order, missing row controls, missing scene-delete history, the absent Type 4 restore/conversion planner, missing explicit source-style conversion, and failed choice saves still navigating.
+
+A later ambiguity regression also failed before its fix: explicit dialogue conversion metadata was intercepted by an identically named scene and returned Type 4 instead of Type 3. Explicit conversion metadata now bypasses scene matching, and the focused regression passes.
+
+### Fix-round-2 GREEN evidence
+
+Final focused Task 4 gate:
+
+```text
+npm run test:unit -- --runInBand \
+  src/components/script-system/ScriptDialogueView.test.tsx \
+  src/components/script-system/useScriptConversationEditor.test.tsx \
+  src/components/script-system/useScriptDialogueEditor.test.ts \
+  src/components/script-system/ScriptSplitView.test.tsx
+
+Test Suites: 4 passed, 4 total
+Tests:       53 passed, 53 total
+```
+
+Synchronization gate:
+
+```text
+Test Suites: 9 passed, 9 total
+Tests:       78 passed, 78 total
+```
+
+Branch/topology regression gate:
+
+```text
+Test Suites: 2 skipped, 1 passed, 1 of 3 total
+Tests:       8 skipped, 14 passed, 22 total
+```
+
+The two database suites were skipped by their existing environment guards.
+
+Fresh static verification after the final source changes:
+
+- `npx tsc --noEmit`: passed with exit 0.
+- Scoped ESLint over all 13 changed TypeScript/TSX files: passed with exit 0.
+- `git diff --check`: passed with exit 0 before this report update.
+
+### Fix-round-2 self-review
+
+- Confirmed conversion commands carry explicit `sourceFormat` and target `speechType`, preserve parsed cues for undo, and keep the stable source/speech row ID.
+- Confirmed Type 4 scene restore inserts the original ID, compiled Content, and source position, and redo deletes that same row again.
+- Confirmed scene matching ignores explicit conversion metadata, including when a scene and dialogue have the same text.
+- Confirmed the guarded migration re-entry path adds the Type 4 restore branch only once and fails closed on an unexpected function body.
+- Confirmed split tests assert the trailing insert occurs before the source save, and both persistence calls complete.
+- Confirmed failed choice persistence returns `false`, retains the draft, and prevents `router.replace` without consulting stale render-time error state.
+- Confirmed branch parsing, graph topology, Storyboard schema, and historical migrations remain unchanged.

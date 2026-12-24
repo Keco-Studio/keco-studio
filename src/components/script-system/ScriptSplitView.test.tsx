@@ -35,6 +35,7 @@ jest.mock('./useScriptDialogueEditor', () => ({
     insertSourceBlock,
     saveSourceBlock: async () => true,
     deleteSourceBlock: async () => true,
+    convertSourceBlock: async () => true,
     insertAfterBlock: async () => {},
     saveBlock: async () => {},
     deleteBlock: async () => {},
@@ -441,6 +442,78 @@ describe('Script workspace views', () => {
     })));
     expect(insertSourceBlock.mock.invocationCallOrder[0])
       .toBeLessThan(replace.mock.invocationCallOrder[0]);
+  });
+
+  it('keeps a failed new-choice draft and blocks view replacement', async () => {
+    const originalFetch = globalThis.fetch;
+    const fetchMock = jest.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          rows: [{ id: 'choice-row', values: { Label: 'Start', Option0: 'Stay' } }],
+          fingerprint: 'a'.repeat(32),
+          canEdit: true,
+          diagnostics: [],
+        }),
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 500,
+        json: async () => ({ error: 'Choice save failed.' }),
+      } as Response);
+    Object.defineProperty(globalThis, 'fetch', {
+      configurable: true,
+      writable: true,
+      value: fetchMock,
+    });
+    replace.mockClear();
+
+    try {
+      render(
+        <ScriptSplitView
+          projectId="project-1"
+          libraryId="lib"
+          rows={[{
+            id: 'choice-row',
+            libraryId: 'lib',
+            name: 'choice-row',
+            propertyValues: {
+              label: 'Start',
+              type: '2',
+              name: 'Guide',
+              content: 'Choose.',
+              option0: 'Stay',
+            },
+          }]}
+          scriptColumns={{
+            labelKey: 'label',
+            typeKey: 'type',
+            nameKey: 'name',
+            contentKey: 'content',
+            options: [{ index: 0, textKey: 'option0', nextKey: 'option0Next' }],
+          }}
+          flowRows={[]}
+          persistedGraph={{
+            nodes: [{ id: 'Start', label: 'Start', rowIndex: 0, rowIndexes: [0] }],
+            edges: [],
+          }}
+        />,
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Add option' }));
+      fireEvent.change(screen.getByLabelText('New option'), { target: { value: 'Leave' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Flow Chart' }));
+
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+      expect(replace).not.toHaveBeenCalled();
+      expect((screen.getByLabelText('New option') as HTMLInputElement).value).toBe('Leave');
+    } finally {
+      Object.defineProperty(globalThis, 'fetch', {
+        configurable: true,
+        writable: true,
+        value: originalFetch,
+      });
+    }
   });
 
   it('keeps the selected graph node when switching back to Dialogue', () => {

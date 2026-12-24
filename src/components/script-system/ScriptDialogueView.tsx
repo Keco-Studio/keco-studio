@@ -186,7 +186,6 @@ export const ScriptDialogueView = forwardRef<ScriptDialogueViewHandle, ScriptDia
       const before = editingText.slice(0, caret).trimEnd();
       const after = editingText.slice(caret).trim();
       void (async () => {
-        if (!await saveInline(item, before || editingText)) return;
         if (after) {
           const inserted = item.kind === 'dialogue'
             ? await editor.insert({
@@ -198,7 +197,9 @@ export const ScriptDialogueView = forwardRef<ScriptDialogueViewHandle, ScriptDia
                 ? await editor.insert({ kind: 'narration', text: after, afterItemId: item.id })
                 : false;
           if (!inserted) return;
+          if (!await saveInline(item, before || editingText)) return;
         } else {
+          if (!await saveInline(item, before || editingText)) return;
           setInsertAfterId(item.id);
           setComposerKind(item.kind === 'dialogue' ? 'dialogue' : item.kind);
           requestAnimationFrame(() => composerRef.current?.focus());
@@ -207,16 +208,20 @@ export const ScriptDialogueView = forwardRef<ScriptDialogueViewHandle, ScriptDia
     }
   };
 
-  const addChoiceOption = async (item: Extract<ScriptConversationItem, { kind: 'choice' }>) => {
+  const addChoiceOption = async (
+    item: Extract<ScriptConversationItem, { kind: 'choice' }>,
+  ): Promise<boolean> => {
     const text = newOptionText.trim();
-    if (!text) return;
+    if (!text) return true;
     const nextIndex = item.options.length
       ? Math.max(...item.options.map((option) => option.index)) + 1
       : 0;
     if (await editor.saveChoice(item.rowIds[0], { index: nextIndex, text, commands: '' })) {
       setNewOptionFor(null);
       setNewOptionText('');
+      return true;
     }
+    return false;
   };
 
   const saveChoiceDraft = async (): Promise<boolean> => {
@@ -248,10 +253,7 @@ export const ScriptDialogueView = forwardRef<ScriptDialogueViewHandle, ScriptDia
         const item = items.find((candidate): candidate is Extract<ScriptConversationItem, { kind: 'choice' }> => (
           candidate.kind === 'choice' && candidate.id === newOptionFor
         ));
-        if (item) {
-          await addChoiceOption(item);
-          if (editor.error) return false;
-        }
+        if (item && !await addChoiceOption(item)) return false;
       }
       return composerText.trim() ? submitComposer() : true;
     },
@@ -340,6 +342,18 @@ export const ScriptDialogueView = forwardRef<ScriptDialogueViewHandle, ScriptDia
                       <h2>{displayText}</h2>
                     </button>
                   )}
+                  <RowActions
+                    label="scene"
+                    disabled={editor.busy}
+                    canMoveUp={false}
+                    canMoveDown={false}
+                    onInsert={() => {
+                      setInsertAfterId(item.id);
+                      setComposerKind('scene');
+                      composerRef.current?.focus();
+                    }}
+                    onDelete={() => void editor.remove(item.id)}
+                  />
                 </section>
               );
             }
@@ -466,8 +480,12 @@ export const ScriptDialogueView = forwardRef<ScriptDialogueViewHandle, ScriptDia
                     onMove={(direction) => void editor.move(item.id, direction)}
                     onInsert={() => {
                       setInsertAfterId(item.id);
+                      setComposerKind('narration');
                       composerRef.current?.focus();
                     }}
+                    onDelete={() => void editor.remove(item.id)}
+                    onConvert={() => void editor.convert(item.id, 'dialogue', speaker)}
+                    convertLabel="Convert narration to dialogue"
                   />
                 </section>
               );
@@ -539,8 +557,12 @@ export const ScriptDialogueView = forwardRef<ScriptDialogueViewHandle, ScriptDia
                     onMove={(direction) => void editor.move(item.id, direction)}
                     onInsert={() => {
                       setInsertAfterId(item.id);
+                      setComposerKind('dialogue');
                       composerRef.current?.focus();
                     }}
+                    onDelete={() => void editor.remove(item.id)}
+                    onConvert={() => void editor.convert(item.id, 'narration')}
+                    convertLabel={`Convert ${label} to narration`}
                   />
                 </div>
               </section>
@@ -631,19 +653,29 @@ function RowActions({
   canMoveDown,
   onMove,
   onInsert,
+  onDelete,
+  onConvert,
+  convertLabel,
 }: {
   label: string;
   disabled: boolean;
   canMoveUp: boolean;
   canMoveDown: boolean;
-  onMove: (direction: -1 | 1) => void;
+  onMove?: (direction: -1 | 1) => void;
   onInsert: () => void;
+  onDelete: () => void;
+  onConvert?: () => void;
+  convertLabel?: string;
 }) {
   return (
     <div className={styles.rowActions} aria-label={`${label} actions`}>
-      <button type="button" aria-label={`Move ${label} up`} disabled={disabled || !canMoveUp} onClick={() => onMove(-1)}>↑</button>
-      <button type="button" aria-label={`Move ${label} down`} disabled={disabled || !canMoveDown} onClick={() => onMove(1)}>↓</button>
+      {onMove ? <button type="button" aria-label={`Move ${label} up`} disabled={disabled || !canMoveUp} onClick={() => onMove(-1)}>↑</button> : null}
+      {onMove ? <button type="button" aria-label={`Move ${label} down`} disabled={disabled || !canMoveDown} onClick={() => onMove(1)}>↓</button> : null}
       <button type="button" aria-label={`Insert below ${label}`} disabled={disabled} onClick={onInsert}>＋</button>
+      {onConvert && convertLabel ? (
+        <button type="button" aria-label={convertLabel} disabled={disabled} onClick={onConvert}>⇄</button>
+      ) : null}
+      <button type="button" aria-label={`Delete ${label}`} disabled={disabled} onClick={onDelete}>×</button>
     </div>
   );
 }

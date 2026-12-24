@@ -43,6 +43,7 @@ import {
 import { deleteAssets } from '@/lib/services/libraryAssetsService';
 import type { DocumentStateToken } from '@/lib/documents/documentStateTypes';
 import { syncScriptDialogueDocumentWithConflictRetry } from '@/lib/script-system/scriptDialogueDocumentSyncClient';
+import type { ScriptDialogueDocumentCommand } from '@/lib/script-system/scriptDialogueDocumentSync';
 import {
   applySynchronizedDialogueOrder,
   planSynchronizedDialogueReorder,
@@ -89,12 +90,23 @@ type HistoryEntry =
       afterText?: string;
       beforeText?: string;
       synchronizeOriginScript: boolean;
+      speechType?: '4';
+      derivedContent?: string;
     }
   | {
       type: 'source-edit';
+      undo: Extract<ScriptDialogueDocumentCommand, { type: 'edit' }>;
+      redo: Extract<ScriptDialogueDocumentCommand, { type: 'edit' }>;
+    }
+  | {
+      type: 'source-delete';
       blockId: string;
-      previousText: string;
-      nextText: string;
+      sourceText: string;
+      restoreText: string;
+      afterText?: string;
+      beforeText?: string;
+      speechType: '4';
+      derivedContent: string;
     };
 
 function createClientUuid(): string {
@@ -534,19 +546,22 @@ export function useScriptDialogueEditor({
     const sourceText = input.kind === 'scene'
       ? `**${input.text.trim()}**`
       : `*${input.text.trim()}*`;
+    const synchronizeOriginScript = input.kind === 'scene';
     try {
       await syncSource({
         type: 'insert',
         blockId,
         text: sourceText,
         ...(input.afterText ? { afterText: input.afterText } : {}),
-      });
+        ...(input.kind === 'scene' ? { speechType: '4', derivedContent: '' } : {}),
+      }, synchronizeOriginScript);
       pushHistory({
         type: 'source-insert',
         blockId,
         sourceText,
         ...(input.afterText ? { afterText: input.afterText } : {}),
-        synchronizeOriginScript: false,
+        synchronizeOriginScript,
+        ...(input.kind === 'scene' ? { speechType: '4', derivedContent: '' } : {}),
       });
       await refresh();
       return true;
@@ -568,15 +583,21 @@ export function useScriptDialogueEditor({
     if (!isDerivedScript || !input.nextText.trim() || busyRef.current) return false;
     if (input.previousText === input.nextText) return true;
     busyRef.current = true;
+    const redo: Extract<ScriptDialogueDocumentCommand, { type: 'edit' }> = {
+      type: 'edit',
+      role: 'narration',
+      blockId: input.blockId,
+      previousText: input.previousText,
+      nextText: input.nextText,
+    };
+    const undo: Extract<ScriptDialogueDocumentCommand, { type: 'edit' }> = {
+      ...redo,
+      previousText: input.nextText,
+      nextText: input.previousText,
+    };
     try {
-      await syncSource({
-        type: 'edit',
-        role: 'narration',
-        blockId: input.blockId,
-        previousText: input.previousText,
-        nextText: input.nextText,
-      }, true);
-      pushHistory({ type: 'source-edit', ...input });
+      await syncSource(redo, true);
+      pushHistory({ type: 'source-edit', undo, redo });
       void refresh();
       return true;
     } catch (error) {
@@ -588,9 +609,68 @@ export function useScriptDialogueEditor({
     }
   }, [isDerivedScript, pushHistory, refresh, syncSource]);
 
+  const convertSourceBlock = useCallback(async (input: {
+    blockId: string;
+    previousText: string;
+    text: string;
+    previousKind: 'dialogue' | 'narration';
+    nextKind: 'dialogue' | 'narration';
+    previousSpeaker?: string;
+    nextSpeaker?: string;
+    previousSpeechType?: '1' | '2';
+  }) => {
+    if (!isDerivedScript || busyRef.current) return false;
+    const nextSpeaker = input.nextKind === 'dialogue' ? input.nextSpeaker?.trim() : 'Narrator';
+    if (!nextSpeaker) return false;
+    const nextSpeechType = input.nextKind === 'dialogue'
+      ? resolveSpeechTypeForSpeaker(nextSpeaker, rows, fields ?? {})
+      : '3';
+    const nextText = input.nextKind === 'dialogue'
+      ? `${nextSpeaker}：${input.text}`
+      : input.text;
+    const previousSpeechType = input.previousKind === 'dialogue'
+      ? input.previousSpeechType ?? resolveSpeechTypeForSpeaker(input.previousSpeaker ?? '', rows, fields ?? {})
+      : '3';
+    const redo: Extract<ScriptDialogueDocumentCommand, { type: 'edit' }> = {
+      type: 'edit',
+      role: 'narration',
+      blockId: input.blockId,
+      previousText: input.previousText,
+      nextText,
+      sourceFormat: input.nextKind === 'dialogue' ? 'plain' : 'emphasis',
+      speechType: nextSpeechType,
+      speaker: nextSpeaker,
+    };
+    const undo: Extract<ScriptDialogueDocumentCommand, { type: 'edit' }> = {
+      type: 'edit',
+      role: 'narration',
+      blockId: input.blockId,
+      previousText: nextText,
+      nextText: input.previousText,
+      sourceFormat: input.previousKind === 'dialogue' ? 'plain' : 'emphasis',
+      speechType: previousSpeechType,
+      speaker: input.previousKind === 'dialogue' ? input.previousSpeaker : 'Narrator',
+    };
+    busyRef.current = true;
+    try {
+      await syncSource(redo, true);
+      pushHistory({ type: 'source-edit', undo, redo });
+      void refresh();
+      return true;
+    } catch (error) {
+      console.error(error);
+      showErrorToast('Failed to convert row');
+      return false;
+    } finally {
+      busyRef.current = false;
+    }
+  }, [fields, isDerivedScript, pushHistory, refresh, rows, syncSource]);
+
   const deleteSourceBlock = useCallback(async (input: {
     blockId: string;
     sourceText: string;
+    afterText?: string;
+    beforeText?: string;
   }) => {
     if (!isDerivedScript || busyRef.current) return false;
     busyRef.current = true;
@@ -600,6 +680,19 @@ export function useScriptDialogueEditor({
         blockId: input.blockId,
         previousTexts: [input.sourceText],
       }, true);
+      const sourceRow = rows.find((row) => row.id === input.blockId);
+      pushHistory({
+        type: 'source-delete',
+        blockId: input.blockId,
+        sourceText: input.sourceText,
+        restoreText: `**${input.sourceText}**`,
+        ...(input.afterText ? { afterText: input.afterText } : {}),
+        ...(input.beforeText ? { beforeText: input.beforeText } : {}),
+        speechType: '4',
+        derivedContent: String(
+          fields?.contentKey ? sourceRow?.propertyValues[fields.contentKey] ?? '' : '',
+        ),
+      });
       void refresh();
       return true;
     } catch (error) {
@@ -609,7 +702,7 @@ export function useScriptDialogueEditor({
     } finally {
       busyRef.current = false;
     }
-  }, [isDerivedScript, refresh, syncSource]);
+  }, [fields?.contentKey, isDerivedScript, pushHistory, refresh, rows, syncSource]);
 
   const saveBlock = useCallback(async (
     blockId: string,
@@ -1084,9 +1177,18 @@ export function useScriptDialogueEditor({
         setHistoryPast((prev) => prev.slice(0, -1));
         setHistoryFuture((prev) => [entry, ...prev]);
       } else if (entry.type === 'source-edit') {
+        await syncSource(entry.undo, true);
+        setHistoryPast((prev) => prev.slice(0, -1));
+        setHistoryFuture((prev) => [entry, ...prev]);
+      } else if (entry.type === 'source-delete') {
         await syncSource({
-          type: 'edit', role: 'narration', blockId: entry.blockId,
-          previousText: entry.nextText, nextText: entry.previousText,
+          type: 'insert',
+          blockId: entry.blockId,
+          text: entry.restoreText,
+          ...(entry.afterText ? { afterText: entry.afterText } : {}),
+          ...(entry.beforeText ? { beforeText: entry.beforeText } : {}),
+          speechType: entry.speechType,
+          derivedContent: entry.derivedContent,
         }, true);
         setHistoryPast((prev) => prev.slice(0, -1));
         setHistoryFuture((prev) => [entry, ...prev]);
@@ -1163,11 +1265,16 @@ export function useScriptDialogueEditor({
           text: entry.sourceText,
           ...(entry.afterText ? { afterText: entry.afterText } : {}),
           ...(entry.beforeText ? { beforeText: entry.beforeText } : {}),
+          ...(entry.speechType ? { speechType: entry.speechType } : {}),
+          ...(entry.derivedContent !== undefined ? { derivedContent: entry.derivedContent } : {}),
         }, entry.synchronizeOriginScript);
       } else if (entry.type === 'source-edit') {
+        await syncSource(entry.redo, true);
+      } else if (entry.type === 'source-delete') {
         await syncSource({
-          type: 'edit', role: 'narration', blockId: entry.blockId,
-          previousText: entry.previousText, nextText: entry.nextText,
+          type: 'delete',
+          blockId: entry.blockId,
+          previousTexts: [entry.sourceText],
         }, true);
       }
       setHistoryFuture((prev) => prev.slice(1));
@@ -1208,10 +1315,16 @@ export function useScriptDialogueEditor({
     [enqueueCommand, saveSourceBlock],
   );
   const queuedDeleteSourceBlock = useCallback(
-    (input: { blockId: string; sourceText: string }) => (
+    (input: { blockId: string; sourceText: string; afterText?: string; beforeText?: string }) => (
       enqueueCommand(() => deleteSourceBlock(input))
     ),
     [deleteSourceBlock, enqueueCommand],
+  );
+  const queuedConvertSourceBlock = useCallback(
+    (input: Parameters<typeof convertSourceBlock>[0]) => (
+      enqueueCommand(() => convertSourceBlock(input))
+    ),
+    [convertSourceBlock, enqueueCommand],
   );
   const queuedDeleteBlock = useCallback(
     (blockId: string) => enqueueCommand(() => deleteBlock(blockId)),
@@ -1272,6 +1385,7 @@ export function useScriptDialogueEditor({
     insertSourceBlock: queuedInsertSourceBlock,
     saveSourceBlock: queuedSaveSourceBlock,
     deleteSourceBlock: queuedDeleteSourceBlock,
+    convertSourceBlock: queuedConvertSourceBlock,
     changeBlockSpeaker: queuedChangeBlockSpeaker,
     changeSpeakerSide: queuedChangeSpeakerSide,
     saveBlock: queuedSaveBlock,

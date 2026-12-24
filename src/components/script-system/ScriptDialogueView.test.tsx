@@ -39,6 +39,7 @@ function editor(overrides: Partial<ScriptConversationEditor> = {}): ScriptConver
     save: jest.fn(async () => true),
     saveChoice: jest.fn(async () => true),
     remove: jest.fn(async () => true),
+    convert: jest.fn(async () => true),
     move: jest.fn(async () => true),
     changeSpeaker: jest.fn(async () => true),
     undo: jest.fn(async () => true),
@@ -177,6 +178,8 @@ describe('ScriptDialogueView', () => {
     expect(api.insert).toHaveBeenCalledWith({
       kind: 'dialogue', speaker: 'Mara', text: 'here.', afterItemId: 'line-1',
     });
+    expect((api.insert as jest.Mock).mock.invocationCallOrder[0])
+      .toBeLessThan((api.save as jest.Mock).mock.invocationCallOrder[0]);
   });
 
   it('edits and deletes a scene through production editor calls', async () => {
@@ -190,11 +193,29 @@ describe('ScriptDialogueView', () => {
       kind: 'scene', title: 'Upper hall',
     }));
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit scene Upper hall' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit scene Upper hall' }));
     const empty = screen.getByLabelText('Edit scene');
     fireEvent.change(empty, { target: { value: '' } });
     fireEvent.keyDown(empty, { key: 'Backspace' });
     await waitFor(() => expect(api.remove).toHaveBeenCalledWith('scene-1'));
+  });
+
+  it('offers production delete and dialogue-narration conversion from row controls', async () => {
+    const convert = jest.fn<(
+      itemId: string,
+      kind: 'dialogue' | 'narration',
+      speaker?: string,
+    ) => Promise<boolean>>(async () => true);
+    const api = Object.assign(editor(), { convert });
+    render(<ScriptDialogueView items={items} characters={characters} editor={api} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete scene' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Convert Mara dialogue to narration' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Convert narration to dialogue' }));
+
+    await waitFor(() => expect(api.remove).toHaveBeenCalledWith('scene-1'));
+    expect(convert).toHaveBeenCalledWith('line-1', 'narration');
+    expect(convert).toHaveBeenCalledWith('note-1', 'dialogue', 'Mara');
   });
 
   it('changes the speaker of an existing dialogue from its row control', async () => {

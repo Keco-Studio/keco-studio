@@ -22,6 +22,7 @@ function dialogueEditor(): DialogueEditorDouble {
     insertSourceBlock: jest.fn(async () => true),
     saveSourceBlock: jest.fn(async () => true),
     deleteSourceBlock: jest.fn(async () => true),
+    convertSourceBlock: jest.fn(async () => true),
     insertAfterBlock: jest.fn(async () => true),
     saveBlock: jest.fn(async () => true),
     deleteBlock: jest.fn(async () => true),
@@ -249,6 +250,46 @@ describe('useScriptConversationEditor', () => {
     expect(dialogue.deleteSourceBlock).toHaveBeenCalledWith({
       blockId: scene.id,
       sourceText: 'Moonlit dock',
+    });
+  });
+
+  it('converts dialogue and narration through stable source block synchronization', async () => {
+    const narration = {
+      kind: 'narration' as const,
+      id: '22222222-2222-4222-8222-222222222222',
+      text: 'Rain falls.',
+      rowIds: ['22222222-2222-4222-8222-222222222222'],
+    };
+    const dialogue = dialogueEditor();
+    const queryClient = new QueryClient();
+    const { result } = renderHook(() => useScriptConversationEditor({
+      projectId: 'project-1',
+      libraryId: 'library-1',
+      items: [items[0], narration],
+      dialogueEditor: dialogue,
+    }), { wrapper: wrapper(queryClient) });
+
+    await act(async () => {
+      await expect(result.current.convert(items[0].id, 'narration')).resolves.toBe(true);
+      await expect(result.current.convert(narration.id, 'dialogue', 'Ivo')).resolves.toBe(true);
+    });
+
+    expect(dialogue.convertSourceBlock).toHaveBeenNthCalledWith(1, {
+      blockId: items[0].id,
+      previousText: 'Mara（waits）：Hello',
+      text: 'Hello',
+      previousKind: 'dialogue',
+      nextKind: 'narration',
+      previousSpeaker: 'Mara',
+      previousSpeechType: '2',
+    });
+    expect(dialogue.convertSourceBlock).toHaveBeenNthCalledWith(2, {
+      blockId: narration.id,
+      previousText: 'Rain falls.',
+      text: 'Rain falls.',
+      previousKind: 'narration',
+      nextKind: 'dialogue',
+      nextSpeaker: 'Ivo',
     });
   });
 });

@@ -28,6 +28,34 @@ describe('script dialogue document sync', () => {
     expect(result.changedBlockIds).toEqual([A]);
   });
 
+  it('changes source emphasis explicitly while preserving the stable block id', () => {
+    const dialogue = `<BlockAnchor id="${A}" />Ada：Hello`;
+    const narration = applyScriptDialogueCommand(dialogue, {
+      type: 'edit',
+      role: 'narration',
+      blockId: A,
+      previousText: 'Ada：Hello',
+      nextText: 'Hello',
+      sourceFormat: 'emphasis',
+      speechType: '3',
+      speaker: 'Narrator',
+    } as never);
+    expect(narration.markdown).toContain(`<BlockAnchor id="${A}" />*Hello*`);
+
+    const restored = applyScriptDialogueCommand(narration.markdown, {
+      type: 'edit',
+      role: 'narration',
+      blockId: A,
+      previousText: 'Hello',
+      nextText: 'Ada：Hello',
+      sourceFormat: 'plain',
+      speechType: '2',
+      speaker: 'Ada',
+    } as never);
+    expect(restored.markdown).toContain(`<BlockAnchor id="${A}" />Ada：Hello`);
+    expect(restored.markdown).not.toContain('*Ada：Hello*');
+  });
+
   it('deletes only the matching source block', () => {
     const result = applyScriptDialogueCommand(source, {
       type: 'delete',

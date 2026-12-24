@@ -32,6 +32,7 @@ export type ScriptConversationEditor = {
   save(itemId: string, values: ConversationDraft): Promise<boolean>;
   saveChoice(rowId: string, option: ScriptChoiceOption): Promise<boolean>;
   remove(itemId: string): Promise<boolean>;
+  convert(itemId: string, kind: 'dialogue' | 'narration', speaker?: string): Promise<boolean>;
   move(itemId: string, direction: -1 | 1): Promise<boolean>;
   changeSpeaker(itemId: string, speaker: string): Promise<boolean>;
   undo(): Promise<boolean>;
@@ -45,6 +46,7 @@ type DialogueEditor = Pick<ReturnType<typeof useScriptDialogueEditor>,
   | 'insertSourceBlock'
   | 'saveSourceBlock'
   | 'deleteSourceBlock'
+  | 'convertSourceBlock'
   | 'saveBlock'
   | 'deleteBlock'
   | 'reorderBlock'
@@ -90,6 +92,18 @@ function sourceText(item: ScriptConversationItem): string | null {
       : `${item.speaker}：${item.dialogue}`;
   }
   return null;
+}
+
+function sourceFirstText(item: ScriptConversationItem): string | null {
+  if (item.kind === 'dialogue') {
+    return item.action.trim() || `${item.speaker}：${item.dialogue}`;
+  }
+  return sourceText(item);
+}
+
+function sourceLastText(item: ScriptConversationItem): string | null {
+  if (item.kind === 'dialogue') return `${item.speaker}：${item.dialogue}`;
+  return sourceText(item);
 }
 
 async function responsePayload(response: Response): Promise<{ error?: string }> {
@@ -265,12 +279,48 @@ export function useScriptConversationEditor(input: {
       return dialogueEditor.deleteBlock(item.id);
     }
     if (item.kind === 'scene') {
+      const itemIndex = items.findIndex((candidate) => candidate.id === itemId);
+      const afterText = items.slice(0, itemIndex).reverse()
+        .map(sourceLastText)
+        .find((text): text is string => Boolean(text));
+      const beforeText = items.slice(itemIndex + 1)
+        .map(sourceFirstText)
+        .find((text): text is string => Boolean(text));
       return dialogueEditor.deleteSourceBlock({
         blockId: item.id,
         sourceText: item.title,
+        ...(afterText ? { afterText } : {}),
+        ...(beforeText ? { beforeText } : {}),
       });
     }
     return fail('Remove scene and choice rows with their production-specific controls.');
+  }, [dialogueEditor, fail, items]);
+
+  const convert = useCallback(async (
+    itemId: string,
+    kind: 'dialogue' | 'narration',
+    speaker?: string,
+  ) => {
+    const item = items.find((candidate) => candidate.id === itemId);
+    if (!item || (item.kind !== 'dialogue' && item.kind !== 'narration')) {
+      return fail('Only dialogue and narration rows can be converted.');
+    }
+    if (item.kind === kind) return true;
+    if (kind === 'dialogue' && !speaker?.trim()) {
+      return fail('Choose a speaker before converting narration to dialogue.');
+    }
+    return dialogueEditor.convertSourceBlock({
+      blockId: item.id,
+      previousText: sourceText(item)!,
+      text: item.kind === 'dialogue' ? item.dialogue : item.text,
+      previousKind: item.kind,
+      nextKind: kind,
+      ...(item.kind === 'dialogue' ? {
+        previousSpeaker: item.speaker,
+        previousSpeechType: item.speechType,
+      } : {}),
+      ...(kind === 'dialogue' ? { nextSpeaker: speaker!.trim() } : {}),
+    });
   }, [dialogueEditor, fail, items]);
 
   const move = useCallback(async (itemId: string, direction: -1 | 1) => {
@@ -292,6 +342,7 @@ export function useScriptConversationEditor(input: {
     save,
     saveChoice,
     remove,
+    convert,
     move,
     changeSpeaker: (itemId, speaker) => dialogueEditor.changeBlockSpeaker(itemId, speaker),
     undo: dialogueEditor.undo,

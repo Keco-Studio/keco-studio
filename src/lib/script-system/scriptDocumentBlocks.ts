@@ -12,6 +12,8 @@ export type ScriptSourceBlock = {
   nodeIndex: number;
 };
 
+export type ScriptSourceFormat = 'plain' | 'emphasis' | 'strong';
+
 type MutableNode = Omit<SanctionedMdxAstNode, 'children' | 'attributes'> & {
   children?: MutableNode[];
   attributes?: SanctionedMdxAstAttribute[];
@@ -109,6 +111,7 @@ export function replaceScriptSourceBlock(
   markdown: string,
   blockId: string,
   text: string,
+  format?: ScriptSourceFormat,
 ): string {
   const root = mutableAst(markdown);
   const children = rootChildren(root);
@@ -119,9 +122,12 @@ export function replaceScriptSourceBlock(
   // A visual text edit should not erase the source block's title/description style.
   const priorContent = children[index].children?.filter(node => node.name !== 'BlockAnchor');
   const priorStyle = priorContent?.length === 1 ? priorContent[0].type : null;
-  const marked = /^\*.+\*$/.test(text) ? text
-    : priorStyle === 'strong' ? `**${text}**`
-      : priorStyle === 'emphasis' ? `*${text}*` : text;
+  const marked = format === 'plain' ? text
+    : format === 'emphasis' ? `*${text}*`
+      : format === 'strong' ? `**${text}**`
+        : /^\*.+\*$/.test(text) ? text
+          : priorStyle === 'strong' ? `**${text}**`
+            : priorStyle === 'emphasis' ? `*${text}*` : text;
   children[index] = blockNode(blockId, marked);
   return serialize(root);
 }

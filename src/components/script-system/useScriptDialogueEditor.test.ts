@@ -412,6 +412,134 @@ describe('useScriptDialogueEditor source-backed insertion', () => {
       },
     });
   });
+
+  it('restores a deleted scene with the same source block id and anchors on undo', async () => {
+    const sceneId = '22222222-2222-4222-8222-222222222222';
+    const rows = [row(sceneId, '4', 'Speaker')];
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(queryKeys.libraryAssets('current-script'), rows);
+    const sync = syncScriptDialogueDocumentWithConflictRetry as jest.MockedFunction<
+      typeof syncScriptDialogueDocumentWithConflictRetry
+    >;
+    sync.mockClear();
+    const { result } = renderHook(() => useScriptDialogueEditor({
+      supabase: {} as SupabaseClient,
+      libraryId: 'current-script',
+      rows,
+      selectedRows: rows,
+      fields: { typeKey: 'type', nameKey: 'name', contentKey: 'content' },
+      projectId: 'project-1',
+      sourceDocumentId: 'document-1',
+      sourceToken: { epoch: 1, revision: 1 },
+    }), { wrapper: queryWrapper(queryClient) });
+
+    await act(async () => {
+      await expect((result.current.deleteSourceBlock as (input: {
+        blockId: string;
+        sourceText: string;
+        beforeText?: string;
+      }) => Promise<boolean>)({
+        blockId: sceneId,
+        sourceText: 'Moonlit dock',
+        beforeText: 'Mara：Wait here.',
+      })).resolves.toBe(true);
+    });
+    await act(async () => {
+      await expect(result.current.undo()).resolves.toBe(true);
+    });
+    await act(async () => {
+      await expect(result.current.redo()).resolves.toBe(true);
+    });
+
+    expect(sync.mock.calls[0][0]).toMatchObject({
+      synchronizeOriginScript: true,
+      command: { type: 'delete', blockId: sceneId, previousTexts: ['Moonlit dock'] },
+    });
+    expect(sync.mock.calls[1][0]).toMatchObject({
+      synchronizeOriginScript: true,
+      command: {
+        type: 'insert',
+        blockId: sceneId,
+        text: '**Moonlit dock**',
+        beforeText: 'Mara：Wait here.',
+        speechType: '4',
+        derivedContent: sceneId,
+      },
+    });
+    expect(sync.mock.calls[2][0]).toMatchObject({
+      synchronizeOriginScript: true,
+      command: { type: 'delete', blockId: sceneId, previousTexts: ['Moonlit dock'] },
+    });
+  });
+
+  it('round-trips dialogue-to-narration conversion on the stable source block', async () => {
+    const actionId = '11111111-1111-4111-8111-111111111111';
+    const speechId = '22222222-2222-4222-8222-222222222222';
+    const rows = [row(actionId, '3', 'Hero'), row(speechId, '2', 'Hero')];
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(queryKeys.libraryAssets('current-script'), rows);
+    const sync = syncScriptDialogueDocumentWithConflictRetry as jest.MockedFunction<
+      typeof syncScriptDialogueDocumentWithConflictRetry
+    >;
+    sync.mockClear();
+    const { result } = renderHook(() => useScriptDialogueEditor({
+      supabase: {} as SupabaseClient,
+      libraryId: 'current-script',
+      rows,
+      selectedRows: rows,
+      fields: { typeKey: 'type', nameKey: 'name', contentKey: 'content' },
+      projectId: 'project-1',
+      sourceDocumentId: 'document-1',
+      sourceToken: { epoch: 1, revision: 1 },
+    }), { wrapper: queryWrapper(queryClient) });
+
+    await act(async () => {
+      await expect(result.current.convertSourceBlock({
+        blockId: speechId,
+        previousText: `Hero（${actionId}）：${speechId}`,
+        text: speechId,
+        previousKind: 'dialogue',
+        nextKind: 'narration',
+        previousSpeaker: 'Hero',
+        previousSpeechType: '2',
+      })).resolves.toBe(true);
+    });
+    await act(async () => {
+      await expect(result.current.undo()).resolves.toBe(true);
+    });
+    await act(async () => {
+      await expect(result.current.redo()).resolves.toBe(true);
+    });
+
+    expect(sync.mock.calls[0][0]).toMatchObject({
+      synchronizeOriginScript: true,
+      command: {
+        type: 'edit',
+        blockId: speechId,
+        previousText: `Hero（${actionId}）：${speechId}`,
+        nextText: speechId,
+        sourceFormat: 'emphasis',
+        speechType: '3',
+        speaker: 'Narrator',
+      },
+    });
+    expect(sync.mock.calls[1][0]).toMatchObject({
+      synchronizeOriginScript: true,
+      command: {
+        type: 'edit',
+        blockId: speechId,
+        previousText: speechId,
+        nextText: `Hero（${actionId}）：${speechId}`,
+        sourceFormat: 'plain',
+        speechType: '2',
+        speaker: 'Hero',
+      },
+    });
+    expect(sync.mock.calls[2][0]).toMatchObject({
+      synchronizeOriginScript: true,
+      command: sync.mock.calls[0][0].command,
+    });
+  });
 });
 
 describe('createSerializedCommandQueue', () => {

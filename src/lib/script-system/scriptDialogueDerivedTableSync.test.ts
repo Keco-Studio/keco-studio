@@ -297,4 +297,108 @@ describe('planDerivedDialogueCommand', () => {
       speechRowId: 'scene-row',
     });
   });
+
+  it('restores a Type 4 scene with its stable id, compiled content, and position', () => {
+    const previous = row('previous-row', '2', 'Lin', 'previous line', 1);
+    const next = row('next-row', '2', 'Lin', 'next line', 2);
+
+    expect(buildDerivedDialogueTableOperation('table-id', [previous, next], fields, {
+      type: 'insert',
+      blockId: 'scene-row',
+      text: '**Moonlit dock**',
+      afterText: 'Lin：previous line',
+      beforeText: 'Lin：next line',
+      speechType: '4',
+      derivedContent: 'Night exterior',
+    } as never)).toEqual({
+      type: 'insert',
+      libraryId: 'table-id',
+      typeFieldId: 'type',
+      nameFieldId: 'label',
+      contentFieldId: 'content',
+      actionRowId: null,
+      speechRowId: 'scene-row',
+      afterRowId: 'previous-row',
+      insertAtStart: false,
+      speaker: 'Moonlit dock',
+      action: '',
+      dialogue: 'Night exterior',
+      speechType: '4',
+    });
+  });
+
+  it('converts a paired dialogue block to one Type 3 narration row', () => {
+    expect(buildDerivedDialogueTableOperation('table-id', rows, fields, {
+      type: 'edit',
+      role: 'narration',
+      blockId: 'speech',
+      previousText: 'Lu（whispers）：original line',
+      nextText: 'original line',
+      sourceFormat: 'emphasis',
+      speechType: '3',
+      speaker: 'Narrator',
+    } as never)).toEqual({
+      type: 'edit',
+      libraryId: 'table-id',
+      typeFieldId: 'type',
+      nameFieldId: 'name',
+      contentFieldId: 'content',
+      actionRowId: 'action',
+      speechRowId: 'speech',
+      speaker: 'Narrator',
+      action: '',
+      dialogue: 'original line',
+      speechType: '3',
+      removeActionRow: true,
+    });
+  });
+
+  it('uses conversion metadata instead of a coincidentally matching scene label', () => {
+    const collidingScene = {
+      ...row('scene-row', '4', 'Speaker', 'Night exterior', 1),
+      propertyValues: {
+        type: '4', name: 'Speaker', content: 'Night exterior', label: 'Lu（whispers）：original line',
+      },
+    };
+    expect(buildDerivedDialogueTableOperation('table-id', [collidingScene, ...rows], fields, {
+      type: 'edit',
+      role: 'narration',
+      blockId: 'speech',
+      previousText: 'Lu（whispers）：original line',
+      nextText: 'original line',
+      sourceFormat: 'emphasis',
+      speechType: '3',
+      speaker: 'Narrator',
+    })).toMatchObject({
+      type: 'edit',
+      speechRowId: 'speech',
+      speechType: '3',
+    });
+  });
+
+  it('restores a narration row to dialogue and recreates its source cue', () => {
+    const narration = [row('speech', '3', 'Narrator', 'original line', 1)];
+    expect(buildDerivedDialogueTableOperation('table-id', narration, fields, {
+      type: 'edit',
+      role: 'narration',
+      blockId: 'speech',
+      previousText: 'original line',
+      nextText: 'Lu（whispers）：original line',
+      sourceFormat: 'plain',
+      speechType: '2',
+      speaker: 'Lu',
+    })).toEqual({
+      type: 'edit',
+      libraryId: 'table-id',
+      typeFieldId: 'type',
+      nameFieldId: 'name',
+      contentFieldId: 'content',
+      actionRowId: null,
+      speechRowId: 'speech',
+      speaker: 'Lu',
+      action: 'whispers',
+      dialogue: 'original line',
+      speechType: '2',
+    });
+  });
 });

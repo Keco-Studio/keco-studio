@@ -5,6 +5,7 @@ import {
   listScriptSourceBlocks,
   moveScriptSourceBlocks,
   replaceScriptSourceBlock,
+  type ScriptSourceFormat,
   type ScriptSourceBlock,
 } from './scriptDocumentBlocks';
 import { normalizeDialogueSourceText } from './scriptDialogueLineage';
@@ -20,6 +21,8 @@ export type ScriptDialogueDocumentCommand =
       previousSpeaker?: string;
       previousDialogue?: string;
       dialogue?: string;
+      sourceFormat?: ScriptSourceFormat;
+      speechType?: '1' | '2' | '3';
     }
   | { type: 'delete'; blockId?: string; previousTexts: string[] }
   | {
@@ -29,6 +32,8 @@ export type ScriptDialogueDocumentCommand =
       beforeText?: string;
       blockId: string;
       position?: number;
+      speechType?: '4';
+      derivedContent?: string;
     }
   | {
       type: 'reorder';
@@ -295,7 +300,12 @@ export function applyScriptDialogueCommand(
       if (parsedNext) nextText = formatSourceDialogue(parsedNext);
     }
     return {
-      markdown: replaceScriptSourceBlock(markdown, block.blockId, nextText),
+      markdown: replaceScriptSourceBlock(
+        markdown,
+        block.blockId,
+        nextText,
+        command.sourceFormat,
+      ),
       changedBlockIds: [block.blockId],
     };
   }

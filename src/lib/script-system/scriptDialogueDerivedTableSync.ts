@@ -49,15 +49,18 @@ export type DerivedDialogueTableOperation =
       action: string;
       dialogue: string;
       speechType: '1' | '2' | '3' | '4';
+      removeActionRow?: boolean;
     })
   | (DerivedDialogueTableOperationFields & {
       type: 'insert';
+      actionRowId?: null;
+      speechRowId?: string;
       afterRowId: string | null;
       insertAtStart: boolean;
       speaker: string;
       action: string;
       dialogue: string;
-      speechType: '1' | '2' | '3';
+      speechType: '1' | '2' | '3' | '4';
     })
   | (DerivedDialogueTableOperationFields & {
       type: 'delete';
@@ -103,7 +106,67 @@ function buildSceneOperation(
   command: ScriptDialogueDocumentCommand,
 ): DerivedDialogueTableOperation | null | undefined {
   const labelKey = fields.labelKey;
-  if (!labelKey || (command.type !== 'edit' && command.type !== 'delete')) return undefined;
+  if (!labelKey) return undefined;
+  if (command.type === 'insert' && command.speechType === '4') {
+    const title = command.text.replace(/^\*\*([\s\S]*)\*\*$/, '$1').trim();
+    if (!title) return null;
+    const blocks = buildScriptDialogueBlocks(rows, fields);
+    const scenes = rows.filter((row) => (
+      String(row.propertyValues[fields.typeKey] ?? '').trim() === '4'
+    ));
+    const matchingRows = (text: string, edge: 'first' | 'last') => {
+      const target = normalized(text);
+      return [
+        ...scenes
+          .filter((row) => normalized(String(row.propertyValues[labelKey] ?? '')) === target)
+          .map((row) => row.id),
+        ...blocks
+          .filter((block) => blockMatchesSourceText(block, text))
+          .map((block) => edge === 'first'
+            ? (block.actionRowId ?? block.speechRowId)
+            : (block.speechRowId ?? block.actionRowId))
+          .filter((rowId): rowId is string => Boolean(rowId)),
+      ];
+    };
+    let afterRowId: string | null = null;
+    let insertAtStart = false;
+    if (command.afterText) {
+      const matches = matchingRows(command.afterText, 'last');
+      if (matches.length !== 1) return null;
+      [afterRowId] = matches;
+    } else if (command.beforeText) {
+      const matches = matchingRows(command.beforeText, 'first');
+      if (matches.length !== 1) return null;
+      const orderedIds = [...rows]
+        .sort((left, right) => (left.rowIndex ?? 0) - (right.rowIndex ?? 0))
+        .map((row) => row.id);
+      const beforeIndex = orderedIds.indexOf(matches[0]);
+      if (beforeIndex < 0) return null;
+      afterRowId = beforeIndex > 0 ? orderedIds[beforeIndex - 1] : null;
+      insertAtStart = beforeIndex === 0;
+    } else if (rows.length > 0) {
+      afterRowId = [...rows]
+        .sort((left, right) => (left.rowIndex ?? 0) - (right.rowIndex ?? 0))
+        .at(-1)?.id ?? null;
+    }
+    return {
+      type: 'insert',
+      libraryId,
+      typeFieldId: fields.typeKey,
+      nameFieldId: labelKey,
+      contentFieldId: fields.contentKey,
+      actionRowId: null,
+      speechRowId: command.blockId,
+      afterRowId,
+      insertAtStart,
+      speaker: title,
+      action: '',
+      dialogue: command.derivedContent ?? '',
+      speechType: '4',
+    };
+  }
+  if (command.type !== 'edit' && command.type !== 'delete') return undefined;
+  if (command.type === 'edit' && command.speechType) return undefined;
   if (command.type === 'edit' && command.role !== 'narration') return undefined;
 
   const scenes = rows.filter((row) => (
@@ -157,6 +220,26 @@ export function planDerivedDialogueCommand(
   command: ScriptDialogueDocumentCommand,
 ): DerivedDialogueCommandPlan | null {
   const blocks = buildScriptDialogueBlocks(rows, fields);
+
+  if (command.type === 'edit' && command.speechType) {
+    const block = command.blockId
+      ? blocks.find((candidate) => candidate.id === command.blockId)
+      : undefined;
+    if (!block) return null;
+    const nextDialogue = command.speechType === '3'
+      ? null
+      : parseSourceDialogue(command.nextText);
+    if (command.speechType !== '3' && !nextDialogue) return null;
+    return {
+      type: 'edit',
+      block,
+      values: {
+        speaker: command.speaker?.trim() || nextDialogue?.speaker || block.speaker,
+        action: command.speechType === '3' ? '' : nextDialogue!.cue,
+        dialogue: command.speechType === '3' ? command.nextText : nextDialogue!.dialogue,
+      },
+    };
+  }
 
   if (command.type === 'reorder') {
     const movingMatches = command.movingTexts.map((text) => (
@@ -358,9 +441,11 @@ export function buildDerivedDialogueTableOperation(
     };
   }
 
-  const speechType = plan.type === 'edit' && plan.block.speechType === '3'
-    ? '3'
-    : resolveSpeechTypeForSpeaker(plan.values.speaker, rows, fields);
+  const speechType = command.type === 'edit' && command.speechType
+    ? command.speechType
+    : plan.type === 'edit' && plan.block.speechType === '3'
+      ? '3'
+      : resolveSpeechTypeForSpeaker(plan.values.speaker, rows, fields);
   if (plan.type === 'insert') {
     return {
       ...operationFields,
@@ -379,5 +464,11 @@ export function buildDerivedDialogueTableOperation(
     speechRowId: plan.block.speechRowId ?? null,
     ...plan.values,
     speechType,
+    ...(command.type === 'edit'
+      && command.speechType === '3'
+      && plan.block.actionRowId
+      && plan.block.speechRowId
+      ? { removeActionRow: true }
+      : {}),
   };
 }
