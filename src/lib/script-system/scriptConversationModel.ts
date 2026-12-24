@@ -113,6 +113,18 @@ function conversationItemForDialogueBlock(
   };
 }
 
+function derivedChoiceItemId(
+  sourceRowId: string,
+  reservedSourceRowIds: ReadonlySet<string>,
+  emittedItemIds: ReadonlySet<string>,
+): string {
+  let candidate = `${sourceRowId}-choice`;
+  while (reservedSourceRowIds.has(candidate) || emittedItemIds.has(candidate)) {
+    candidate = `${candidate}-choice`;
+  }
+  return candidate;
+}
+
 export function buildScriptConversationItems(
   rows: AssetRow[],
   columns: ScriptColumns,
@@ -122,17 +134,23 @@ export function buildScriptConversationItems(
     dialogueBlocks.map((block) => [block.rowIndexes[0], block]),
   );
   const items: ScriptConversationItem[] = [];
+  const reservedSourceRowIds = new Set(rows.map((row) => row.id));
+  const emittedItemIds = new Set<string>();
+  const appendItem = (item: ScriptConversationItem) => {
+    items.push(item);
+    emittedItemIds.add(item.id);
+  };
 
   rows.forEach((row, rowIndex) => {
     const type = flowText(columns.typeKey && row.propertyValues[columns.typeKey]).trim();
     const label = flowText(columns.labelKey && row.propertyValues[columns.labelKey]).trim();
     if (type === '4' && label) {
-      items.push({ kind: 'scene', id: row.id, title: label, rowIds: [row.id] });
+      appendItem({ kind: 'scene', id: row.id, title: label, rowIds: [row.id] });
     }
 
     const dialogueBlock = dialogueBlockByFirstRowIndex.get(rowIndex);
     if (dialogueBlock) {
-      items.push(conversationItemForDialogueBlock(dialogueBlock));
+      appendItem(conversationItemForDialogueBlock(dialogueBlock));
     }
 
     const options = choiceOptions(row, columns);
@@ -140,9 +158,11 @@ export function buildScriptConversationItems(
       const sourceHasPrimaryItem = items.some(
         (item) => item.kind !== 'choice' && item.rowIds.includes(row.id),
       );
-      items.push({
+      appendItem({
         kind: 'choice',
-        id: sourceHasPrimaryItem ? `${row.id}-choice` : row.id,
+        id: sourceHasPrimaryItem
+          ? derivedChoiceItemId(row.id, reservedSourceRowIds, emittedItemIds)
+          : row.id,
         rowIds: [row.id],
         options,
       });

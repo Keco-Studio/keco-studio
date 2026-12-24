@@ -172,6 +172,28 @@ describe('script conversation model', () => {
     expect(conversationItemForRowId([...items].reverse(), 'dialogue-choice')).toBe(items[0]);
   });
 
+  it('reserves every source row id before deriving a co-located choice id', () => {
+    const items = buildScriptConversationItems([
+      row('foo', {
+        label: 'First',
+        type: '4',
+        'option-0': 'Continue',
+        'option-0-next': 'NextPath',
+      }),
+      row('foo-choice', {
+        'option-0': 'Standalone',
+        'option-0-next': 'OtherPath',
+      }),
+    ], columns);
+
+    expect(items.map(({ kind, id, rowIds }) => ({ kind, id, rowIds }))).toEqual([
+      { kind: 'scene', id: 'foo', rowIds: ['foo'] },
+      { kind: 'choice', id: 'foo-choice-choice', rowIds: ['foo'] },
+      { kind: 'choice', id: 'foo-choice', rowIds: ['foo-choice'] },
+    ]);
+    expect(new Set(items.map((item) => item.id)).size).toBe(items.length);
+  });
+
   it('keeps sparse persisted choices and does not infer graph topology', () => {
     const sparseColumns: ScriptColumns = {
       ...columns,
