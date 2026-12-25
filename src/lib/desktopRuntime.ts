@@ -10,7 +10,9 @@ const PRODUCT_VERSION_PATTERN = /^\d+\.\d+\.\d+$/;
 export type DesktopCapability =
   | 'desktop.begin_google_oauth'
   | 'desktop.open_external_url'
-  | 'desktop.save_file.v1';
+  | 'desktop.save_file.v1'
+  | 'desktop.skills.v1'
+  | 'desktop.mcp.v1';
 
 export type DesktopRuntimeState =
   | { kind: 'browser' }
@@ -24,6 +26,34 @@ export type DesktopRuntimeState =
       capabilities: DesktopCapability[];
     };
 
+export type DesktopSkillView = {
+  id: string;
+  activeVersion: string;
+  enabled: boolean;
+  status: string;
+};
+
+export type DesktopAgentStatus =
+  | { kind: 'connected'; skillsRuntime: 'available'; skills: DesktopSkillView[] }
+  | {
+      kind: 'unavailable';
+      skillsRuntime: 'unavailable';
+      reason: 'agent_unavailable' | 'invalid_agent_response';
+    }
+  | { kind: 'legacy-unknown' };
+
+export type DesktopMcpErrorReason =
+  | 'login_required'
+  | 'network_unavailable'
+  | 'service_unavailable'
+  | 'invalid_server_response';
+
+export type DesktopMcpStatus =
+  | { status: 'disconnected' }
+  | { status: 'connecting' }
+  | { status: 'connected'; toolCount: number }
+  | { status: 'error'; reason: DesktopMcpErrorReason };
+
 export type ExternalPurpose = 'payment' | 'support' | 'content';
 export type WebTarget = 'same-window' | 'new-tab';
 export type OpenResult = { status: 'opened' | 'cancelled' };
@@ -31,12 +61,22 @@ export type SaveResult = { status: 'saved' | 'cancelled' };
 
 export type DesktopCommand =
   | 'desktop.get_runtime_info'
+  | 'desktop.get_agent_status'
   | 'desktop.begin_google_oauth'
   | 'desktop.open_external_url'
   | 'desktop.save_file_begin'
   | 'desktop.save_file_chunk'
   | 'desktop.save_file_finish'
-  | 'desktop.save_file_cancel';
+  | 'desktop.save_file_cancel'
+  | 'desktop.mcp_status'
+  | 'desktop.mcp_connect'
+  | 'desktop.mcp_disconnect'
+  | 'desktop.skills_list'
+  | 'desktop.skills_refresh_catalog'
+  | 'desktop.skills_install'
+  | 'desktop.skills_upgrade'
+  | 'desktop.skills_set_enabled'
+  | 'desktop.skills_uninstall';
 
 export type DesktopBridge = {
   invoke<T = unknown>(command: DesktopCommand, payload: Record<string, unknown>): Promise<T>;
@@ -53,7 +93,10 @@ type BeginResult =
   | { status: 'ready'; transferId: string };
 
 const knownCapabilities = new Set<DesktopCapability>(
-  desktopRequirements.capabilities as DesktopCapability[],
+  [
+    ...desktopRequirements.capabilities,
+    ...desktopRequirements.optionalCapabilities,
+  ] as DesktopCapability[],
 );
 
 export class DesktopRuntimeContractError extends Error {
@@ -62,6 +105,51 @@ export class DesktopRuntimeContractError extends Error {
     this.name = 'DesktopRuntimeContractError';
   }
 }
+
+export class DesktopAgentStatusContractError extends Error {
+  constructor() {
+    super('Keco Desktop returned invalid Agent status.');
+    this.name = 'DesktopAgentStatusContractError';
+  }
+}
+
+export class DesktopMcpStatusContractError extends Error {
+  constructor() {
+    super('Keco Desktop returned invalid MCP status.');
+    this.name = 'DesktopMcpStatusContractError';
+  }
+}
+
+export type DesktopSkillErrorCode =
+  | 'desktop_required'
+  | 'invalid_request'
+  | 'catalog_unavailable'
+  | 'catalog_replayed'
+  | 'unknown_skill'
+  | 'invalid_signature'
+  | 'hash_mismatch'
+  | 'invalid_package'
+  | 'incompatible_runtime'
+  | 'missing_dependency'
+  | 'permission_denied'
+  | 'disk_full'
+  | 'operation_busy'
+  | 'cancelled'
+  | 'recovery_required'
+  | 'agent_unavailable'
+  | 'invalid_agent_response';
+
+export class DesktopSkillError extends Error {
+  constructor(public readonly code: DesktopSkillErrorCode) {
+    super(skillErrorMessage(code));
+    this.name = 'DesktopSkillError';
+  }
+}
+
+export type DesktopSkillOperationResult = {
+  status: 'completed' | 'cancelled';
+  operationId: string;
+};
 
 export function getDesktopBridge(): DesktopBridge | undefined {
   if (typeof window === 'undefined' || typeof window.zero?.invoke !== 'function') return undefined;
@@ -81,6 +169,192 @@ export async function getDesktopRuntimeInfo(): Promise<DesktopRuntimeState> {
   }
 
   return parseDesktopRuntimeInfo(value);
+}
+
+export async function getDesktopAgentStatus(): Promise<DesktopAgentStatus> {
+  const bridge = getDesktopBridge();
+  if (!bridge) throw new Error('Keco Desktop bridge is unavailable.');
+
+  let value: unknown;
+  try {
+    value = await bridge.invoke('desktop.get_agent_status', {});
+  } catch (error) {
+    if (isUnknownCommandError(error)) return { kind: 'legacy-unknown' };
+    throw new Error('Unable to read Keco Desktop Agent status.');
+  }
+
+  return parseDesktopAgentStatus(value);
+}
+
+export async function getDesktopMcpStatus(): Promise<DesktopMcpStatus> {
+  const value = await invokeDesktopMcpCommand('desktop.mcp_status');
+  return parseDesktopMcpStatus(value);
+}
+
+export async function connectDesktopMcp(): Promise<{ status: 'started' }> {
+  const value = await invokeDesktopMcpCommand('desktop.mcp_connect');
+  if (!isRecord(value) || !hasExactKeys(value, ['status']) || value.status !== 'started') {
+    throw new DesktopMcpStatusContractError();
+  }
+  return { status: 'started' };
+}
+
+export async function disconnectDesktopMcp(): Promise<{
+  status: 'disconnected' | 'cancelled';
+}> {
+  const value = await invokeDesktopMcpCommand('desktop.mcp_disconnect');
+  if (!isRecord(value)
+    || !hasExactKeys(value, ['status'])
+    || (value.status !== 'disconnected' && value.status !== 'cancelled')) {
+    throw new DesktopMcpStatusContractError();
+  }
+  return { status: value.status };
+}
+
+async function invokeDesktopMcpCommand(
+  command: Extract<DesktopCommand, `desktop.mcp_${string}`>,
+): Promise<unknown> {
+  const bridge = getDesktopBridge();
+  if (!bridge) throw new Error('Keco Desktop bridge is unavailable.');
+  try {
+    return await bridge.invoke(command, {});
+  } catch {
+    throw new Error('Unable to read Keco Desktop MCP status.');
+  }
+}
+
+export async function refreshSkillCatalog(): Promise<{ status: 'refreshed' }> {
+  const value = await invokeSkillCommand('desktop.skills_refresh_catalog', {});
+  if (!isRecord(value) || !hasExactKeys(value, ['status']) || value.status !== 'refreshed') {
+    throw new DesktopSkillError('invalid_agent_response');
+  }
+  return { status: 'refreshed' };
+}
+
+export async function installSkill(skillId: string): Promise<DesktopSkillOperationResult> {
+  return invokePreparedSkillCommand('desktop.skills_install', skillId);
+}
+
+export async function upgradeSkill(skillId: string): Promise<DesktopSkillOperationResult> {
+  return invokePreparedSkillCommand('desktop.skills_upgrade', skillId);
+}
+
+export async function setSkillEnabled(
+  skillId: string,
+  enabled: boolean,
+): Promise<{ status: 'completed' }> {
+  validateSkillId(skillId);
+  const value = await invokeSkillCommand('desktop.skills_set_enabled', { skillId, enabled });
+  if (!isRecord(value) || !hasExactKeys(value, ['status']) || value.status !== 'completed') {
+    throw new DesktopSkillError('invalid_agent_response');
+  }
+  return { status: 'completed' };
+}
+
+export async function uninstallSkill(
+  skillId: string,
+): Promise<{ status: 'completed' | 'cancelled'; skillId: string }> {
+  validateSkillId(skillId);
+  const value = await invokeSkillCommand('desktop.skills_uninstall', { skillId });
+  if (!isRecord(value)
+    || !hasExactKeys(value, ['status', 'skillId'])
+    || (value.status !== 'completed' && value.status !== 'cancelled')
+    || value.skillId !== skillId) {
+    throw new DesktopSkillError('invalid_agent_response');
+  }
+  return { status: value.status, skillId };
+}
+
+async function invokePreparedSkillCommand(
+  command: 'desktop.skills_install' | 'desktop.skills_upgrade',
+  skillId: string,
+): Promise<DesktopSkillOperationResult> {
+  validateSkillId(skillId);
+  const value = await invokeSkillCommand(command, { skillId });
+  if (!isRecord(value)
+    || !hasExactKeys(value, ['status', 'operationId'])
+    || (value.status !== 'completed' && value.status !== 'cancelled')
+    || typeof value.operationId !== 'string'
+    || !/^[0-9a-f]{32}$/.test(value.operationId)) {
+    throw new DesktopSkillError('invalid_agent_response');
+  }
+  return { status: value.status, operationId: value.operationId };
+}
+
+async function invokeSkillCommand(
+  command: Extract<DesktopCommand, `desktop.skills_${string}`>,
+  payload: Record<string, unknown>,
+): Promise<unknown> {
+  const bridge = getDesktopBridge();
+  if (!bridge) throw new DesktopSkillError('desktop_required');
+  try {
+    return await bridge.invoke(command, payload);
+  } catch (error) {
+    throw nativeSkillError(error);
+  }
+}
+
+function validateSkillId(skillId: string): void {
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(skillId) || skillId.length > 64) {
+    throw new DesktopSkillError('invalid_request');
+  }
+}
+
+function nativeSkillError(error: unknown): DesktopSkillError {
+  if (isRecord(error)) {
+    const candidates = [error.message, error.detail];
+    for (const candidate of candidates) {
+      if (typeof candidate === 'string' && stableSkillErrors.has(candidate as DesktopSkillErrorCode)) {
+        return new DesktopSkillError(candidate as DesktopSkillErrorCode);
+      }
+    }
+  }
+  if (error instanceof Error && stableSkillErrors.has(error.message as DesktopSkillErrorCode)) {
+    return new DesktopSkillError(error.message as DesktopSkillErrorCode);
+  }
+  return new DesktopSkillError('agent_unavailable');
+}
+
+const stableSkillErrors = new Set<DesktopSkillErrorCode>([
+  'invalid_request',
+  'catalog_unavailable',
+  'catalog_replayed',
+  'unknown_skill',
+  'invalid_signature',
+  'hash_mismatch',
+  'invalid_package',
+  'incompatible_runtime',
+  'missing_dependency',
+  'permission_denied',
+  'disk_full',
+  'operation_busy',
+  'cancelled',
+  'recovery_required',
+  'agent_unavailable',
+  'invalid_agent_response',
+]);
+
+function skillErrorMessage(code: DesktopSkillErrorCode): string {
+  const messages: Record<DesktopSkillErrorCode, string> = {
+    desktop_required: 'Use Keco Desktop to manage local Skills.',
+    invalid_request: 'The Skill request is invalid.',
+    catalog_unavailable: 'The official Skills catalog is not available yet.',
+    catalog_replayed: 'The official Skills catalog is older than the trusted catalog.',
+    unknown_skill: 'This Skill is not available.',
+    invalid_signature: 'The Skill signature could not be verified.',
+    hash_mismatch: 'The downloaded Skill did not match its signed catalog entry.',
+    invalid_package: 'The Skill package is invalid.',
+    incompatible_runtime: 'This Skill requires a newer Agent runtime.',
+    missing_dependency: 'A required MCP connection is missing.',
+    permission_denied: 'The Skill operation was not approved.',
+    disk_full: 'There is not enough disk space to complete this operation.',
+    operation_busy: 'Another Skill operation is already running.',
+    cancelled: 'The Skill operation was cancelled.',
+    recovery_required: 'The Agent must recover an interrupted Skill operation.',
+    agent_unavailable: 'The local Agent is unavailable.',
+    invalid_agent_response: 'Keco Desktop returned an invalid Skill response.',
+  };
+  return messages[code];
 }
 
 export function hasDesktopCapability(
@@ -232,6 +506,97 @@ function parseDesktopRuntimeInfo(value: unknown): DesktopRuntimeState {
     arch: value.arch,
     capabilities: value.capabilities as DesktopCapability[],
   };
+}
+
+function parseDesktopAgentStatus(value: unknown): DesktopAgentStatus {
+  if (!isRecord(value)) throw new DesktopAgentStatusContractError();
+
+  if (value.status === 'connected') {
+    if (!hasExactKeys(value, ['status', 'skillsRuntime', 'skills'])
+      || value.skillsRuntime !== 'available'
+      || !Array.isArray(value.skills)) {
+      throw new DesktopAgentStatusContractError();
+    }
+
+    const ids = new Set<string>();
+    const skills = value.skills.map((skill) => {
+      if (!isRecord(skill)
+        || !hasExactKeys(skill, ['id', 'activeVersion', 'enabled', 'status'])
+        || !isBoundedNonEmptyString(skill.id)
+        || !isBoundedNonEmptyString(skill.activeVersion)
+        || typeof skill.enabled !== 'boolean'
+        || !isBoundedNonEmptyString(skill.status)
+        || ids.has(skill.id)) {
+        throw new DesktopAgentStatusContractError();
+      }
+      ids.add(skill.id);
+      return {
+        id: skill.id,
+        activeVersion: skill.activeVersion,
+        enabled: skill.enabled,
+        status: skill.status,
+      };
+    });
+
+    return { kind: 'connected', skillsRuntime: 'available', skills };
+  }
+
+  if (value.status === 'unavailable'
+    && hasExactKeys(value, ['status', 'skillsRuntime', 'reason'])
+    && value.skillsRuntime === 'unavailable'
+    && (value.reason === 'agent_unavailable' || value.reason === 'invalid_agent_response')) {
+    return {
+      kind: 'unavailable',
+      skillsRuntime: 'unavailable',
+      reason: value.reason,
+    };
+  }
+
+  throw new DesktopAgentStatusContractError();
+}
+
+function parseDesktopMcpStatus(value: unknown): DesktopMcpStatus {
+  if (!isRecord(value) || typeof value.status !== 'string') {
+    throw new DesktopMcpStatusContractError();
+  }
+  if (value.status === 'disconnected' || value.status === 'connecting') {
+    if (!hasExactKeys(value, ['status'])) throw new DesktopMcpStatusContractError();
+    return { status: value.status };
+  }
+  if (value.status === 'connected') {
+    if (!hasExactKeys(value, ['status', 'toolCount'])
+      || !Number.isInteger(value.toolCount)
+      || (value.toolCount as number) < 0
+      || (value.toolCount as number) > 1000) {
+      throw new DesktopMcpStatusContractError();
+    }
+    return { status: 'connected', toolCount: value.toolCount as number };
+  }
+  if (value.status === 'error') {
+    if (!hasExactKeys(value, ['status', 'reason']) || !isDesktopMcpErrorReason(value.reason)) {
+      throw new DesktopMcpStatusContractError();
+    }
+    return { status: 'error', reason: value.reason };
+  }
+  throw new DesktopMcpStatusContractError();
+}
+
+function isDesktopMcpErrorReason(value: unknown): value is DesktopMcpErrorReason {
+  return value === 'login_required'
+    || value === 'network_unavailable'
+    || value === 'service_unavailable'
+    || value === 'invalid_server_response';
+}
+
+function hasExactKeys(value: Record<string, unknown>, expectedKeys: string[]): boolean {
+  const actualKeys = Object.keys(value).sort();
+  const sortedExpected = [...expectedKeys].sort();
+  return actualKeys.length === sortedExpected.length
+    && actualKeys.every((key, index) => key === sortedExpected[index]);
+}
+
+function isBoundedNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= 256;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -162,6 +162,7 @@
     "art-style:generate": "tsx scripts/game-art-style/author.ts generate",
     "art-style:contact-sheet": "tsx scripts/game-art-style/author.ts contact-sheet",
     "art-style:record-review": "tsx scripts/game-art-style/author.ts record-review",
-    "art-style:publish": "tsx scripts/game-art-style/author.ts publish"
+    "art-style:publish": "tsx scripts/game-art-style/author.ts publish",
+    "skills:package": "node scripts/build-skill-registry.mjs"
   }
 }

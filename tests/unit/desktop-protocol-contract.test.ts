@@ -14,6 +14,11 @@ describe('desktop protocol compatibility checker', () => {
       .toContain('Desktop protocol contract is compatible');
   });
 
+  it('does not require optional capabilities from the currently published desktop', () => {
+    expect(execFileSync(process.execPath, [script, fixture('compatible.json')], { encoding: 'utf8' }))
+      .toContain('Desktop protocol contract is compatible');
+  });
+
   it.each([
     ['missing-capability.json', 'desktop.save_file.v1'],
     ['malformed.json', 'protocolVersion'],

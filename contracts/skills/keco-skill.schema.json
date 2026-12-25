@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://keco.studio/contracts/skills/keco-skill.schema.json",
+  "title": "Keco Skill Package Manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "id",
+    "displayName",
+    "version",
+    "description",
+    "entry",
+    "minRuntimeVersion",
+    "requiredMcp",
+    "permissions",
+    "files"
+  ],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "id": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$"
+    },
+    "displayName": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "version": {
+      "type": "string",
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$"
+    },
+    "description": { "type": "string", "minLength": 1, "maxLength": 4096 },
+    "entry": { "const": "SKILL.md" },
+    "minRuntimeVersion": {
+      "type": "string",
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$"
+    },
+    "requiredMcp": {
+      "type": "array",
+      "items": { "enum": ["keco"] },
+      "uniqueItems": true
+    },
+    "permissions": {
+      "type": "array",
+      "items": { "enum": ["prompt:inject", "mcp:keco:read", "mcp:keco:write"] },
+      "uniqueItems": true
+    },
+    "files": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^sha256:[a-f0-9]{64}$"
+      }
+    }
+  }
+}

@@ -2,8 +2,14 @@
 
 import { Blob as NodeBlob } from 'node:buffer';
 import {
+  DesktopAgentStatusContractError,
+  DesktopMcpStatusContractError,
   DesktopRuntimeContractError,
   MAX_DESKTOP_FILE_BYTES,
+  connectDesktopMcp,
+  disconnectDesktopMcp,
+  getDesktopAgentStatus,
+  getDesktopMcpStatus,
   getDesktopRuntimeInfo,
   hasDesktopCapability,
   openExternalUrl,
@@ -51,6 +57,71 @@ describe('desktop runtime adapter', () => {
     expect(invoke).toHaveBeenCalledWith('desktop.get_runtime_info', {});
   });
 
+  it('accepts supported optional capabilities without requiring them from older desktops', async () => {
+    const invoke = jest.fn().mockResolvedValue({
+      productVersion: '0.5.0',
+      protocolVersion: 3,
+      platform: 'windows',
+      arch: 'x64',
+      capabilities: [
+        'desktop.begin_google_oauth',
+        'desktop.open_external_url',
+        'desktop.save_file.v1',
+        'desktop.skills.v1',
+        'desktop.mcp.v1',
+      ],
+    });
+    installBridge(invoke);
+
+    await expect(getDesktopRuntimeInfo()).resolves.toMatchObject({
+      kind: 'desktop',
+      capabilities: expect.arrayContaining(['desktop.skills.v1', 'desktop.mcp.v1']),
+    });
+  });
+
+  it.each([
+    [{ status: 'disconnected' }, { status: 'disconnected' }],
+    [{ status: 'connecting' }, { status: 'connecting' }],
+    [{ status: 'connected', toolCount: 7 }, { status: 'connected', toolCount: 7 }],
+    [{ status: 'error', reason: 'login_required' }, { status: 'error', reason: 'login_required' }],
+  ])('returns a strictly validated Keco MCP status', async (nativeStatus, expected) => {
+    const invoke = jest.fn().mockResolvedValue(nativeStatus);
+    installBridge(invoke);
+
+    await expect(getDesktopMcpStatus()).resolves.toEqual(expected);
+    expect(invoke).toHaveBeenCalledWith('desktop.mcp_status', {});
+  });
+
+  it.each([
+    {},
+    { status: 'connected', toolCount: -1 },
+    { status: 'connected', toolCount: 1.5 },
+    { status: 'connected', toolCount: 7, accessToken: 'must-not-pass' },
+    { status: 'error', reason: 'native_secret_detail' },
+    { status: 'disconnected', detail: 'internal' },
+  ])('rejects malformed or over-permissive Keco MCP status data', async (value) => {
+    installBridge(jest.fn().mockResolvedValue(value));
+
+    await expect(getDesktopMcpStatus()).rejects.toBeInstanceOf(DesktopMcpStatusContractError);
+  });
+
+  it('starts and disconnects Keco MCP through the fixed empty-payload commands', async () => {
+    const invoke = jest.fn()
+      .mockResolvedValueOnce({ status: 'started' })
+      .mockResolvedValueOnce({ status: 'cancelled' })
+      .mockResolvedValueOnce({ status: 'disconnected' });
+    installBridge(invoke);
+
+    await expect(connectDesktopMcp()).resolves.toEqual({ status: 'started' });
+    await expect(disconnectDesktopMcp()).resolves.toEqual({ status: 'cancelled' });
+    await expect(disconnectDesktopMcp()).resolves.toEqual({ status: 'disconnected' });
+    expect(invoke.mock.calls).toEqual([
+      ['desktop.mcp_connect', {}],
+      ['desktop.mcp_disconnect', {}],
+      ['desktop.mcp_disconnect', {}],
+    ]);
+  });
+
   it('distinguishes browsers from legacy desktop clients', async () => {
     await expect(getDesktopRuntimeInfo()).resolves.toEqual({ kind: 'browser' });
 
@@ -88,6 +159,91 @@ describe('desktop runtime adapter', () => {
     expect(hasDesktopCapability(state, 'desktop.open_external_url')).toBe(false);
     expect(hasDesktopCapability({ kind: 'legacy-unknown' }, capability)).toBe(false);
     expect(hasDesktopCapability({ kind: 'browser' }, capability)).toBe(false);
+  });
+
+  it('returns a strictly validated connected Agent and Skills Runtime status', async () => {
+    const invoke = jest.fn().mockResolvedValue({
+      status: 'connected',
+      skillsRuntime: 'available',
+      skills: [
+        { id: 'keco-create-map', activeVersion: '1.2.0', enabled: true, status: 'ready' },
+        { id: 'keco-evaluate-game', activeVersion: '2.0.1', enabled: false, status: 'disabled' },
+      ],
+    });
+    installBridge(invoke);
+
+    await expect(getDesktopAgentStatus()).resolves.toEqual({
+      kind: 'connected',
+      skillsRuntime: 'available',
+      skills: [
+        { id: 'keco-create-map', activeVersion: '1.2.0', enabled: true, status: 'ready' },
+        { id: 'keco-evaluate-game', activeVersion: '2.0.1', enabled: false, status: 'disabled' },
+      ],
+    });
+    expect(invoke).toHaveBeenCalledWith('desktop.get_agent_status', {});
+  });
+
+  it.each(['agent_unavailable', 'invalid_agent_response'] as const)(
+    'returns the stable unavailable Agent reason %s',
+    async (reason) => {
+      installBridge(jest.fn().mockResolvedValue({
+        status: 'unavailable',
+        skillsRuntime: 'unavailable',
+        reason,
+      }));
+
+      await expect(getDesktopAgentStatus()).resolves.toEqual({
+        kind: 'unavailable',
+        skillsRuntime: 'unavailable',
+        reason,
+      });
+    },
+  );
+
+  it('distinguishes a legacy Desktop from a failed Agent status check', async () => {
+    const unknownCommand = Object.assign(new Error('internal native detail'), {
+      code: 'unknown_command',
+    });
+    installBridge(jest.fn().mockRejectedValue(unknownCommand));
+    await expect(getDesktopAgentStatus()).resolves.toEqual({ kind: 'legacy-unknown' });
+
+    installBridge(jest.fn().mockRejectedValue(new Error('secret native detail')));
+    await expect(getDesktopAgentStatus()).rejects.toThrow('Unable to read Keco Desktop Agent status.');
+    await expect(getDesktopAgentStatus()).rejects.not.toThrow('secret native detail');
+  });
+
+  it.each([
+    {},
+    { status: 'connected', skillsRuntime: 'available', skills: [], extra: true },
+    { status: 'connected', skillsRuntime: 'unavailable', skills: [] },
+    { status: 'connected', skillsRuntime: 'available', skills: {} },
+    { status: 'connected', skillsRuntime: 'available', skills: [{}] },
+    { status: 'connected', skillsRuntime: 'available', skills: [
+      { id: '', activeVersion: '1.0.0', enabled: true, status: 'ready' },
+    ] },
+    { status: 'connected', skillsRuntime: 'available', skills: [
+      { id: 'same', activeVersion: '1.0.0', enabled: true, status: 'ready' },
+      { id: 'same', activeVersion: '2.0.0', enabled: false, status: 'disabled' },
+    ] },
+    { status: 'connected', skillsRuntime: 'available', skills: [
+      { id: 'keco-create-map', activeVersion: 1, enabled: true, status: 'ready' },
+    ] },
+    { status: 'connected', skillsRuntime: 'available', skills: [
+      { id: 'keco-create-map', activeVersion: '1.0.0', enabled: 'yes', status: 'ready' },
+    ] },
+    { status: 'connected', skillsRuntime: 'available', skills: [
+      { id: 'keco-create-map', activeVersion: '1.0.0', enabled: true, status: 'ready', path: '/private' },
+    ] },
+    { status: 'unavailable', skillsRuntime: 'unavailable', reason: 'native_crashed' },
+    { status: 'unavailable', skillsRuntime: 'unavailable', reason: 'agent_unavailable', detail: 'secret' },
+    { status: 'unavailable', skillsRuntime: 'available', reason: 'agent_unavailable' },
+    { status: 'connected', skillsRuntime: 'available', skills: [
+      { id: 'a'.repeat(257), activeVersion: '1.0.0', enabled: true, status: 'ready' },
+    ] },
+  ])('rejects malformed or over-permissive Agent status data', async (value) => {
+    installBridge(jest.fn().mockResolvedValue(value));
+
+    await expect(getDesktopAgentStatus()).rejects.toBeInstanceOf(DesktopAgentStatusContractError);
   });
 
   it('uses the browser external-link fallback when no bridge exists', async () => {
