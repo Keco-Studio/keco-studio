@@ -79,6 +79,14 @@ it('keeps Keco Admin available to authorized administrators', async () => {
   expect(push).toHaveBeenCalledWith('/keco-admin');
 });
 
+it.each([false, true])('keeps the account navigation order with admin access %s', async (isKecoAdmin) => {
+  renderMenu({ isKecoAdmin });
+  await userEvent.click(screen.getByRole('button', { name: 'User menu' }));
+  const items = screen.getAllByRole('menuitem').map((item) => item.textContent);
+  const expected = isKecoAdmin ? ['MCP', 'Keco Admin', 'Logout'] : ['MCP', 'Logout'];
+  expect(items.slice(-expected.length)).toEqual(expected);
+});
+
 it('supports keyboard navigation, Escape, and click-away dismissal', async () => {
   renderMenu();
   const trigger = screen.getByRole('button', { name: 'User menu' });

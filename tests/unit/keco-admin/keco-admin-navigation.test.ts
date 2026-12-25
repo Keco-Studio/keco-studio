@@ -48,12 +48,16 @@ describe('Keco Admin navigation', () => {
 
   it('keeps the avatar entry immediately above Logout', () => {
     const topBar = read('src/components/layout/TopBar.tsx');
-    const menu = topBar.slice(topBar.indexOf('{showUserMenu &&'));
+    const accountMenu = read('src/components/layout/UserAccountMenu.tsx');
+    const menu = accountMenu.slice(accountMenu.indexOf('{open && ('));
 
     expect(topBar).toContain('useKecoAdminAccess(userId)');
+    expect(topBar).toContain('<UserAccountMenu');
+    expect(topBar).toContain('isKecoAdmin={isKecoAdmin}');
+    expect(menu.indexOf('MCP')).toBeGreaterThan(-1);
     expect(menu.indexOf('Keco Admin')).toBeGreaterThan(menu.indexOf('MCP'));
     expect(menu.indexOf('Keco Admin')).toBeLessThan(menu.indexOf('Logout'));
-    expect(topBar).toContain("router.push('/keco-admin')");
+    expect(menu).toContain("navigate('/keco-admin')");
   });
 
   it('keeps Admin out of LeftNav and only in the avatar menu', () => {

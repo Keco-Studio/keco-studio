@@ -184,7 +184,7 @@ test.describe('Session Management', () => {
     await userMenuButton.click();
     
     // Wait for the dropdown to appear, then click "Logout"
-    const logoutButton = page.getByRole('button', { name: /^logout$/i });
+    const logoutButton = page.getByRole('menuitem', { name: /^logout$/i });
     await expect(logoutButton).toBeVisible({ timeout: 5000 });
     await logoutButton.click();
     
@@ -208,7 +208,7 @@ test.describe('Session Management', () => {
     // Logout via user avatar dropdown
     const userMenuButton = page.getByTestId('user-menu');
     await userMenuButton.click();
-    const logoutButton = page.getByRole('button', { name: /^logout$/i });
+    const logoutButton = page.getByRole('menuitem', { name: /^logout$/i });
     await expect(logoutButton).toBeVisible({ timeout: 5000 });
     await logoutButton.click();
     

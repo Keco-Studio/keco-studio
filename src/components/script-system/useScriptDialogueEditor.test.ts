@@ -419,6 +419,41 @@ describe('useScriptDialogueEditor source-backed insertion', () => {
     });
   });
 
+  it.each(['scene', 'dialogue'] as const)('waits for saved branch metadata before completing a %s insertion', async (kind) => {
+    const rows = [row('11111111-1111-4111-8111-111111111111', '2', 'Hero')];
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(queryKeys.libraryAssets('current-script'), rows);
+    let releaseLibraryRefresh!: () => void;
+    const libraryRefresh = new Promise<void>((resolve) => { releaseLibraryRefresh = resolve; });
+    const invalidate = jest.spyOn(queryClient, 'invalidateQueries').mockImplementation(async (options) => {
+      if (options?.queryKey?.[0] === 'library') await libraryRefresh;
+    });
+    const { result } = renderHook(() => useScriptDialogueEditor({
+      supabase: {} as SupabaseClient,
+      libraryId: 'current-script', rows, selectedRows: rows,
+      fields: { typeKey: 'type', nameKey: 'name', contentKey: 'content' },
+      projectId: 'project-1', sourceDocumentId: 'document-1', sourceToken: { epoch: 1, revision: 1 },
+    }), { wrapper: queryWrapper(queryClient) });
+    let completed = false;
+    let pending: Promise<boolean> | undefined;
+    try {
+      await act(async () => {
+        const insertion = kind === 'scene'
+          ? result.current.insertSourceBlock({ kind: 'scene', text: 'Upper hall' })
+          : result.current.insertAfterBlock(rows[0].id, 'Hero', { action: '', dialogue: 'A new line.' });
+        pending = insertion.then((saved) => { completed = saved; return saved; });
+      });
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.library('current-script'), refetchType: 'all' });
+      expect(completed).toBe(false);
+      expect(result.current.isBusy).toBe(true);
+    } finally {
+      await act(async () => { releaseLibraryRefresh(); await pending; });
+      invalidate.mockRestore();
+      queryClient.clear();
+    }
+    expect(completed).toBe(true);
+  });
+
   it('inserts scene and narration source blocks through document synchronization', async () => {
     const rows = [row('11111111-1111-4111-8111-111111111111', '2', 'Hero')];
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });

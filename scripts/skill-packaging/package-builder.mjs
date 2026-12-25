@@ -76,6 +76,7 @@ async function collectSkillFiles(skillRoot, limits) {
     const entries = await readdir(directory, { withFileTypes: true });
     entries.sort((left, right) => UTF8_LEXICAL_ORDER(left.name, right.name));
     for (const entry of entries) {
+      if (entry.name === '__pycache__' || /\.py[co]$/u.test(entry.name)) continue;
       const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
       const fullPath = path.join(directory, entry.name);
       const stat = await lstat(fullPath);

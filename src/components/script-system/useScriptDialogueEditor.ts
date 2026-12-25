@@ -326,7 +326,7 @@ export function useScriptDialogueEditor({
         (current) => current ? { ...current, plot_plan: result.plotPlan } : current,
       );
     }
-    void invalidateSynchronizedLibraryQueries(
+    await invalidateSynchronizedLibraryQueries(
       queryClient,
       result.updatedLibraryIds ?? [],
     );
