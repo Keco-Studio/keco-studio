@@ -6,8 +6,8 @@ This fix changes only the Script Dialogue presentation and the shared character 
 
 Reference comparison:
 
-- Desired hierarchy: `/mnt/c/Users/Administrator/Pictures/Screenshots/屏幕截图 2026-12-25 062739.png`
-- Broken rendering: `/mnt/c/Users/Administrator/Pictures/Screenshots/屏幕截图 2026-12-25 062826.png`
+- Desired hierarchy: external screenshot captured on December 25, 2026 at 06:27:39.
+- Broken rendering: external screenshot captured on December 25, 2026 at 06:28:26.
 - Language differences were intentionally ignored.
 
 ## Root cause

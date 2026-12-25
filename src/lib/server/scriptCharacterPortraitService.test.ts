@@ -53,7 +53,7 @@ describe('Script character portrait persistence', () => {
   });
 
   it('uses the authored appearance without conflicting placeholder gender or colors', async () => {
-    const appearance = '一个漂亮高挑有着金色波浪头发的美女';
+    const appearance = 'A tall woman with wavy golden hair';
     await saveScriptCharacterPortrait({
       supabase, actorUserId: 'actor',
       profile: { ...profile, appearance: `  ${appearance}  `, avatar_preset: 'man', hair_color: '#5a3722' },

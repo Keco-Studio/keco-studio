@@ -34,12 +34,12 @@ Keeper: We should light the beacon.
 - `Speaker: Text` is dialogue. Legacy quoted dialogue remains accepted input;
   normalized output has no surrounding quotation marks.
 - `Speaker(expression): Text` attaches an action or expression to that speaker.
-  Full-width forms such as `小雨（笑了）：你好` and a leading cue after the colon,
-  such as `小雨：（笑了）你好`, are also accepted. Imports store the named action
+  Full-width forms such as `Rain（Laughs）：Hello` and a leading cue after the colon,
+  such as `Rain：（Laughs）Hello`, are also accepted. Imports store the named action
   separately from the spoken text and keep choices on the dialogue row. Ordinary
   parentheses inside spoken text are not treated as expressions. A standalone
-  description such as `开心地笑` remains narration unless a speaker is explicit;
-  write `小雨（开心地笑）：你好` when that ownership matters.
+  description such as `Laughs happily` remains narration unless a speaker is explicit;
+  write `Rain（Laughs happily）：Hello` when that ownership matters.
 - `**Character - Name**` introduces author metadata. Consecutive italic lines
   describe that character and never become playable dialogue or narration.
   A new heading, dialogue, or explicit scene annotation ends the profile.

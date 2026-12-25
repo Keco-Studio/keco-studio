@@ -215,7 +215,7 @@ describe('scriptWorkspaceCreationService', () => {
       projectId,
       name: 'Incomplete Agent Script',
       mode: 'agent',
-      prompt: '国外攻打帝国',
+      prompt: 'Foreign forces attack the empire',
     })).rejects.toThrow('Oend');
 
     expect(importStoryDocument).not.toHaveBeenCalled();

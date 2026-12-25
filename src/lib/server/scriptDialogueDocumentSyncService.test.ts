@@ -161,16 +161,16 @@ describe('syncScriptDialogueDocument', () => {
     expect(result.updatedLibraryIds).toEqual([LIBRARY_ID]);
   });
 
-  it.each(['挥手', ''])('saves expression %j when an imported cue was folded into dialogue', async (action) => {
+  it.each(['Waves', ''])('saves expression %j when an imported cue was folded into dialogue', async (action) => {
     const current = await read();
     read.mockResolvedValue({
       ...current,
-      markdown: '<BlockAnchor id="77777777-7777-4777-8777-777777777777" />小雨（笑了）：你好',
+      markdown: '<BlockAnchor id="77777777-7777-4777-8777-777777777777" />Rain（Laughs）：Hello',
     });
     const fields = { typeKey: 'type', nameKey: 'name', contentKey: 'content' };
     const legacyRows: AssetRow[] = [{
-      id: ROW_A, libraryId: LIBRARY_ID, name: '小雨', rowIndex: 0,
-      propertyValues: { type: '2', name: '小雨', content: '笑了\n你好', option0: '主动搭话' },
+      id: ROW_A, libraryId: LIBRARY_ID, name: 'Rain', rowIndex: 0,
+      propertyValues: { type: '2', name: 'Rain', content: 'Laughs\nHello', option0: 'Start a conversation' },
     }];
     const mirrorRows: AssetRow[] = [{ ...legacyRows[0], id: ROW_B, libraryId: 'mirror' }];
     prepareScriptDialogueDerivedTableOperations.mockImplementationOnce(({ command }) => (
@@ -187,17 +187,17 @@ describe('syncScriptDialogueDocument', () => {
       originScriptFingerprint: 'a'.repeat(32),
       command: {
         type: 'edit', role: 'action', blockId: ROW_A,
-        previousText: '', previousDialogue: '笑了\n你好', nextText: action,
-        speaker: '小雨', dialogue: '笑了\n你好',
+        previousText: '', previousDialogue: 'Laughs\nHello', nextText: action,
+        speaker: 'Rain', dialogue: 'Laughs\nHello',
       },
     });
 
     const transaction = replaceDocumentAsAgent.mock.calls[0][0];
     expect(listScriptSourceBlocks(transaction.markdown).map((block) => block.text))
-      .toEqual([action ? `小雨（${action}）：你好` : '小雨：你好']);
+      .toEqual([action ? `Rain（${action}）：Hello` : 'Rain：Hello']);
     expect(transaction.derivedTableOperations).toEqual([
-      expect.objectContaining({ libraryId: LIBRARY_ID, speechRowId: ROW_A, action, dialogue: '你好' }),
-      expect.objectContaining({ libraryId: 'mirror', speechRowId: ROW_B, action, dialogue: '你好' }),
+      expect.objectContaining({ libraryId: LIBRARY_ID, speechRowId: ROW_A, action, dialogue: 'Hello' }),
+      expect.objectContaining({ libraryId: 'mirror', speechRowId: ROW_B, action, dialogue: 'Hello' }),
     ]);
   });
 
@@ -206,8 +206,8 @@ describe('syncScriptDialogueDocument', () => {
     read.mockResolvedValue({
       ...current,
       markdown: [
-        '<BlockAnchor id="77777777-7777-4777-8777-777777777777" />小雨（笑了）：你好',
-        '<BlockAnchor id="88888888-8888-4888-8888-888888888888" />小雨（笑了）：你好',
+        '<BlockAnchor id="77777777-7777-4777-8777-777777777777" />Rain（Laughs）：Hello',
+        '<BlockAnchor id="88888888-8888-4888-8888-888888888888" />Rain（Laughs）：Hello',
       ].join('\n\n'),
     });
 
@@ -216,8 +216,8 @@ describe('syncScriptDialogueDocument', () => {
       libraryId: LIBRARY_ID, documentId: DOCUMENT_ID, expected: { epoch: 1, revision: 2 },
       command: {
         type: 'edit', role: 'action', blockId: ROW_A,
-        previousText: '', previousDialogue: '笑了\n你好', nextText: '挥手',
-        speaker: '小雨', dialogue: '笑了\n你好',
+        previousText: '', previousDialogue: 'Laughs\nHello', nextText: 'Waves',
+        speaker: 'Rain', dialogue: 'Laughs\nHello',
       },
     })).rejects.toThrow('SOURCE_MAPPING_AMBIGUOUS');
     expect(replaceDocumentAsAgent).not.toHaveBeenCalled();

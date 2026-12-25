@@ -30,7 +30,7 @@ describe('Agent-generated choice identifiers', () => {
   it('repairs reused choice IDs without changing dialogue, commands or jump targets', async () => {
     jest.mocked(completeLlm).mockResolvedValue(generated);
 
-    const result = await resolveScriptTextForImport('写英雄攻打坏人', { creativeExpansion: true });
+    const result = await resolveScriptTextForImport('Write a hero defeating a villain', { creativeExpansion: true });
 
     expect(result.fallback).toBe(false);
     expect(result.attempts).toBe(1);
@@ -84,10 +84,10 @@ describe('Agent-generated choice identifiers', () => {
   ])('still rejects %s rather than persisting an invalid story', async (_name, candidate) => {
     jest.mocked(completeLlm).mockResolvedValue(candidate);
 
-    const result = await resolveScriptTextForImport('写英雄攻打坏人', { creativeExpansion: true });
+    const result = await resolveScriptTextForImport('Write a hero defeating a villain', { creativeExpansion: true });
 
     expect(result.fallback).toBe(true);
-    expect(result.document.nodes.map(node => node.content)).toEqual(['写英雄攻打坏人']);
+    expect(result.document.nodes.map(node => node.content)).toEqual(['Write a hero defeating a villain']);
     expect(completeLlm).toHaveBeenCalledTimes(2);
   });
 

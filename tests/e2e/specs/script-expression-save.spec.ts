@@ -47,10 +47,10 @@ test.describe('Script expression persistence', () => {
       data: {
         mode: 'import', projectId, name: 'Imported expression regression',
         sourceText: [
-          '林野（Smiles）：11111', '小雨（笑了）：你好',
-          'O1: 主动搭话 (jump O1)', 'O2: 沉默旁观 (jump O2)',
-          'O1 branch [O1 | 主动搭话]', '林野: 我送你回家吧。',
-          'O2 branch [O2 | 沉默旁观]', '小雨: 等雨停吧。',
+          'Lin（Smiles）：11111', 'Rain（Laughs）：Hello',
+          'O1: Start a conversation (jump O1)', 'O2: Watch silently (jump O2)',
+          'O1 branch [O1 | Start a conversation]', 'Lin: Let me walk you home.',
+          'O2 branch [O2 | Watch silently]', 'Rain: Let us wait for the rain to stop.',
         ].join('\n'),
       },
     });
@@ -60,19 +60,19 @@ test.describe('Script expression persistence', () => {
     const region = page.getByRole('region', { name: 'Dialogue', exact: true });
     await expect(region.getByText('11111', { exact: true })).toBeVisible();
     await expect(region.getByText('Smiles', { exact: true })).toBeVisible();
-    await expect(region.getByText('你好', { exact: true })).toBeVisible();
-    await region.getByRole('button', { name: 'Action or expression for 小雨 dialogue' }).click();
+    await expect(region.getByText('Hello', { exact: true })).toBeVisible();
+    await region.getByRole('button', { name: 'Action or expression for Rain dialogue' }).click();
     const expression = page.getByRole('textbox', { name: 'Action or expression', exact: true });
-    await expect(expression).toHaveValue('笑了');
-    await expression.fill('挥手');
+    await expect(expression).toHaveValue('Laughs');
+    await expression.fill('Waves');
     const saved = page.waitForResponse((response) => response.url().endsWith('/api/script-dialogue-sync'));
     await page.getByRole('button', { name: 'Save action', exact: true }).click();
     expect((await saved).status()).toBe(200);
     await page.reload();
-    await expect(region.getByText('挥手', { exact: true })).toBeVisible();
-    await expect(region.getByText('你好', { exact: true })).toBeVisible();
-    await expect(region.getByRole('textbox', { name: 'Edit option 主动搭话', exact: true })).toHaveValue('主动搭话');
-    await expect(region.getByRole('textbox', { name: 'Edit option 沉默旁观', exact: true })).toHaveValue('沉默旁观');
+    await expect(region.getByText('Waves', { exact: true })).toBeVisible();
+    await expect(region.getByText('Hello', { exact: true })).toBeVisible();
+    await expect(region.getByRole('textbox', { name: 'Edit option Start a conversation', exact: true })).toHaveValue('Start a conversation');
+    await expect(region.getByRole('textbox', { name: 'Edit option Watch silently', exact: true })).toHaveValue('Watch silently');
   });
 
   test('edits a folded imported expression, preserves choices, and survives undo, redo and reload', async ({ page }) => {
@@ -138,27 +138,27 @@ test.describe('Script expression persistence', () => {
     await page.goto(`/script-system/${projectId}/script/${libraryId}`);
     const region = page.getByRole('region', { name: 'Dialogue', exact: true });
     await region.getByRole('button', { name: 'Action or expression for Quest giver dialogue' }).click();
-    await page.getByRole('textbox', { name: 'Action or expression', exact: true }).fill('挥手');
+    await page.getByRole('textbox', { name: 'Action or expression', exact: true }).fill('Waves');
     const saveResponse = page.waitForResponse((response) => response.url().endsWith('/api/script-dialogue-sync'));
     await page.getByRole('button', { name: 'Save action', exact: true }).click();
     expect((await saveResponse).status()).toBe(200);
     await expect(page.getByRole('textbox', { name: 'Action or expression', exact: true })).toBeHidden();
-    await expect(region.getByText('挥手', { exact: true })).toBeVisible();
+    await expect(region.getByText('Waves', { exact: true })).toBeVisible();
     await expect(region.getByText(dialogue, { exact: true })).toBeVisible();
-    for (const [button, expression] of [['Undo', 'Smiles'], ['Redo', '挥手']]) {
+    for (const [button, expression] of [['Undo', 'Smiles'], ['Redo', 'Waves']]) {
       const response = page.waitForResponse((candidate) => candidate.url().endsWith('/api/script-dialogue-sync'));
       await region.getByRole('button', { name: button, exact: true }).click();
       expect((await response).status()).toBe(200);
       await expect(region.getByText(expression, { exact: true })).toBeVisible();
     }
     await page.reload();
-    await expect(region.getByText('挥手', { exact: true })).toBeVisible();
+    await expect(region.getByText('Waves', { exact: true })).toBeVisible();
     await expect(region.getByText(dialogue, { exact: true })).toBeVisible();
     await expect(region.getByText('Smiles', { exact: true })).toHaveCount(0);
     expect(await readOptions()).toEqual(optionsBefore);
     const { data: saved, error: savedError } = await admin.from('documents').select('content').eq('id', documentId).single();
     if (savedError) throw savedError;
-    expect(saved!.content).toContain('Quest giver(挥手): Could you do me a favor?');
+    expect(saved!.content).toContain('Quest giver(Waves): Could you do me a favor?');
     expect(saved!.content).not.toContain('Smiles');
   });
 });

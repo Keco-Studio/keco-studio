@@ -42,8 +42,8 @@ branch/merge graph and persistence APIs.
   positioning, move up/down, narration conversion, and deletion.
 - Action presets, custom actions, and action removal save through the existing
   dialogue mutation path without replacing the line's text.
-- Explicit inline speaker cues such as `小雨（笑了）：你好` import as a named Type 3
-  action followed by a Type 1/2 speech row containing only `你好`. The action keeps
+- Explicit inline speaker cues such as `Rain（Laughs）：Hello` import as a named Type 3
+  action followed by a Type 1/2 speech row containing only `Hello`. The action keeps
   the original branch entry label; choices and commands remain on the speech row,
   so nested targets and independent endings do not change. Parentheses inside
   dialogue and standalone narration are preserved rather than guessed as cues.

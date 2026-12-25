@@ -4,18 +4,18 @@ import { completeLlm } from '@/lib/agent/llm-client';
 import { resolveScriptTextForImport } from './scriptTextConversion';
 
 const prefixed = [
-  'Title: **霜牙关**',
-  '霍沉: 随我撤离。',
-  'O1: 掩护百姓 (jump O1)',
-  'O2: 突围求援 (jump O2)',
-  'Branch: O1 branch [O1 | 掩护百姓]',
-  '霍沉: 我来断后。',
+  'Title: **Frostfang Pass**',
+  'Cole: Fall back with me.',
+  'O1: Protect the civilians (jump O1)',
+  'O2: Break out for help (jump O2)',
+  'Branch: O1 branch [O1 | Protect the civilians]',
+  'Cole: I will cover the retreat.',
   '(Jump Oend)',
-  'Branch: O2 branch [O2 | 突围求援]',
-  '副将: 援军来了。',
+  'Branch: O2 branch [O2 | Break out for help]',
+  'Lieutenant: Reinforcements are here.',
   '(Jump Oend)',
-  'Oend merge [Oend | 战火未熄]',
-  '*城墙上的火盆仍在燃烧。*',
+  'Oend merge [Oend | The battle continues]',
+  '*Braziers still burn along the walls.*',
 ].join('\n');
 const incomplete = prefixed.slice(0, prefixed.lastIndexOf('\n'));
 
@@ -25,40 +25,40 @@ describe('Agent-generated Script syntax', () => {
   it('removes copied format labels without turning titles or branch declarations into dialogue', async () => {
     jest.mocked(completeLlm).mockResolvedValue(prefixed.replace('Oend merge', 'Merge: Oend merge'));
 
-    const result = await resolveScriptTextForImport('国外攻打帝国', { creativeExpansion: true });
+    const result = await resolveScriptTextForImport('Foreign forces attack the empire', { creativeExpansion: true });
 
     expect(result.fallback).toBe(false);
     expect(result.attempts).toBe(1);
     expect(result.scriptText).toBe(prefixed.replace(/^Title: |^Branch: /gm, ''));
-    expect(result.document.nodes[0]).toMatchObject({ type: 'scene', content: '霜牙关' });
-    expect(result.document.nodes.filter(node => node.speaker).map(node => node.speaker)).toEqual(['霍沉', '霍沉', '副将']);
+    expect(result.document.nodes[0]).toMatchObject({ type: 'scene', content: 'Frostfang Pass' });
+    expect(result.document.nodes.filter(node => node.speaker).map(node => node.speaker)).toEqual(['Cole', 'Cole', 'Lieutenant']);
     expect(result.document.nodes.flatMap(node => node.options).map(option => [option.text, option.target])).toEqual([
-      ['掩护百姓', 'O1'], ['突围求援', 'O2'],
+      ['Protect the civilians', 'O1'], ['Break out for help', 'O2'],
     ]);
-    expect(result.document.nodes.find(node => node.label === 'Oend')?.content).toBe('城墙上的火盆仍在燃烧。');
+    expect(result.document.nodes.find(node => node.label === 'Oend')?.content).toBe('Braziers still burn along the walls.');
   });
 
   it('tells the repair request which terminal merge is missing story content', async () => {
     jest.mocked(completeLlm).mockResolvedValueOnce(incomplete).mockResolvedValueOnce(prefixed);
 
-    const result = await resolveScriptTextForImport('国外攻打帝国', { creativeExpansion: true });
+    const result = await resolveScriptTextForImport('Foreign forces attack the empire', { creativeExpansion: true });
 
     expect(result.fallback).toBe(false);
     expect(result.attempts).toBe(2);
     const repairMessages = jest.mocked(completeLlm).mock.calls[1][0];
     expect(repairMessages.at(-1)?.content).toContain('Oend');
     expect(repairMessages.at(-1)?.content).toMatch(/content/i);
-    expect(result.document.nodes.find(node => node.label === 'Oend')?.content).toBe('城墙上的火盆仍在燃烧。');
+    expect(result.document.nodes.find(node => node.label === 'Oend')?.content).toBe('Braziers still burn along the walls.');
   });
 
   it('retains safe validation diagnostics when both generated responses are invalid', async () => {
     jest.mocked(completeLlm).mockResolvedValue(incomplete);
 
-    const result = await resolveScriptTextForImport('国外攻打帝国', { creativeExpansion: true });
+    const result = await resolveScriptTextForImport('Foreign forces attack the empire', { creativeExpansion: true });
 
     expect(result.fallback).toBe(true);
     expect(result.validationError).toContain('Oend');
-    expect(result.document.nodes.map(node => node.content)).toEqual(['国外攻打帝国']);
+    expect(result.document.nodes.map(node => node.content)).toEqual(['Foreign forces attack the empire']);
   });
 
   it('does not rewrite format-like text in a strict imported document', async () => {

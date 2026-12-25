@@ -68,10 +68,10 @@ describe('FlowChartPanel', () => {
         id, label: id, rowIndex: index, rowIndexes: [index],
       })),
       edges: [
-        { from: 'Start', to: 'O2', optionText: '主动搭话', optionIndex: 0 },
-        { from: 'Start', to: 'O2', optionText: '沉默旁观', optionIndex: 1 },
-        { from: 'O1', to: 'O1A', optionText: '主动借伞', optionIndex: 0 },
-        { from: 'O1', to: 'O1B', optionText: '温柔宽慰', optionIndex: 1 },
+        { from: 'Start', to: 'O2', optionText: 'Start a conversation', optionIndex: 0 },
+        { from: 'Start', to: 'O2', optionText: 'Watch silently', optionIndex: 1 },
+        { from: 'O1', to: 'O1A', optionText: 'Offer an umbrella', optionIndex: 0 },
+        { from: 'O1', to: 'O1B', optionText: 'Offer reassurance', optionIndex: 1 },
         { from: 'O1B', to: 'O1' },
         { from: 'O2', to: 'O1B' },
       ],
@@ -143,8 +143,8 @@ describe('FlowChartPanel', () => {
       edges: [
         { from: 'Start', to: 'A' },
         { from: 'Start', to: 'B' },
-        { from: 'A', to: 'A', optionIndex: 0, optionText: '重新尝试另一种方式' },
-        { from: 'A', to: 'A', optionIndex: 1, optionText: '保持现在这种选择' },
+        { from: 'A', to: 'A', optionIndex: 0, optionText: 'Try another approach' },
+        { from: 'A', to: 'A', optionIndex: 1, optionText: 'Keep the current choice' },
       ],
     };
     const markup = renderToStaticMarkup(

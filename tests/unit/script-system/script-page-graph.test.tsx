@@ -156,7 +156,7 @@ it('updates AI chapter titles without resetting the selected branch', async () =
   mockSummarize.mockImplementation(() => new Promise(resolve => { resolveTitles = resolve; }));
   const plan = {
     ...plotPlan,
-    nodes: plotPlan.nodes.map(node => node.id === 'Talk' ? { ...node, title: '剧情 2' } : node),
+    nodes: plotPlan.nodes.map(node => node.id === 'Talk' ? { ...node, title: 'Plot 2' } : node),
   };
   const { client, rerender } = renderPage(plan);
   await waitFor(() => expect(client.isFetching()).toBe(0));
@@ -193,7 +193,7 @@ it('applies cached AI titles to the current saved connections rather than restor
   mockSummarize.mockResolvedValue({ titles: { Talk: 'Sharing an umbrella' } });
   const plan = {
     ...plotPlan,
-    nodes: plotPlan.nodes.map(node => node.id === 'Talk' ? { ...node, title: '剧情 2' } : node),
+    nodes: plotPlan.nodes.map(node => node.id === 'Talk' ? { ...node, title: 'Plot 2' } : node),
   };
   const { client } = renderPage(plan);
   await waitFor(() => expect(document.querySelector('[data-flow-node-id="Talk"]')?.textContent)

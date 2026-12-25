@@ -6,7 +6,7 @@ describe('Character reference prompts', () => {
     const content = parseStoryboardContent({
       version: 1,
       name: 'Portrait',
-      characters: [{ id: 'rain', name: '小雨', appearance: '一个漂亮高挑有着金色波浪头发的美女' }],
+      characters: [{ id: 'rain', name: 'Rain', appearance: 'A tall woman with wavy golden hair' }],
     });
 
     const prompt = storyboardCharacterReferencePrompt(content, 'rain');
@@ -14,7 +14,7 @@ describe('Character reference prompts', () => {
     expect(prompt).toMatch(/full.color/i);
     expect(prompt).toMatch(/facial features/i);
     expect(prompt).toMatch(/hair.*clothing details/i);
-    expect(prompt).toContain('一个漂亮高挑有着金色波浪头发的美女');
+    expect(prompt).toContain('A tall woman with wavy golden hair');
     expect(prompt).toContain('transparent');
     expect(prompt).toContain('full-body');
   });

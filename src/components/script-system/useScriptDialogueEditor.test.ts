@@ -74,16 +74,16 @@ function queryWrapper(queryClient: QueryClient) {
 
 describe('useScriptDialogueEditor character side', () => {
   it('undoes and redoes an expression edit using the canonical command returned by the server', async () => {
-    const rows = [{ ...row('speech', '2', '小雨'), propertyValues: { type: '2', name: '小雨', content: '笑了\n你好' } }];
+    const rows = [{ ...row('speech', '2', 'Rain'), propertyValues: { type: '2', name: 'Rain', content: 'Laughs\nHello' } }];
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     queryClient.setQueryData(queryKeys.libraryAssets('current-script'), rows);
-    let markdown = '<BlockAnchor id="77777777-7777-4777-8777-777777777777" />小雨（笑了）：你好';
+    let markdown = '<BlockAnchor id="77777777-7777-4777-8777-777777777777" />Rain（Laughs）：Hello';
     let firstSave = true;
     const sync = jest.mocked(syncScriptDialogueDocumentWithConflictRetry);
     sync.mockImplementation(async (input) => {
       const appliedCommand = firstSave ? {
         type: 'edit' as const, role: 'action' as const, blockId: 'speech',
-        previousText: '笑了', previousDialogue: '你好', nextText: '挥手', speaker: '小雨', dialogue: '你好',
+        previousText: 'Laughs', previousDialogue: 'Hello', nextText: 'Waves', speaker: 'Rain', dialogue: 'Hello',
       } : input.command;
       const normalized = firstSave;
       firstSave = false;
@@ -100,12 +100,12 @@ describe('useScriptDialogueEditor character side', () => {
       projectId: 'project', sourceDocumentId: 'document', sourceToken: { epoch: 1, revision: 1 },
     }), { wrapper: queryWrapper(queryClient) });
 
-    await act(async () => { expect(await result.current.saveBlock('speech', { action: '挥手', dialogue: '笑了\n你好' })).toBe(true); });
-    expect(listScriptSourceBlocks(markdown)[0].text).toBe('小雨（挥手）：你好');
+    await act(async () => { expect(await result.current.saveBlock('speech', { action: 'Waves', dialogue: 'Laughs\nHello' })).toBe(true); });
+    expect(listScriptSourceBlocks(markdown)[0].text).toBe('Rain（Waves）：Hello');
     await act(async () => { expect(await result.current.undo()).toBe(true); });
-    expect(listScriptSourceBlocks(markdown)[0].text).toBe('小雨（笑了）：你好');
+    expect(listScriptSourceBlocks(markdown)[0].text).toBe('Rain（Laughs）：Hello');
     await act(async () => { expect(await result.current.redo()).toBe(true); });
-    expect(listScriptSourceBlocks(markdown)[0].text).toBe('小雨（挥手）：你好');
+    expect(listScriptSourceBlocks(markdown)[0].text).toBe('Rain（Waves）：Hello');
   });
 
   it('switches to a newly created character without existing dialogue and preserves undo/redo', async () => {

@@ -15,17 +15,17 @@ const plan = {
   entryPlotNodeId: 'Start',
   storyNodeOrder: ['Line1', 'Line2', 'Line3', 'Line4', 'Line5', 'Line6'],
   nodes: [
-    { id: 'Start', title: '公交亭', storyNodeIds: ['Line1', 'Line2'] },
-    { id: 'O1', title: '主动搭话', storyNodeIds: ['Line3'] },
-    { id: 'O1A', title: '暖心同行', storyNodeIds: ['Line4'] },
-    { id: 'O1B', title: '善意留白', storyNodeIds: ['Line5'] },
-    { id: 'O2', title: '擦肩陌路', storyNodeIds: ['Line6'] },
+    { id: 'Start', title: 'Bus shelter', storyNodeIds: ['Line1', 'Line2'] },
+    { id: 'O1', title: 'Start a conversation', storyNodeIds: ['Line3'] },
+    { id: 'O1A', title: 'A warm walk together', storyNodeIds: ['Line4'] },
+    { id: 'O1B', title: 'A quiet kindness', storyNodeIds: ['Line5'] },
+    { id: 'O2', title: 'Passing strangers', storyNodeIds: ['Line6'] },
   ],
   edges: [
-    { fromPlotNodeId: 'Start', toPlotNodeId: 'O1', optionText: '主动搭话', optionIndex: 0 },
-    { fromPlotNodeId: 'Start', toPlotNodeId: 'O2', optionText: '沉默旁观', optionIndex: 1 },
-    { fromPlotNodeId: 'O1', toPlotNodeId: 'O1A', optionText: '主动借伞', optionIndex: 0 },
-    { fromPlotNodeId: 'O1', toPlotNodeId: 'O1B', optionText: '温柔宽慰', optionIndex: 1 },
+    { fromPlotNodeId: 'Start', toPlotNodeId: 'O1', optionText: 'Start a conversation', optionIndex: 0 },
+    { fromPlotNodeId: 'Start', toPlotNodeId: 'O2', optionText: 'Watch silently', optionIndex: 1 },
+    { fromPlotNodeId: 'O1', toPlotNodeId: 'O1A', optionText: 'Offer an umbrella', optionIndex: 0 },
+    { fromPlotNodeId: 'O1', toPlotNodeId: 'O1B', optionText: 'Offer reassurance', optionIndex: 1 },
   ],
 };
 
@@ -42,7 +42,7 @@ function literal(value: unknown): string {
 function mutate(operation: Record<string, unknown>, origin = false): void {
   const operations = literal([{
     libraryId, typeFieldId: fieldIds[0], nameFieldId: fieldIds[1], contentFieldId: fieldIds[2],
-    speaker: '小雨', action: '', dialogue: '编辑后的对白', speechType: '1', ...operation,
+    speaker: 'Rain', action: '', dialogue: 'Edited dialogue', speechType: '1', ...operation,
   }]);
   sql(`select * from public.${origin
     ? 'replace_document_with_markdown_and_sync_origin_script'
@@ -129,7 +129,7 @@ describePostgres('atomic Script dialogue plot membership', () => {
       insert into public.library_field_definitions(id, library_id) values
         ${fieldIds.map(fieldId => `('${fieldId}', '${libraryId}')`).join(',')};
       insert into public.library_assets(id, library_id, name, row_index) values
-        ${rowIds.map((rowId, index) => `('${rowId}', '${libraryId}', '原文', ${index + 1})`).join(',')};
+        ${rowIds.map((rowId, index) => `('${rowId}', '${libraryId}', 'Original text', ${index + 1})`).join(',')};
     `);
   });
 
@@ -148,7 +148,7 @@ describePostgres('atomic Script dialogue plot membership', () => {
   });
 
   it('tracks actual generated IDs when editing adds an action before speech', () => {
-    mutate({ type: 'edit', actionRowId: null, speechRowId: rowIds[3], action: '开心地笑' });
+    mutate({ type: 'edit', actionRowId: null, speechRowId: rowIds[3], action: 'Laughs happily' });
     const state = expectOriginalTree();
     expect(state.rowIds).toHaveLength(7);
     expect(state.plan.nodes[2].storyNodeIds).toHaveLength(2);
@@ -189,7 +189,7 @@ describePostgres('atomic Script dialogue plot membership', () => {
   });
 
   it('also preserves membership for the existing empty-dialogue insert RPC', () => {
-    sql(`select public.insert_script_dialogue_block('${libraryId}', '${rowIds[3]}', '小雨', '1',
+    sql(`select public.insert_script_dialogue_block('${libraryId}', '${rowIds[3]}', 'Rain', '1',
       '${fieldIds[0]}', '${fieldIds[1]}', '${fieldIds[2]}');`);
     expect(expectOriginalTree().plan.nodes[2].storyNodeIds).toHaveLength(3);
   });
@@ -263,7 +263,7 @@ describePostgres('atomic Script dialogue plot membership', () => {
   it('preserves topology through consecutive insert, edit, delete, and reload', () => {
     mutate({ type: 'insert', afterRowId: rowIds[2] });
     const inserted = expectOriginalTree().rowIds.filter(rowId => !rowIds.includes(rowId));
-    mutate({ type: 'edit', speechRowId: inserted[1], actionRowId: inserted[0], action: '笑' });
+    mutate({ type: 'edit', speechRowId: inserted[1], actionRowId: inserted[0], action: 'Laughs' });
     expectOriginalTree();
     mutate({ type: 'delete', speechRowId: inserted[1], actionRowId: inserted[0] });
     expect(saved()).toEqual({ plan, rowIds });

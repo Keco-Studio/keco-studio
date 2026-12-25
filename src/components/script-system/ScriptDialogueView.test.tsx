@@ -267,7 +267,7 @@ describe('ScriptDialogueView', () => {
     const api = editor();
     render(<ScriptDialogueView items={items} characters={characters} editor={api} />);
     const composer = screen.getByLabelText('Write the next line');
-    fireEvent.change(composer, { target: { value: '黎明' } });
+    fireEvent.change(composer, { target: { value: 'Dawn' } });
     fireEvent.keyDown(composer, { key: 'Enter', isComposing: true, keyCode: 229 });
     expect(api.insert).not.toHaveBeenCalled();
   });
@@ -799,12 +799,12 @@ describe('ScriptDialogueView', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Insert below Mara dialogue' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Narration' }));
     const input = screen.getByLabelText('New narration below Mara dialogue');
-    fireEvent.change(input, { target: { value: '雨停了' } });
+    fireEvent.change(input, { target: { value: 'The rain stopped' } });
     fireEvent.keyDown(input, { key: 'Enter', isComposing: true, keyCode: 229 });
     expect(api.insert).not.toHaveBeenCalled();
     fireEvent.keyDown(input, { key: 'Enter' });
-    await waitFor(() => expect(api.insert).toHaveBeenCalledWith({ kind: 'narration', text: '雨停了', afterItemId: 'line-1' }));
-    expect((screen.getByLabelText('New narration below Mara dialogue') as HTMLTextAreaElement).value).toBe('雨停了');
+    await waitFor(() => expect(api.insert).toHaveBeenCalledWith({ kind: 'narration', text: 'The rain stopped', afterItemId: 'line-1' }));
+    expect((screen.getByLabelText('New narration below Mara dialogue') as HTMLTextAreaElement).value).toBe('The rain stopped');
   });
 
   it('does not block a view switch just because an empty insert panel is open', async () => {
