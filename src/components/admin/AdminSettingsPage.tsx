@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { RightOutlined } from '@ant-design/icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AdminTabs } from '@/components/admin/AdminTabs';
@@ -15,14 +16,8 @@ import { useSupabase } from '@/lib/SupabaseContext';
 import { ROLE_PERMISSIONS } from '@/lib/types/collaboration';
 import {
   readBillingPrefs,
-  readNotificationPrefs,
-  readPrivacyPrefs,
   writeBillingPrefs,
-  writeNotificationPrefs,
-  writePrivacyPrefs,
   type AdminBillingPrefs,
-  type AdminNotificationPrefs,
-  type AdminPrivacyPrefs,
 } from '@/lib/adminPrefs/storage';
 import { showErrorToast, showSuccessToast } from '@/lib/utils/toast';
 import { validateName } from '@/lib/utils/nameValidation';
@@ -34,7 +29,7 @@ type AdminSettingsPageProps = {
   projectId: string;
 };
 
-type PrefModal = 'billing' | 'notifications' | 'privacy' | null;
+type PrefModal = 'billing' | null;
 
 export function AdminSettingsPage({ projectId }: AdminSettingsPageProps) {
   const supabase = useSupabase();
@@ -66,17 +61,11 @@ export function AdminSettingsPage({ projectId }: AdminSettingsPageProps) {
   const [projectSaveError, setProjectSaveError] = useState<string | null>(null);
   const [prefModal, setPrefModal] = useState<PrefModal>(null);
   const [billing, setBilling] = useState<AdminBillingPrefs | null>(null);
-  const [notifications, setNotifications] = useState<AdminNotificationPrefs | null>(null);
-  const [privacy, setPrivacy] = useState<AdminPrivacyPrefs | null>(null);
   const [draftBilling, setDraftBilling] = useState<AdminBillingPrefs | null>(null);
-  const [draftNotifications, setDraftNotifications] = useState<AdminNotificationPrefs | null>(null);
-  const [draftPrivacy, setDraftPrivacy] = useState<AdminPrivacyPrefs | null>(null);
 
   useEffect(() => {
     if (!userId) return;
     setBilling(readBillingPrefs(userId, projectId));
-    setNotifications(readNotificationPrefs(userId));
-    setPrivacy(readPrivacyPrefs(userId));
   }, [projectId, userId]);
 
   useEffect(() => {
@@ -145,34 +134,12 @@ export function AdminSettingsPage({ projectId }: AdminSettingsPageProps) {
     setPrefModal('billing');
   };
 
-  const openNotifications = () => {
-    if (!notifications) return;
-    setDraftNotifications(notifications);
-    setPrefModal('notifications');
-  };
-
-  const openPrivacy = () => {
-    if (!privacy) return;
-    setDraftPrivacy(privacy);
-    setPrefModal('privacy');
-  };
-
   const savePrefModal = () => {
     if (!userId) return;
     if (prefModal === 'billing' && draftBilling) {
       setBilling(draftBilling);
       writeBillingPrefs(userId, projectId, draftBilling);
       showSuccessToast('Payment details saved');
-    }
-    if (prefModal === 'notifications' && draftNotifications) {
-      setNotifications(draftNotifications);
-      writeNotificationPrefs(userId, draftNotifications);
-      showSuccessToast('Alert settings saved');
-    }
-    if (prefModal === 'privacy' && draftPrivacy) {
-      setPrivacy(draftPrivacy);
-      writePrivacyPrefs(userId, draftPrivacy);
-      showSuccessToast('Privacy settings saved');
     }
     setPrefModal(null);
   };
@@ -197,7 +164,7 @@ export function AdminSettingsPage({ projectId }: AdminSettingsPageProps) {
       />
 
       <section className={styles.section}>
-        <h2 className={styles.sectionLabel}>Profile</h2>
+        <h2 className={styles.sectionLabel}>Project profile</h2>
         {projectDraft ? (
           <form className={styles.projectProfileForm} onSubmit={(event) => {
             event.preventDefault();
@@ -226,7 +193,7 @@ export function AdminSettingsPage({ projectId }: AdminSettingsPageProps) {
       </section>
 
       <section className={styles.section}>
-        <h2 className={styles.sectionLabel}>Billing</h2>
+        <h2 className={styles.sectionLabel}>Project billing preferences</h2>
         <div className={styles.rows}>
           <div className={styles.row} role="group" aria-label="Payment details toggle">
             <div className={styles.rowText}>
@@ -258,34 +225,24 @@ export function AdminSettingsPage({ projectId }: AdminSettingsPageProps) {
       </section>
 
       <section className={styles.section}>
-        <h2 className={styles.sectionLabel}>Notifications</h2>
+        <h2 className={styles.sectionLabel}>Account &amp; preferences</h2>
         <div className={styles.rows}>
-          <div className={styles.row}>
+          <Link href="/account" className={styles.row}>
             <div className={styles.rowText}>
-              <span className={styles.rowTitle}>Alert settings</span>
+              <span className={styles.rowTitle}>Account settings</span>
               <span className={styles.rowSubtitle}>
-                Customize which notifications you receive and how.
-              </span>
-            </div>
-            <button type="button" className={styles.manageButton} onClick={openNotifications}>
-              Manage
-            </button>
-          </div>
-        </div>
-      </section>
-
-      <section className={styles.section}>
-        <h2 className={styles.sectionLabel}>Privacy</h2>
-        <div className={styles.rows}>
-          <button type="button" className={styles.row} onClick={openPrivacy}>
-            <div className={styles.rowText}>
-              <span className={styles.rowTitle}>Data management</span>
-              <span className={styles.rowSubtitle}>
-                Control your data sharing preferences and privacy settings.
+                Credits, storage, notifications, and privacy have moved to the avatar menu and apply across all projects.
               </span>
             </div>
             <span className={styles.rowAction}><RightOutlined /></span>
-          </button>
+          </Link>
+          <Link href="/billing" className={styles.row}>
+            <div className={styles.rowText}>
+              <span className={styles.rowTitle}>Plans &amp; billing</span>
+              <span className={styles.rowSubtitle}>View account plans and upgrade options.</span>
+            </div>
+            <span className={styles.rowAction}><RightOutlined /></span>
+          </Link>
         </div>
       </section>
 
@@ -300,8 +257,6 @@ export function AdminSettingsPage({ projectId }: AdminSettingsPageProps) {
           >
             <h3 id="admin-pref-modal-title" className={styles.modalTitle}>
               {prefModal === 'billing' && 'Payment details'}
-              {prefModal === 'notifications' && 'Alert settings'}
-              {prefModal === 'privacy' && 'Data management'}
             </h3>
             <div className={styles.modalBody}>
               {prefModal === 'billing' && draftBilling && (
@@ -328,57 +283,6 @@ export function AdminSettingsPage({ projectId }: AdminSettingsPageProps) {
                       placeholder="Street, city, postal code"
                     />
                   </label>
-                </>
-              )}
-              {prefModal === 'notifications' && draftNotifications && (
-                <>
-                  {(
-                    [
-                      ['emailAlerts', 'Email alerts'],
-                      ['inAppAlerts', 'In-app alerts'],
-                      ['collaboratorInvites', 'Collaborator invites'],
-                      ['libraryUpdates', 'Library update digests'],
-                    ] as const
-                  ).map(([key, label]) => (
-                    <label key={key} className={styles.checkboxRow}>
-                      <input
-                        type="checkbox"
-                        checked={draftNotifications[key]}
-                        onChange={(e) =>
-                          setDraftNotifications({
-                            ...draftNotifications,
-                            [key]: e.target.checked,
-                          })
-                        }
-                      />
-                      {label}
-                    </label>
-                  ))}
-                </>
-              )}
-              {prefModal === 'privacy' && draftPrivacy && (
-                <>
-                  {(
-                    [
-                      ['shareUsageAnalytics', 'Share anonymized usage analytics'],
-                      ['allowProjectDiscovery', 'Allow project discovery suggestions'],
-                      ['retainActivityHistory', 'Retain local activity history'],
-                    ] as const
-                  ).map(([key, label]) => (
-                    <label key={key} className={styles.checkboxRow}>
-                      <input
-                        type="checkbox"
-                        checked={draftPrivacy[key]}
-                        onChange={(e) =>
-                          setDraftPrivacy({
-                            ...draftPrivacy,
-                            [key]: e.target.checked,
-                          })
-                        }
-                      />
-                      {label}
-                    </label>
-                  ))}
                 </>
               )}
             </div>

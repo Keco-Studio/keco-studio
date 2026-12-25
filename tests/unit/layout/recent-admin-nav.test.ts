@@ -104,16 +104,16 @@ describe('admin prefs storage', () => {
   });
 });
 
-describe('Recent / Admin sidebar wiring', () => {
-  it('renders Recent and Admin under the project selector', () => {
+describe('Recent / account settings navigation wiring', () => {
+  it('keeps Recent under the project selector and moves Settings to the avatar menu', () => {
     const sidebar = read('src/components/layout/Sidebar.tsx');
     const quickNav = read('src/components/layout/components/SidebarProjectQuickNav.tsx');
     expect(sidebar).toContain('SidebarProjectQuickNav');
     expect(quickNav).toContain('sidebar-recent-nav');
-    expect(quickNav).toContain('sidebar-admin-nav');
-    expect(quickNav).toContain('Settings');
+    expect(quickNav).not.toContain('sidebar-admin-nav');
+    expect(quickNav).not.toContain('Settings');
     expect(quickNav).toContain('/recent');
-    expect(quickNav).toContain('/admin');
+    expect(quickNav).not.toContain('/admin');
     expect(quickNav).not.toContain('>Admin<');
   });
 
@@ -143,15 +143,16 @@ describe('Recent / Admin sidebar wiring', () => {
     const billingPage = read('src/app/(dashboard)/billing/page.tsx');
     const billingUi = read('src/components/billing/BillingPlansPage.tsx');
     const topBar = read('src/components/layout/TopBar.tsx');
+    const accountMenu = read('src/components/layout/UserAccountMenu.tsx');
     expect(billingPage).toContain('BillingPlansPage');
     expect(
       existsSync(path.join(process.cwd(), 'src/app/(dashboard)/[projectId]/billing/page.tsx'))
     ).toBe(false);
     expect(billingUi).toContain('Most popular');
     expect(billingUi).not.toContain('Top up credits');
-    expect(topBar).toContain('handleBillingNavigation');
-    expect(topBar).toContain('user-menu-billing');
-    expect(topBar).toContain("router.push('/billing')");
+    expect(topBar).toContain('UserAccountMenu');
+    expect(accountMenu).toContain('user-menu-billing');
+    expect(accountMenu).toContain("navigate('/billing')");
   });
 
   it('treats admin and recent as special project routes', () => {

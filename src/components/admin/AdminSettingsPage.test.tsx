@@ -107,6 +107,15 @@ it('disables Save until the draft differs from persisted values', () => {
   expect((screen.getByRole('button', { name: 'Save project information' }) as HTMLButtonElement).disabled).toBe(true);
 });
 
+it('links global settings to the account page without duplicating account preference controls', () => {
+  renderSettings({ role: 'admin', project });
+  expect(screen.getByRole('link', { name: /Account settings/ }).getAttribute('href')).toBe('/account');
+  expect(screen.getByRole('link', { name: /Plans & billing/ }).getAttribute('href')).toBe('/billing');
+  expect(screen.queryByRole('heading', { name: 'Notifications' })).toBeNull();
+  expect(screen.queryByRole('heading', { name: 'Privacy' })).toBeNull();
+  expect(screen.getByRole('heading', { name: 'Project profile' })).toBeTruthy();
+});
+
 it.each(['editor', 'viewer'] as const)('renders %s identity fields read-only', (role) => {
   renderSettings({ role, project });
   expect((screen.getByLabelText('Project name') as HTMLInputElement).disabled).toBe(true);
