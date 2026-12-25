@@ -7,7 +7,7 @@ import {
   type DocumentStateToken,
 } from '@/lib/documents/documentStateTypes';
 import { replaceDocumentAsAgent } from './documentAgentEditService';
-import { applyScriptDialogueCommand, type ScriptDialogueDocumentCommand } from '@/lib/script-system/scriptDialogueDocumentSync';
+import { applyScriptDialogueCommand, normalizeScriptDialogueCommandFromSource, type ScriptDialogueDocumentCommand } from '@/lib/script-system/scriptDialogueDocumentSync';
 import {
   reconcileScriptPlotPlanRowOrder,
   type SynchronizedStoryPlotPlan,
@@ -33,17 +33,19 @@ export async function syncScriptDialogueDocument(input: {
   plotPlan?: SynchronizedStoryPlotPlan;
   updatedLibraryIds: string[];
   changedBlockIds: string[];
+  appliedCommand?: ScriptDialogueDocumentCommand;
 }> {
   const current = await documentStateGateway.read(input.supabase, input.documentId);
   if (current.projectId !== input.projectId) throw new Error('FORBIDDEN');
   if (current.token.epoch !== input.expected.epoch || current.token.revision !== input.expected.revision) {
     throw new DocumentStateConflictError('Document state changed', current.token);
   }
-  const transformed = applyScriptDialogueCommand(current.markdown, input.command);
+  const command = normalizeScriptDialogueCommandFromSource(current.markdown, input.command);
+  const transformed = applyScriptDialogueCommand(current.markdown, command);
   let plotPlan: SynchronizedStoryPlotPlan | undefined;
   let scriptReorder: Parameters<typeof replaceDocumentAsAgent>[0]['scriptReorder'];
   let includeScriptLibraries = false;
-  if (input.command.type !== 'reorder') {
+  if (command.type !== 'reorder') {
     const { data: originLibrary, error: originError } = await input.supabase
       .from('libraries')
       .select('id, document_export_type')
@@ -61,19 +63,19 @@ export async function syncScriptDialogueDocument(input: {
     includeScriptLibraries = originLibrary.document_export_type === 'table'
       || input.originScriptFingerprint !== undefined;
   }
-  const derivedTableOperations = input.command.type === 'reorder'
+  const derivedTableOperations = command.type === 'reorder'
     ? []
     : await prepareScriptDialogueDerivedTableOperations({
         supabase: input.supabase,
         projectId: input.projectId,
         documentId: input.documentId,
-        command: input.command,
+        command,
         includeScriptLibraries,
       });
   if (input.originScriptFingerprint !== undefined && !derivedTableOperations.some(
     (operation) => operation.libraryId === input.libraryId,
   )) throw new Error('DERIVED_TABLE_MAPPING_AMBIGUOUS: origin Script operation missing');
-  if (input.command.type === 'reorder') {
+  if (command.type === 'reorder') {
     const { data: library, error: libraryError } = await input.supabase
       .from('libraries')
       .select('id, plot_plan')
@@ -86,7 +88,7 @@ export async function syncScriptDialogueDocument(input: {
     const prepared = await prepareScriptDialogueLibraryReconciliation({
       supabase: input.supabase,
       libraryId: input.libraryId,
-      command: input.command,
+      command,
     });
     const operation = prepared.operation;
     if (operation.type !== 'reorder') throw new Error('DERIVED_TABLE_MAPPING_AMBIGUOUS');
@@ -118,6 +120,7 @@ export async function syncScriptDialogueDocument(input: {
   }, { current });
   return {
     state,
+    ...(command !== input.command ? { appliedCommand: command } : {}),
     changedBlockIds: transformed.changedBlockIds,
     ...(plotPlan ? { plotPlan } : {}),
     updatedLibraryIds: scriptReorder

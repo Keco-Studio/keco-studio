@@ -13,6 +13,7 @@ describe('Storyboard cast readiness', () => {
       characters: [
         { id: 'a', name: 'A', appearance: 'Blue coat', reference: { path: 'a.png', mimeType: 'image/png' } },
         { id: 'b', name: 'B', appearance: 'Red coat' },
+        { id: 'c', name: 'C', appearance: 'White coat', scriptCharacterId: '66666666-6666-4666-8666-666666666666' },
       ],
     });
 

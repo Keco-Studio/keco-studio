@@ -18,9 +18,13 @@ import {
 import { PreviewOverlay } from '@/components/storyboard-system/PreviewOverlay';
 import { TemplateControls } from '@/components/storyboard-system/TemplateControls';
 import { useStoryboardEditorController } from '@/components/storyboard-system/useStoryboardEditorController';
-import { ScriptCharacterPicker } from './ScriptCharacterPicker';
+import {
+  ScriptCharacterPicker,
+  type ScriptCharacterProfile,
+} from './ScriptCharacterPicker';
 import type { ScriptStoryboardState } from './useScriptStoryboard';
 import { StoryboardStage } from './StoryboardStage';
+import { characterPortraitUrl } from '@/lib/storyboard-system/cast';
 import styles from './ScriptStoryboardView.module.css';
 
 type ResolvedScriptStoryboard = NonNullable<ScriptStoryboardState['storyboard']>;
@@ -28,7 +32,64 @@ type ResolvedScriptStoryboard = NonNullable<ScriptStoryboardState['storyboard']>
 export type ScriptStoryboardViewProps = {
   storyboard: ResolvedScriptStoryboard;
   userId: string;
+  characterProfiles?: ScriptCharacterProfile[];
 };
+
+export function ScriptStoryboardPlaceholder({ name }: { name: string }) {
+  return (
+    <div className={styles.workspace}>
+      <header className={styles.toolbar}>
+        <div className={styles.identity}>
+          <span className={styles.filmMark} aria-hidden><i /><i /><i /></span>
+          <div><span>Storyboard</span><h1>{name}</h1></div>
+        </div>
+      </header>
+      <div className={`${styles.layout} ${styles.placeholderLayout}`}>
+        <section className={styles.stageColumn} aria-label="Storyboard rehearsal">
+          <div className={`${styles.stage} ${styles.placeholderStage}`} aria-hidden />
+          <div className={styles.placeholderShots} aria-hidden><span /><span /><span /></div>
+        </section>
+        <aside className={styles.properties} aria-label="Shot properties">
+          <header className={styles.propertyHeader}><h2>Shot properties</h2></header>
+          <div className={styles.placeholderFields} aria-hidden><span /><span /><span /><span /></div>
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+export function mergeSharedCharactersIntoStoryboard(
+  content: StoryboardContent,
+  profiles: ScriptCharacterProfile[],
+): StoryboardContent {
+  if (!profiles.length) return content;
+  const profileByName = new Map(profiles.map((profile) => (
+    [profile.name.trim().toLowerCase(), profile]
+  )));
+  const existingNames = new Set(content.characters.map((character) => (
+    character.name.trim().toLowerCase()
+  )));
+  const characters = content.characters.map((character) => {
+    const profile = profileByName.get(character.name.trim().toLowerCase());
+    if (!profile) return character;
+    const appearance = profile.appearance || character.appearance;
+    const scriptCharacterId = profile.portraitUrl ? profile.id : character.scriptCharacterId;
+    if (appearance === character.appearance && scriptCharacterId === character.scriptCharacterId) return character;
+    return { ...character, appearance, ...(scriptCharacterId ? { scriptCharacterId } : {}) };
+  });
+  for (const profile of profiles) {
+    const normalizedName = profile.name.trim().toLowerCase();
+    if (!normalizedName || existingNames.has(normalizedName)) continue;
+    characters.push({
+      id: profile.id, name: profile.name, appearance: profile.appearance,
+      ...(profile.portraitUrl ? { scriptCharacterId: profile.id } : {}),
+    });
+    existingNames.add(normalizedName);
+  }
+  const changed = characters.length !== content.characters.length
+    || characters.some((character, index) => character !== content.characters[index]);
+  return changed ? { ...content, characters } : content;
+}
 
 function useNarrowWorkspace(): boolean {
   const [narrow, setNarrow] = useState(() => (
@@ -282,6 +343,14 @@ function ShotPropertyPanel({
                         : [...visibleIds, character.id],
                     })}
                   />
+                  {characterPortraitUrl(character, storyboard.id, controller.revision) ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      className={styles.castPortrait}
+                      src={characterPortraitUrl(character, storyboard.id, controller.revision)}
+                      alt={`${character.name} stage portrait`}
+                    />
+                  ) : null}
                   <span>{character.name}</span>
                 </label>
                 {visible ? <span>Position {index + 1} of {visibleIds.length}</span> : null}
@@ -393,7 +462,11 @@ function ShotPropertyPanel({
   );
 }
 
-export function ScriptStoryboardView({ storyboard, userId }: ScriptStoryboardViewProps) {
+export function ScriptStoryboardView({
+  storyboard,
+  userId,
+  characterProfiles = [],
+}: ScriptStoryboardViewProps) {
   const controller = useStoryboardEditorController(storyboard, userId);
   const { content } = controller;
   const [selectedShotId, setSelectedShotId] = useState(content.shots[0]?.id ?? '');
@@ -403,6 +476,11 @@ export function ScriptStoryboardView({ storyboard, userId }: ScriptStoryboardVie
   const drawerModalOpen = narrow && drawerOpen;
   const selectedShot = content.shots.find((shot) => shot.id === selectedShotId) ?? content.shots[0];
   const sourceId = content.source?.libraryId ?? storyboard.source_script_library_id;
+
+  useEffect(() => {
+    const merged = mergeSharedCharactersIntoStoryboard(content, characterProfiles);
+    if (merged !== content) controller.change(merged);
+  }, [characterProfiles, content, controller]);
 
   const propertyPanel = (onClose?: () => void): ReactNode => (
     <ShotPropertyPanel
@@ -476,6 +554,9 @@ export function ScriptStoryboardView({ storyboard, userId }: ScriptStoryboardVie
           <StoryboardStage
             storyboardId={storyboard.id}
             content={content}
+            characterPortraits={Object.fromEntries(characterProfiles.flatMap((profile) => (
+              profile.portraitUrl ? [[profile.name, profile.portraitUrl]] : []
+            )))}
             selectedShotId={selectedShot?.id}
             onSelectShot={setSelectedShotId}
           />

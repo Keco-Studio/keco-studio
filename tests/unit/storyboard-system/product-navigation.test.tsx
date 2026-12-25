@@ -43,7 +43,7 @@ describe('legacy Storyboard navigation', () => {
       .map((button) => button.getAttribute('aria-label'));
     expect(tools).toEqual([
       'Simulator',
-      'Script',
+      'Story',
       'Level Design',
       'Map',
       'GDD',

@@ -249,6 +249,40 @@ test.describe('Keco Script workspace smoke (seeded)', () => {
     await expect(page.getByText('Select form', { exact: true })).toBeVisible();
   });
 
+  test('creation dialog exposes every mode and preserves import source after a failed conversion', async ({
+    page,
+  }) => {
+    await loginAs(page, fixture.owner);
+    await page.goto(`/script-system/${fixture.projectId}`, {
+      waitUntil: 'domcontentloaded',
+    });
+
+    await page.getByRole('button', { name: 'New Script' }).click();
+    const dialog = page.getByRole('dialog', { name: 'New Script' });
+    await expect(dialog.getByRole('tab')).toHaveCount(4);
+    expect(await dialog.getByRole('tab').allTextContents()).toEqual([
+      'Blank',
+      'Template',
+      'Agent',
+      'Import',
+    ]);
+
+    const source = 'Guide: Keep this exact source after the failed conversion.';
+    await dialog.getByRole('tab', { name: 'Import' }).click();
+    await dialog.getByLabel('Paste script text').fill(source);
+    await dialog.getByLabel('Script name').fill('Preserved failed import');
+    await page.route(`**/api/script-workspace/${fixture.projectId}/create`, (route) => route.fulfill({
+      status: 500,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: 'Acceptance conversion failure' }),
+    }));
+    await dialog.getByRole('button', { name: 'Convert and create' }).click();
+
+    await expect(dialog.getByRole('alert')).toHaveText('Acceptance conversion failure');
+    await expect(dialog.getByLabel('Paste script text')).toHaveValue(source);
+    await expect(dialog.getByLabel('Script name')).toHaveValue('Preserved failed import');
+  });
+
   test('seeded script route shows VN pane, branch structure, and library title', async ({
     page,
   }) => {

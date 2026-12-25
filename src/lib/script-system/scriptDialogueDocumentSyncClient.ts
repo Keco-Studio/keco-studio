@@ -16,6 +16,7 @@ export type ScriptDialogueDocumentSyncResult = {
   plotPlan?: StoryPlotPlan;
   updatedLibraryIds?: string[];
   changedBlockIds?: string[];
+  appliedCommand?: ScriptDialogueDocumentCommand;
 };
 
 export type ScriptDialogueDocumentSyncError = Error & {

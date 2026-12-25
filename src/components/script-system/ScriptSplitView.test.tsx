@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AssetRow } from '@/lib/types/libraryAssets';
+import type { ScriptDialogueCharacter } from '@/lib/script-system/scriptDialogueBlocks';
 import type {
   ScriptStoryboardInput,
   ScriptStoryboardState,
@@ -24,6 +25,7 @@ const useScriptStoryboard = jest.fn((_: ScriptStoryboardInput): ScriptStoryboard
   refresh: refreshStoryboard,
 }));
 let mockSearchParams = new URLSearchParams();
+let mockDialogueCharacters: ScriptDialogueCharacter[] = [];
 
 jest.mock('next/navigation', () => ({
   useRouter: () => ({ replace }),
@@ -36,7 +38,7 @@ jest.mock('../libraries/components/VisualNovelScriptView.module.css', () => ({
 jest.mock('./useScriptDialogueEditor', () => ({
   useScriptDialogueEditor: () => ({
     enabled: false,
-    characters: [],
+    characters: mockDialogueCharacters,
     blocks: [],
     editingBlockId: null,
     setEditingBlockId: () => {},
@@ -77,6 +79,7 @@ beforeAll(() => {
 beforeEach(() => {
   window.localStorage.clear();
   mockSearchParams = new URLSearchParams();
+  mockDialogueCharacters = [];
   replace.mockReset();
   waitForIdle.mockClear();
   waitForIdle.mockResolvedValue(true);
@@ -104,6 +107,36 @@ const rows: AssetRow[] = [
 ];
 
 describe('ScriptSplitView plot selection', () => {
+  it('accepts refreshed branch connections without replacing the dialogue rows', () => {
+    mockSearchParams = new URLSearchParams('view=flow');
+    const props = {
+      userId: 'current-user',
+      libraryId: 'lib',
+      rows,
+      scriptColumns: { typeKey: 'type', nameKey: 'name', contentKey: 'content' },
+      flowRows: [],
+    };
+    const nodes = [
+      { id: 'Start', label: 'First chapter', rowIndex: 0, rowIndexes: [0, 1] },
+      { id: 'Ending', label: 'Second chapter', rowIndex: 2, rowIndexes: [2, 3] },
+    ];
+    const { rerender } = render(
+      <ScriptSplitView {...props} persistedGraph={{ nodes, edges: [] }} />,
+    );
+    fireEvent.click(document.querySelector('[data-flow-node-id="Ending"]')!);
+
+    rerender(<ScriptSplitView {...props} persistedGraph={{
+      nodes,
+      edges: [{ from: 'Start', to: 'Ending', optionText: 'Updated route', optionIndex: 0 }],
+    }} />);
+
+    expect(document.querySelector('[data-flow-edge-label]')?.textContent).toContain('Updated route');
+    mockSearchParams = new URLSearchParams();
+    rerender(<ScriptSplitView {...props} persistedGraph={{ nodes, edges: [] }} />);
+    expect(screen.getByText('SECOND_PLOT_CONTENT')).not.toBeNull();
+    expect(screen.queryByText('FIRST_PLOT_CONTENT')).toBeNull();
+  });
+
   it('keeps the same branch when row insertion rebuilds graph node ids', () => {
     const graph = {
       nodes: [
@@ -387,7 +420,7 @@ describe('ScriptSplitView plot selection', () => {
     expect(markup).not.toContain('Generate Animation');
   });
 
-  it('mounts the production flow editor when a project context is available', () => {
+  it('keeps the original compact branch tree when a project context is available', () => {
     mockSearchParams = new URLSearchParams('view=flow');
     const markup = renderToStaticMarkup(
       <ScriptSplitView
@@ -398,20 +431,109 @@ describe('ScriptSplitView plot selection', () => {
         scriptColumns={{ typeKey: 'type', nameKey: 'name', contentKey: 'content' }}
         flowRows={[]}
         persistedGraph={{
-          nodes: [{ id: 'Start', label: 'Opening', rowIndex: 0, rowIndexes: [0, 1] }],
-          edges: [],
+          nodes: [
+            { id: 'Start', label: 'Opening', rowIndex: 0, rowIndexes: [0, 1] },
+            { id: 'Ending', label: 'Ending', rowIndex: 2, rowIndexes: [2, 3] },
+          ],
+          edges: [{ from: 'Start', to: 'Ending' }],
         }}
         supabase={{} as SupabaseClient}
       />,
     );
 
     expect(markup).toContain('aria-label="Script flow chart"');
-    expect(markup).toContain('role="status"');
+    expect(markup).toContain('data-flow-route="direct"');
+    expect(markup).not.toContain('role="status"');
+    expect(markup).not.toContain('data-flow-card-kind');
+    expect(markup).not.toContain('aria-label="Flow zoom controls"');
   });
 
 });
 
 describe('Script workspace views', () => {
+  it.each(['generate', 'upload'] as const)('saves the current speaker name and appearance before %s', async (mode) => {
+    mockDialogueCharacters = [{ name: 'You', letter: 'Y', color: 'blue', speechType: '1' }];
+    const originalFetch = globalThis.fetch;
+    const fetchMock = jest.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>()
+      .mockImplementation(async (input, init) => ({
+        ok: true,
+        json: async () => String(input).endsWith('/portrait')
+          ? { character: { id: '11111111-1111-4111-8111-111111111111', name: 'You', appearance: 'Long black hair', portrait_asset_id: 'portrait-1' } }
+          : init?.method === 'POST'
+            ? { character: { ...JSON.parse(init.body as string).profile, id: '11111111-1111-4111-8111-111111111111' } }
+            : { characters: [], libraryTables: [] },
+      } as Response));
+    Object.defineProperty(globalThis, 'fetch', { configurable: true, writable: true, value: fetchMock });
+    try {
+      render(<ScriptSplitView userId="actor" projectId="project" libraryId="script" rows={rows.slice(-1)}
+        scriptColumns={{ typeKey: 'type', nameKey: 'name', contentKey: 'content' }} flowRows={[]}
+        supabase={{} as SupabaseClient} />);
+      await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+      fireEvent.click(screen.getByRole('button', { name: 'Edit profile for You' }));
+      fireEvent.change(screen.getByLabelText('Appearance'), { target: { value: 'Long black hair' } });
+      if (mode === 'upload') {
+        fireEvent.change(screen.getByLabelText('Upload portrait'), {
+          target: { files: [new File(['portrait'], 'you.png', { type: 'image/png' })] },
+        });
+      } else {
+        fireEvent.click(screen.getByRole('button', { name: 'Generate portrait for You' }));
+      }
+      await waitFor(() => expect(screen.getByAltText('You portrait')).not.toBeNull());
+      const saveCall = fetchMock.mock.calls.find(([input, init]) => (
+        String(input) === '/api/script-character-profiles' && init?.method === 'POST'
+      ));
+      expect(JSON.parse(saveCall![1]!.body as string).profile).toEqual(expect.objectContaining({
+        name: 'You', appearance: 'Long black hair',
+      }));
+      expect(fetchMock.mock.calls.find(([input]) => String(input).endsWith('/portrait'))?.[0])
+        .toBe('/api/script-character-profiles/11111111-1111-4111-8111-111111111111/portrait');
+    } finally {
+      Object.defineProperty(globalThis, 'fetch', { configurable: true, writable: true, value: originalFetch });
+    }
+  });
+
+  it.each(['generate', 'upload', 'preset'] as const)('persists a new cast character with %s portrait handling', async (mode) => {
+    const originalFetch = globalThis.fetch;
+    const saved = {
+      id: '11111111-1111-4111-8111-111111111111', name: 'Sol', appearance: 'A fisher',
+      avatar_preset: 'hat', hair_color: '#c98a35', clothing_color: '#15803d', staging: 'auto',
+      source_library_id: null, source_asset_id: null, portrait_asset_id: null as string | null,
+    };
+    const fetchMock = jest.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>()
+      .mockImplementation(async (input, init) => ({
+        ok: true,
+        json: async () => String(input).endsWith('/portrait')
+          ? { character: { ...saved, portrait_asset_id: 'portrait-1' } }
+          : init?.method === 'POST' ? { character: saved } : { characters: [], libraryTables: [] },
+      } as Response));
+    Object.defineProperty(globalThis, 'fetch', { configurable: true, writable: true, value: fetchMock });
+    try {
+      render(<ScriptSplitView userId="actor" projectId="project" libraryId="script" rows={[]}
+        scriptColumns={{ typeKey: 'type', nameKey: 'name', contentKey: 'content' }} flowRows={[]}
+        supabase={{} as SupabaseClient} />);
+      await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+      fireEvent.click(screen.getByRole('button', { name: 'Add or select character' }));
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Sol' } });
+      const file = new File(['portrait'], 'sol.png', { type: 'image/png' });
+      if (mode === 'upload') fireEvent.change(screen.getByLabelText('Upload portrait'), { target: { files: [file] } });
+      if (mode === 'preset') fireEvent.click(screen.getByLabelText('Generate portrait automatically'));
+      fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add character' })).toBeNull());
+      expect(screen.getByRole('button', { name: 'Cast character Sol' })).not.toBeNull();
+      const portraitCalls = fetchMock.mock.calls.filter(([input]) => String(input).endsWith('/portrait'));
+      expect(portraitCalls).toHaveLength(mode === 'preset' ? 0 : 1);
+      if (mode !== 'preset') {
+        expect(portraitCalls[0][0]).toBe(`/api/script-character-profiles/${saved.id}/portrait`);
+        expect(screen.getByAltText('Sol portrait').getAttribute('src')).toContain('assetId=portrait-1');
+        if (mode === 'upload') expect((portraitCalls[0][1]?.body as FormData).get('file')).toBe(file);
+        else expect(JSON.parse(portraitCalls[0][1]?.body as string)).toEqual({ action: 'generate' });
+      }
+      expect(insertSourceBlock).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(globalThis, 'fetch', { configurable: true, writable: true, value: originalFetch });
+    }
+  });
+
   const workspace = (userId = 'current-user') => {
     return (
     <ScriptSplitView
@@ -450,17 +572,26 @@ describe('Script workspace views', () => {
     });
   });
 
-  it('renders a labelled Storyboard loading surface without a client-only board', () => {
+  it.each(['loading', 'creating'] as const)('shows the Storyboard workspace immediately while %s without a loading interstitial', async (phase) => {
+    useScriptStoryboard.mockReturnValue({
+      storyboard: null, loading: true, creating: phase === 'creating', error: null,
+      retry: retryStoryboard, refresh: refreshStoryboard,
+    });
     mockSearchParams = new URLSearchParams('view=board');
-    const markup = renderToStaticMarkup(workspace());
+    render(workspace());
 
-    expect(markup).toContain('Storyboard');
-    expect(markup).toContain('Loading Storyboard');
-    expect(markup).not.toContain('FIRST_PLOT_CONTENT');
-    expect(markup).not.toContain('aria-label="Script flow chart"');
+    expect(screen.getByRole('region', { name: 'Storyboard' }).getAttribute('aria-busy')).toBe('true');
+    expect(screen.getByRole('heading', { name: 'Midnight Guest Room board' })).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Storyboard rehearsal' })).toBeTruthy();
+    expect(screen.getByRole('complementary', { name: 'Shot properties' })).toBeTruthy();
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.queryByText(/Loading Storyboard|Creating Storyboard|Preparing the Storyboard workspace/)).toBeNull();
+    expect(screen.queryByText('FIRST_PLOT_CONTENT')).toBeNull();
     expect(useScriptStoryboard).toHaveBeenCalledWith(expect.objectContaining({
       enabled: true,
     }));
+    fireEvent.click(screen.getByRole('button', { name: 'Dialogue' }));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/script-system/project-1/script/lib'));
   });
 
   it('keeps Storyboard resolution failures inside the board surface and retries explicitly', () => {
@@ -485,6 +616,10 @@ describe('Script workspace views', () => {
   });
 
   it('embeds the resolved Storyboard workspace on the board surface', () => {
+    mockSearchParams = new URLSearchParams('view=board');
+    const { rerender } = render(workspace());
+    expect(screen.getByRole('region', { name: 'Storyboard' }).getAttribute('aria-busy')).toBe('true');
+
     useScriptStoryboard.mockReturnValue({
       storyboard: {
         id: 'board-1',
@@ -514,12 +649,11 @@ describe('Script workspace views', () => {
       retry: retryStoryboard,
       refresh: refreshStoryboard,
     });
-    mockSearchParams = new URLSearchParams('view=board');
+    rerender(workspace());
 
-    const markup = renderToStaticMarkup(workspace());
-
-    expect(markup).toContain('Storyboard · revision 1');
-    expect(markup).toContain('Midnight Guest Room board');
+    expect(screen.getByRole('region', { name: 'Storyboard' }).getAttribute('aria-busy')).toBe('false');
+    expect(screen.getByText('Storyboard · revision 1')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Midnight Guest Room board' })).toBeTruthy();
   });
 
   it('namespaces embedded Storyboard recovery by the current user', () => {
@@ -602,7 +736,9 @@ describe('Script workspace views', () => {
 
     render(workspace(''));
 
-    expect(screen.getByRole('status').textContent).toContain('Loading current user');
+    expect(screen.getByRole('region', { name: 'Storyboard' }).getAttribute('aria-busy')).toBe('true');
+    expect(screen.getByRole('region', { name: 'Storyboard rehearsal' })).toBeTruthy();
+    expect(screen.queryByRole('status')).toBeNull();
     expect(screen.queryByText(/newer browser recovery draft/i)).toBeNull();
     expect(screen.queryByRole('heading', { name: 'Creator-only recovery' })).toBeNull();
   });
@@ -620,11 +756,11 @@ describe('Script workspace views', () => {
     await waitFor(() => expect(replace).toHaveBeenCalledWith('/script-system/project-1/script/lib'));
   });
 
-  it('flushes a local composer draft before switching views', async () => {
+  it('flushes a footer-created inline draft before switching views', async () => {
     render(workspace());
     fireEvent.click(screen.getByRole('button', { name: 'Add block' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Narration' }));
-    fireEvent.change(screen.getByLabelText('Write the next line'), {
+    fireEvent.change(screen.getByLabelText('New narration below conversation'), {
       target: { value: 'A bell rings.' },
     });
 
@@ -723,58 +859,6 @@ describe('Script workspace views', () => {
     expect(screen.queryByText('FIRST_PLOT_CONTENT')).toBeNull();
   });
 
-  it('switches a flow source action to Dialogue and focuses the matching row', async () => {
-    const originalFetch = globalThis.fetch;
-    const fetchMock = jest.fn(async () => ({
-      ok: true,
-      status: 200,
-      json: async () => ({
-        rows: [
-          { id: 'r1', values: { Type: '4', Content: 'Plot background' } },
-          { id: 'r2', values: { Type: '3', Content: 'FIRST_PLOT_CONTENT' } },
-          { id: 'r3', values: { Type: '4', Content: 'Opening dialogue' } },
-          { id: 'r4', values: { Type: '1', Name: 'You', Content: 'SECOND_PLOT_CONTENT' } },
-        ],
-        fingerprint: 'a'.repeat(32),
-        canEdit: true,
-        diagnostics: [],
-      }),
-    } as Response));
-    Object.defineProperty(globalThis, 'fetch', {
-      configurable: true,
-      writable: true,
-      value: fetchMock,
-    });
-    mockSearchParams = new URLSearchParams('view=flow');
-
-    try {
-      const { rerender } = render(workspace());
-      await screen.findByText('Flow checks passed');
-      fireEvent.contextMenu(document.querySelector('[data-flow-node-id="Ending"]')!, {
-        clientX: 20,
-        clientY: 30,
-      });
-      fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit source dialogue' }));
-
-      await waitFor(() => expect(replace).toHaveBeenCalledWith(
-        '/script-system/project-1/script/lib?view=dialogue&rowId=r4',
-      ));
-      mockSearchParams = new URLSearchParams('view=dialogue&rowId=r4');
-      rerender(workspace());
-
-      await waitFor(() => {
-        const focused = document.querySelector('[data-source-row-ids~="r4"]');
-        expect(focused?.getAttribute('data-source-flash')).toBe('true');
-        expect(focused?.contains(document.activeElement)).toBe(true);
-      });
-    } finally {
-      Object.defineProperty(globalThis, 'fetch', {
-        configurable: true,
-        writable: true,
-        value: originalFetch,
-      });
-    }
-  });
 });
 
 describe('ScriptWorkspaceTabs', () => {

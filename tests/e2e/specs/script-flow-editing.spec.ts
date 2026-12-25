@@ -14,7 +14,17 @@ test.describe('Script flow tree on local Supabase', () => {
     expect(document.error).toBeNull();
     expect((await fx.svc.from('script_workspace_documents').insert({ project_id: fx.projectId, document_id: document.data.id, imported_by: fx.owner.id })).error).toBeNull();
     expect((await fx.svc.from('libraries').update({ source_document_id: document.data.id, document_export_type: 'script' }).eq('id', fx.libraryId)).error).toBeNull();
-    const fields = ['Label', 'Type', 'Name', 'Content', 'Commands'];
+    const fields = [
+      'Label',
+      'Type',
+      'Name',
+      'Content',
+      'Commands',
+      'Option0',
+      'Option0_Next',
+      'Option1',
+      'Option1_Next',
+    ];
     const schema = await fx.svc.from('library_field_definitions').insert(fields.map((label, i) => ({
       library_id: fx.libraryId,
       section: 'Script',
@@ -29,7 +39,13 @@ test.describe('Script flow tree on local Supabase', () => {
       reference_libraries: null,
     }))).select('id,label');
     expect(schema.error).toBeNull();
-    for (const [index, values] of [['A', '4', '', 'Opening', ''], ['B', '4', '', 'Ending', 'End']].entries()) {
+    const rows = [
+      ['Start', '4', '', 'Opening', '', 'Take the bridge', 'Jump Branch', 'Wait here', 'Jump Merge'],
+      ['Branch', '0', 'Hero', 'Middle branch', '', 'Continue inward', 'Jump Nested', '', ''],
+      ['Nested', '0', 'Guide', 'Nested branch', 'Jump Merge', '', '', '', ''],
+      ['Merge', '4', '', 'Ending', 'End', '', '', '', ''],
+    ];
+    for (const [index, values] of rows.entries()) {
       const row = await fx.svc.from('library_assets').insert({ library_id: fx.libraryId, name: '', row_index: index }).select('id').single();
       expect(row.error).toBeNull();
       expect((await fx.svc.from('library_asset_values').insert(values.map((value, i) => ({ asset_id: row.data.id, field_id: schema.data!.find(f => f.label === fields[i])!.id, value_json: value })))).error).toBeNull();
@@ -45,13 +61,22 @@ test.describe('Script flow tree on local Supabase', () => {
     await page.goto(`/script-system/${fx.projectId}/script/${fx.libraryId}`);
     const branchStructure = page.getByRole('complementary', { name: 'Branch Structure' });
     await expect(branchStructure).toBeVisible();
-    await expect(branchStructure.locator('[data-flow-node-id="A"]')).toBeVisible();
+    await expect(branchStructure.locator('[data-flow-node-id]')).toHaveCount(4);
+    await expect(branchStructure.getByText('Take the bridge')).toBeVisible();
     const endpoint = `/api/script-flow/${fx.projectId}/${fx.libraryId}`;
     const loaded = await page.request.get(endpoint);
     expect(loaded.status()).toBe(200);
     const persisted = await loaded.json();
     expect(persisted.rows[0].values.Content).toBe('Opening');
-    expect(persisted.rows[1].values.Content).toBe('Ending');
-    expect(persisted.rows[1].values.Commands).toContain('End');
+    expect(persisted.rows[0].values.Option0).toBe('Take the bridge');
+    expect(persisted.rows[0].values.Option1_Next).toContain('Merge');
+    expect(persisted.rows[1].values.Option0_Next).toContain('Nested');
+    expect(persisted.rows[2].values.Commands).toContain('Merge');
+    expect(persisted.rows[3].values.Commands).toContain('End');
+    expect(persisted.diagnostics).toEqual([]);
+
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await expect(page.getByRole('complementary', { name: 'Branch Structure' })
+      .locator('[data-flow-node-id]')).toHaveCount(4);
   });
 });

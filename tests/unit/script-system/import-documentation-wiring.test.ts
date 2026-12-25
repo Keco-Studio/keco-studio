@@ -9,9 +9,11 @@ const HELPER_COPY =
   'Choose a Studio document to add to Keco Script. After import you can edit it, then use Generate conversation to create a dialogue script and flow chart.';
 
 describe('Keco Script Import Documentation wiring', () => {
-  it('sidebar exposes Script Generator branding and Import navigation', () => {
+  it('sidebar exposes Story Generator branding and Import navigation', () => {
     const source = read('src/components/script-system/ScriptSidebar.tsx');
-    expect(source).toContain('Script Generator');
+    expect(source).toContain('<strong className={styles.brandTitle}>Story Generator</strong>');
+    expect(source).toContain('aria-label="Story Generator workspace"');
+    expect(source).not.toContain('Script Generator');
     expect(source).not.toContain('Keco Script</strong>');
     expect(source).toContain(
       'Turn design documents into editable dialogue scripts and branching flows.'

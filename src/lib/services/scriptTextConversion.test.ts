@@ -1,6 +1,7 @@
 import { describe, expect, it, jest, beforeEach } from '@jest/globals';
 jest.mock('@/lib/agent/llm-client', () => ({ completeLlm: jest.fn() }));
 import { completeLlm } from '@/lib/agent/llm-client';
+import { SCRIPT_CREATION_TEMPLATES } from '@/lib/script-system/scriptCreationTemplates';
 import { resolveScriptTextForImport } from './scriptTextConversion';
 
 const script = `Guide: "Choose a road."
@@ -63,6 +64,19 @@ describe('legacy Script text conversion', () => {
     expect(result.scriptText).toBe(script.replace(/"/g, ''));
     expect(result.plotPlan.edges.length).toBeGreaterThan(1);
   });
+  it.each(SCRIPT_CREATION_TEMPLATES)(
+    'compiles the built-in $name template deterministically without AI',
+    async (template) => {
+      const result = await resolveScriptTextForImport(template.sourceText, {
+        trustedScriptSyntax: true,
+      });
+
+      expect(result.fallback).toBe(false);
+      expect(result.attempts).toBe(0);
+      expect(completeLlm).not.toHaveBeenCalled();
+      expect(result.document.nodes.length).toBeGreaterThan(0);
+    },
+  );
   it('asks AI for Script text, never JSON tool output', async () => {
     jest.mocked(completeLlm).mockResolvedValue(script);
     const result = await resolveScriptTextForImport(raw);
@@ -73,6 +87,29 @@ describe('legacy Script text conversion', () => {
     expect(options?.toolName).toBeUndefined();
     expect(options?.tools).toBeUndefined();
     expect(options?.thinking).toBe('disabled');
+  });
+  it('expands an Agent creative brief while keeping generated branches playable', async () => {
+    const brief = 'Write a short scene where a ferryman offers the player a dangerous shortcut.';
+    const generated = [
+      '**River crossing**',
+      'Ferryman: The shortcut is fast, but the current is unforgiving.',
+      'O1: Take the shortcut (jump O1)',
+      'O2: Stay on the safe road (jump O2)',
+      'O1 branch [O1 | Take the shortcut]',
+      'Ferryman: Hold on to the rail.',
+      'O2 branch [O2 | Stay on the safe road]',
+      'Ferryman: Then follow the lanterns.',
+    ].join('\n');
+    jest.mocked(completeLlm).mockResolvedValue(generated);
+
+    const result = await resolveScriptTextForImport(brief, { creativeExpansion: true });
+
+    expect(result.fallback).toBe(false);
+    expect(result.scriptText).toBe(generated);
+    expect(result.document.nodes.flatMap(node => node.options).map(option => option.text)).toEqual([
+      'Take the shortcut',
+      'Stay on the safe road',
+    ]);
   });
   it('repairs dangling targets instead of accepting them', async () => {
     jest.mocked(completeLlm).mockResolvedValueOnce(script.replace('jump O1', 'jump Missing')).mockResolvedValueOnce(script);

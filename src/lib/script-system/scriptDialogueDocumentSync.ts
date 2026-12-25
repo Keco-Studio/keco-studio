@@ -75,6 +75,36 @@ export function parseSourceDialogue(value: string): ParsedSourceDialogue | null 
   };
 }
 
+export function normalizeScriptDialogueCommandFromSource(
+  markdown: string,
+  command: ScriptDialogueDocumentCommand,
+): ScriptDialogueDocumentCommand {
+  if (command.type !== 'edit' || command.role !== 'action' || command.previousText.trim()) return command;
+  const previousSpeaker = command.previousSpeaker ?? command.speaker;
+  const previousDialogue = (command.previousDialogue ?? command.dialogue ?? '').replace(/\r\n?/g, '\n').trim();
+  if (!previousSpeaker || !previousDialogue.includes('\n')) return command;
+  const blocks = listScriptSourceBlocks(markdown);
+  const stableBlock = blocks.find((block) => block.blockId === command.blockId);
+  const candidates = (stableBlock ? [stableBlock] : blocks).flatMap((block) => {
+    const dialogue = parseSourceDialogue(block.text);
+    return dialogue?.cue
+      && normalizeDialogueSourceText(dialogue.speaker) === normalizeDialogueSourceText(previousSpeaker)
+      && `${dialogue.cue}\n${dialogue.dialogue}` === previousDialogue
+      ? [dialogue]
+      : [];
+  });
+  if (candidates.length !== 1) return command;
+  const source = candidates[0];
+  return {
+    ...command,
+    previousText: source.cue,
+    previousDialogue: source.dialogue,
+    dialogue: command.dialogue === undefined || command.dialogue.replace(/\r\n?/g, '\n').trim() === previousDialogue
+      ? source.dialogue
+      : command.dialogue,
+  };
+}
+
 export function applyScriptDialogueCommand(
   markdown: string,
   command: ScriptDialogueDocumentCommand,

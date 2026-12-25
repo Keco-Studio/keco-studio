@@ -505,8 +505,7 @@ export function InlineFlowChart({
                   role="menuitem"
                   onClick={async () => {
                     const node = chart.graph.nodes.find((candidate) => candidate.id === menu.id);
-                    const rowId = chart.nodePresentations?.[menu.id]?.sourceRowId
-                      ?? node?.rowIndexes.map((index) => rowIds[index]).find(Boolean);
+                    const rowId = node?.rowIndexes.map((index) => rowIds[index]).find(Boolean);
                     setMenu(null);
                     if (!rowId) {
                       setMessage('This node has no source dialogue row.');

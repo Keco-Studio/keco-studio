@@ -35,6 +35,7 @@ import {
 import { queryKeys } from '@/lib/utils/queryKeys';
 import { syncScriptDialogueDocumentWithConflictRetry } from '@/lib/script-system/scriptDialogueDocumentSyncClient';
 import { applyScriptDialogueCommand } from '@/lib/script-system/scriptDialogueDocumentSync';
+import { listScriptSourceBlocks } from '@/lib/script-system/scriptDocumentBlocks';
 
 if (!globalThis.structuredClone) {
   Object.defineProperty(globalThis, 'structuredClone', {
@@ -44,6 +45,7 @@ if (!globalThis.structuredClone) {
 }
 
 afterEach(() => {
+  jest.clearAllMocks();
   const sync = syncScriptDialogueDocumentWithConflictRetry as jest.MockedFunction<
     typeof syncScriptDialogueDocumentWithConflictRetry
   >;
@@ -71,6 +73,60 @@ function queryWrapper(queryClient: QueryClient) {
 }
 
 describe('useScriptDialogueEditor character side', () => {
+  it('undoes and redoes an expression edit using the canonical command returned by the server', async () => {
+    const rows = [{ ...row('speech', '2', '小雨'), propertyValues: { type: '2', name: '小雨', content: '笑了\n你好' } }];
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(queryKeys.libraryAssets('current-script'), rows);
+    let markdown = '<BlockAnchor id="77777777-7777-4777-8777-777777777777" />小雨（笑了）：你好';
+    let firstSave = true;
+    const sync = jest.mocked(syncScriptDialogueDocumentWithConflictRetry);
+    sync.mockImplementation(async (input) => {
+      const appliedCommand = firstSave ? {
+        type: 'edit' as const, role: 'action' as const, blockId: 'speech',
+        previousText: '笑了', previousDialogue: '你好', nextText: '挥手', speaker: '小雨', dialogue: '你好',
+      } : input.command;
+      const normalized = firstSave;
+      firstSave = false;
+      markdown = applyScriptDialogueCommand(markdown, appliedCommand).markdown;
+      return {
+        state: { markdown, token: { epoch: 1, revision: 2 } },
+        updatedLibraryIds: ['current-script'],
+        ...(normalized ? { appliedCommand } : {}),
+      };
+    });
+    const { result } = renderHook(() => useScriptDialogueEditor({
+      supabase: {} as SupabaseClient, libraryId: 'current-script', rows, selectedRows: rows,
+      fields: { typeKey: 'type', nameKey: 'name', contentKey: 'content' },
+      projectId: 'project', sourceDocumentId: 'document', sourceToken: { epoch: 1, revision: 1 },
+    }), { wrapper: queryWrapper(queryClient) });
+
+    await act(async () => { expect(await result.current.saveBlock('speech', { action: '挥手', dialogue: '笑了\n你好' })).toBe(true); });
+    expect(listScriptSourceBlocks(markdown)[0].text).toBe('小雨（挥手）：你好');
+    await act(async () => { expect(await result.current.undo()).toBe(true); });
+    expect(listScriptSourceBlocks(markdown)[0].text).toBe('小雨（笑了）：你好');
+    await act(async () => { expect(await result.current.redo()).toBe(true); });
+    expect(listScriptSourceBlocks(markdown)[0].text).toBe('小雨（挥手）：你好');
+  });
+
+  it('switches to a newly created character without existing dialogue and preserves undo/redo', async () => {
+    const rows = [row('hero-speech', '2', 'Hero')];
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(queryKeys.libraryAssets('current-script'), rows);
+    const { updateAsset } = jest.requireMock('@/lib/services/libraryAssetsService') as { updateAsset: jest.Mock };
+    updateAsset.mockClear();
+    const { result } = renderHook(() => useScriptDialogueEditor({
+      supabase: {} as SupabaseClient, libraryId: 'current-script', rows, selectedRows: rows,
+      fields: { typeKey: 'type', nameKey: 'name', contentKey: 'content' },
+    }), { wrapper: queryWrapper(queryClient) });
+
+    await act(async () => { expect(await result.current.changeBlockSpeaker('hero-speech', 'Ivo')).toBe(true); });
+    expect(updateAsset).toHaveBeenNthCalledWith(1, expect.anything(), 'hero-speech', 'Ivo', expect.objectContaining({ name: 'Ivo', type: '2' }));
+    await act(async () => { expect(await result.current.undo()).toBe(true); });
+    expect(updateAsset).toHaveBeenNthCalledWith(2, expect.anything(), 'hero-speech', 'Hero', expect.objectContaining({ name: 'Hero', type: '2' }));
+    await act(async () => { expect(await result.current.redo()).toBe(true); });
+    expect(updateAsset).toHaveBeenNthCalledWith(3, expect.anything(), 'hero-speech', 'Ivo', expect.objectContaining({ name: 'Ivo', type: '2' }));
+  });
+
   it('persists and previews one speaker side across the current Script only', async () => {
     const rows = [
       row('hero-speech-a', '2', 'Hero'),
@@ -278,6 +334,37 @@ describe('useScriptDialogueEditor character side', () => {
 });
 
 describe('useScriptDialogueEditor source-backed insertion', () => {
+  it('preserves an explicit scene insertion position through save, undo, and redo', async () => {
+    const existingId = '11111111-1111-4111-8111-111111111111';
+    const insertedId = '22222222-2222-4222-8222-222222222222';
+    const rows = [row(existingId, '2', 'Hero')];
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const sync = syncScriptDialogueDocumentWithConflictRetry as jest.MockedFunction<typeof syncScriptDialogueDocumentWithConflictRetry>;
+    let markdown = `**Harbor**\n\n<BlockAnchor id="${existingId}" />Hero：${existingId}`;
+    sync.mockImplementation(async (input) => {
+      const transformed = applyScriptDialogueCommand(markdown, input.command);
+      markdown = transformed.markdown;
+      return { state: { markdown, token: { epoch: 1, revision: 2 } }, updatedLibraryIds: ['current-script'], changedBlockIds: transformed.changedBlockIds };
+    });
+    const { result } = renderHook(() => useScriptDialogueEditor({
+      supabase: {} as SupabaseClient, libraryId: 'current-script', rows, selectedRows: rows,
+      fields: { typeKey: 'type', nameKey: 'name', contentKey: 'content' },
+      projectId: 'project-1', sourceDocumentId: 'document-1', sourceToken: { epoch: 1, revision: 1 },
+    }), { wrapper: queryWrapper(queryClient) });
+
+    await act(async () => {
+      expect(await result.current.insertAfterBlock(null, 'Hero', { action: '', dialogue: 'New line.' }, {
+        sourceBlockId: insertedId, afterText: 'Harbor', beforeText: `Hero：${existingId}`,
+      })).toBe(true);
+    });
+    expect(markdown.indexOf('Harbor')).toBeLessThan(markdown.indexOf('New line.'));
+    expect(markdown.indexOf('New line.')).toBeLessThan(markdown.indexOf(`Hero：${existingId}`));
+    await act(async () => { expect(await result.current.undo()).toBe(true); });
+    expect(markdown).not.toContain('New line.');
+    await act(async () => { expect(await result.current.redo()).toBe(true); });
+    expect(markdown.indexOf('New line.')).toBeLessThan(markdown.indexOf(`Hero：${existingId}`));
+  });
+
   it('removes a compensated split tail and its insert history', async () => {
     const existingId = '11111111-1111-4111-8111-111111111111';
     const tailId = '22222222-2222-4222-8222-222222222222';

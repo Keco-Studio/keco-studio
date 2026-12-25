@@ -11,7 +11,10 @@ import { tryParseExplicitStory, tryBuildLinearStoryFallback } from '@/lib/story-
 import { buildStoryAuditProjection } from '@/lib/story-plan/projection';
 import type { ResolveStoryPlanOptions, ResolvedAuditedStory } from '@/lib/story-plan/conversion';
 import type { StoryRelationshipPlan } from '@/lib/story-plan/schema';
-import { SCRIPT_TEXT_CONVERSION_RULES } from './scriptTextGrammar';
+import {
+  SCRIPT_TEXT_CONVERSION_RULES,
+  SCRIPT_TEXT_CREATION_RULES,
+} from './scriptTextGrammar';
 import { readScriptCharacterProfiles } from '@/lib/script-system/scriptCharacterProfiles';
 import { naturalScriptSource, naturalChoiceLabels } from './naturalScriptSource';
 
@@ -19,12 +22,55 @@ export type ResolvedScriptText = ResolvedAuditedStory & {
   scriptText?: string;
   originalSourceText: string;
   fallback: boolean;
+  validationError?: string;
+};
+
+export type ResolveScriptTextOptions = ResolveStoryPlanOptions & {
+  creativeExpansion?: boolean;
+  trustedScriptSyntax?: boolean;
 };
 
 function clean(raw: string): string {
   return raw.trim().replace(/^```[^\n]*\n/, '').replace(/\n```$/, '').trim();
 }
 const comparable = (text: string) => text.normalize('NFKC').replace(/[^\p{L}\p{N}]/gu, '').toLowerCase();
+
+class ScriptTextValidationError extends Error {}
+
+function normalizeGeneratedScriptSyntax(text: string): string {
+  return text
+    .replace(/^([\t ]*)Title[：:][\t ]*(\*\*[^*\r\n]+\*\*)[\t ]*$/gim, '$1$2')
+    .replace(/^([\t ]*)(?:Branch|Merge)[：:][\t ]*([A-Za-z][A-Za-z0-9_-]{0,63}[\t ]+(?:branch|merge)[\t ]*[【[][^\r\n]*[】\]])[\t ]*$/gim, '$1$2');
+}
+
+function normalizeGeneratedChoiceIds(text: string): string {
+  const source = segmentStorySource(text, 'generated-choice-ids');
+  const choiceUnits = new Set(source.segments.filter(segment => segment.kind === 'choice_text').map(segment => segment.unitId));
+  const choices = source.units.flatMap(unit => {
+    const match = choiceUnits.has(unit.id) && /^([A-Za-z][A-Za-z0-9_-]{0,63})\s*[：:]/.exec(unit.text);
+    return match ? [{ identifier: match[1], start: unit.start }] : [];
+  });
+  const reserved = new Set(choices.map(choice => choice.identifier));
+  const seen = new Set<string>();
+  let normalized = '';
+  let offset = 0;
+  for (const choice of choices) {
+    if (!seen.has(choice.identifier)) {
+      seen.add(choice.identifier);
+      continue;
+    }
+    let index = 2;
+    let identifier: string;
+    do {
+      const suffix = `_${index++}`;
+      identifier = `${choice.identifier.slice(0, 64 - suffix.length)}${suffix}`;
+    } while (reserved.has(identifier));
+    reserved.add(identifier);
+    normalized += text.slice(offset, choice.start) + identifier;
+    offset = choice.start + choice.identifier.length;
+  }
+  return normalized + text.slice(offset);
+}
 
 function compile(text: string, options: ResolveStoryPlanOptions, fallback = false): ResolvedScriptText {
   if (!fallback) {
@@ -51,10 +97,12 @@ function compile(text: string, options: ResolveStoryPlanOptions, fallback = fals
     }));
   }
   const structured = source.segments.some(s => ['branch_marker', 'jump_hint', 'choice_text'].includes(s.kind));
+  let structureError: string | undefined;
   const plan: StoryRelationshipPlan | null = fallback
     ? tryBuildLinearStoryFallback(source)
-    : tryParseExplicitStory(source) ?? (!structured ? tryBuildLinearStoryFallback(source) : null);
-  if (!plan) throw new Error('Script branches or jumps could not be parsed.');
+    : tryParseExplicitStory(source, message => { structureError = message; })
+      ?? (!structured ? tryBuildLinearStoryFallback(source) : null);
+  if (!plan) throw new ScriptTextValidationError(structureError ?? 'Script branches or jumps could not be parsed.');
   const extraction = buildStoryExtractionFromPlan(plan, source);
   const document = fallback ? parseStoryDocument({
     version: 1, entryLabel: 'Node1',
@@ -171,13 +219,17 @@ function sourceChoiceTexts(source: SegmentedStorySource): string[] {
 
 export async function resolveScriptTextForImport(
   sourceText: string,
-  options: ResolveStoryPlanOptions = {},
+  options: ResolveScriptTextOptions = {},
 ): Promise<ResolvedScriptText> {
   options.signal?.throwIfAborted();
   if (!sourceText.trim()) throw new Error('Document contains no readable text.');
   if (sourceText.length > (options.maxSourceChars ?? 60_000)) throw new Error('Document exceeds the conversion size limit.');
   const normalizedSource = naturalScriptSource(sourceText);
   const original = segmentStorySource(normalizedSource, options.sourceId ?? 'script-text');
+  if (options.trustedScriptSyntax) {
+    const result = compile(sourceText, options);
+    return { ...result, originalSourceText: sourceText, converted: result.scriptText !== sourceText };
+  }
   // Only explicit branch syntax can bypass AI; natural branch prose must never be flattened here.
   if (tryParseExplicitStory(original)) {
     try {
@@ -186,9 +238,15 @@ export async function resolveScriptTextForImport(
     } catch { /* Repair invalid targets below. */ }
   }
   const messages: ChatMessage[] = [
-    { role: 'system', content: SCRIPT_TEXT_CONVERSION_RULES },
+    {
+      role: 'system',
+      content: options.creativeExpansion
+        ? SCRIPT_TEXT_CREATION_RULES
+        : SCRIPT_TEXT_CONVERSION_RULES,
+    },
     { role: 'user', content: normalizedSource },
   ];
+  let validationError: string | undefined;
   for (let attempt = 1; attempt <= 2; attempt++) {
     options.signal?.throwIfAborted();
     options.onProgress?.({ phase: 'conversion', attempt, message: 'Converting document to Script' });
@@ -201,11 +259,13 @@ export async function resolveScriptTextForImport(
       }));
       options.signal?.throwIfAborted();
       if (!text || /^[{[]/.test(text)) throw new Error('Return Script text, not JSON.');
+      if (options.creativeExpansion) text = normalizeGeneratedChoiceIds(normalizeGeneratedScriptSyntax(text));
       const candidate = compile(text, options);
-      checkCoverage(original, candidate);
+      if (!options.creativeExpansion) checkCoverage(original, candidate);
       return { ...candidate, originalSourceText: sourceText, converted: text !== sourceText, attempts: attempt };
     } catch (error) {
       options.signal?.throwIfAborted();
+      validationError = error instanceof ScriptTextValidationError ? error.message : undefined;
       options.onProgress?.({ phase: 'deterministic_validation', attempt,
         message: `Script validation failed: ${error instanceof Error ? error.message : 'Invalid Script'}` });
       if (!text) break; // Provider unavailable: keep content instead of waiting for another provider failure.
@@ -216,5 +276,5 @@ export async function resolveScriptTextForImport(
   options.signal?.throwIfAborted();
   options.onProgress?.({ phase: 'deterministic_validation', message: 'Preserving document content for visual editing' });
   const result = compile(sourceText, options, true);
-  return { ...result, converted: true, attempts: 2 };
+  return { ...result, converted: true, attempts: 2, ...(validationError ? { validationError } : {}) };
 }

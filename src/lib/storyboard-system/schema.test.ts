@@ -53,4 +53,16 @@ describe('Storyboard content contract', () => {
       effects: ['camera-shake'],
     });
   });
+
+  it('preserves a shared Script character link across save validation', () => {
+    const parsed = parseStoryboardContent({
+      ...valid,
+      characters: [{
+        id: 'lin', name: 'Lin', appearance: 'Blue coat',
+        scriptCharacterId: '66666666-6666-4666-8666-666666666666',
+      }],
+    });
+
+    expect(parsed.characters[0]).toHaveProperty('scriptCharacterId', '66666666-6666-4666-8666-666666666666');
+  });
 });

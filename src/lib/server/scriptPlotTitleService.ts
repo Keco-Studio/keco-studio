@@ -68,7 +68,7 @@ export async function summarizeLibraryPlotTitles(input: {
     getLibraryAssetsWithProperties(input.supabase, input.libraryId),
   ]);
   const flowRows = assetRowsToFlowRecords(rows, schema.properties);
-  const graph = buildPersistedPlotGraph(library.plot_plan, rows.length)
+  const graph = buildPersistedPlotGraph(library.plot_plan, rows.length, flowRows)
     ?? buildScriptFlowGraph(flowRows);
   const chapters = input.chapters?.length
     ? input.chapters

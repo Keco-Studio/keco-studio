@@ -9,10 +9,12 @@ import type {
 } from '@/lib/script-system/scriptConversationModel';
 import type { useScriptDialogueEditor } from './useScriptDialogueEditor';
 
+export type ScriptChoiceInsertOption = Omit<ScriptChoiceOption, 'index'>;
+
 export type ConversationInsert =
   ({ kind: 'dialogue'; speaker: string; text: string }
   | { kind: 'narration'; text: string }
-  | { kind: 'choice'; text: string }
+  | { kind: 'choice'; text: string; options?: ScriptChoiceInsertOption[] }
   | { kind: 'scene'; title: string })
   & { afterItemId?: string };
 
@@ -35,7 +37,9 @@ export type ScriptConversationEditor = {
   remove(itemId: string): Promise<boolean>;
   convert(itemId: string, kind: 'dialogue' | 'narration', speaker?: string): Promise<boolean>;
   move(itemId: string, direction: -1 | 1): Promise<boolean>;
+  reorder(itemId: string, targetId: string): Promise<boolean>;
   changeSpeaker(itemId: string, speaker: string): Promise<boolean>;
+  changeSpeakerSide(speaker: string, side: 'left' | 'right'): Promise<boolean>;
   undo(): Promise<boolean>;
   redo(): Promise<boolean>;
 };
@@ -53,6 +57,7 @@ type DialogueEditor = Pick<ReturnType<typeof useScriptDialogueEditor>,
   | 'deleteBlock'
   | 'reorderBlock'
   | 'changeBlockSpeaker'
+  | 'changeSpeakerSide'
   | 'undo'
   | 'redo'
   | 'isBusy'
@@ -120,6 +125,7 @@ export function useScriptConversationEditor(input: {
 }): ScriptConversationEditor {
   const { projectId, libraryId, items, dialogueEditor } = input;
   const locked = useRef(false);
+  const pendingAppend = useRef<{ items: ScriptConversationItem[]; text: string } | null>(null);
   const persistedSceneTitles = useRef(new Map<string, string>());
   const [flowBusy, setFlowBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -135,7 +141,7 @@ export function useScriptConversationEditor(input: {
   }, []);
 
   const writeFlow = useCallback(async (
-    buildEdit: (snapshot: FlowSnapshot) => FlowEdit,
+    buildEdit: (snapshot: FlowSnapshot) => FlowEdit | FlowEdit[],
   ): Promise<boolean> => {
     if (!endpoint || locked.current) return fail('Project context is required to edit choices.');
     locked.current = true;
@@ -158,7 +164,7 @@ export function useScriptConversationEditor(input: {
         body: JSON.stringify({
           expectedFingerprint: snapshot.fingerprint,
           requestId: requestId(),
-          edits: [edit],
+          edits: Array.isArray(edit) ? edit : [edit],
         }),
       });
       const payload = await responsePayload(response);
@@ -205,31 +211,57 @@ export function useScriptConversationEditor(input: {
   const insert = useCallback(async (next: ConversationInsert) => {
     setError(null);
     setRetryable(false);
+    const appendedText = !next.afterItemId && pendingAppend.current?.items === items
+      ? pendingAppend.current.text : undefined;
     const anchorItem = next.afterItemId
       ? items.find((item) => item.id === next.afterItemId)
       : undefined;
+    const sourceTail = [...items].reverse().find((item) => sourceText(item) !== null);
+    const advancesTail = !next.afterItemId || (pendingAppend.current?.items !== items
+      && Boolean(anchorItem && (anchorItem === sourceTail || anchorItem === items.at(-1))));
+    const rememberAppend = (saved: boolean): boolean => {
+      if (saved && advancesTail && next.kind !== 'choice') {
+        pendingAppend.current = {
+          items,
+          text: next.kind === 'dialogue' ? `${next.speaker}：${next.text.trim()}`
+            : next.kind === 'scene' ? next.title.trim() : next.text.trim(),
+        };
+      }
+      return saved;
+    };
+    if (next.afterItemId && !anchorItem) return fail('The insertion row is no longer available.');
     const lastDialogue = anchorItem && (anchorItem.kind === 'dialogue' || anchorItem.kind === 'narration')
       ? anchorItem
       : [...items].reverse().find(
       (item) => item.kind === 'dialogue' || item.kind === 'narration',
     );
     if (next.kind === 'dialogue') {
-      return dialogueEditor.insertAfterBlock(lastDialogue?.id ?? null, next.speaker, {
-        action: '',
-        dialogue: next.text,
-      });
+      if (anchorItem?.kind === 'scene') {
+        const nextText = items.slice(items.indexOf(anchorItem) + 1).map(sourceFirstText)
+          .find((text): text is string => Boolean(text));
+        return dialogueEditor.insertAfterBlock(null, next.speaker, { action: '', dialogue: next.text }, {
+          afterRowId: anchorItem.rowIds[anchorItem.rowIds.length - 1],
+          afterText: anchorItem.title,
+          ...(nextText ? { beforeText: nextText } : {}),
+        });
+      }
+      const draft = { action: '', dialogue: next.text };
+      const saved = appendedText
+        ? await dialogueEditor.insertAfterBlock(null, next.speaker, draft, { afterText: appendedText })
+        : await dialogueEditor.insertAfterBlock(lastDialogue?.id ?? null, next.speaker, draft);
+      return rememberAppend(saved);
     }
     if (next.kind === 'scene' || next.kind === 'narration') {
-      const anchor = anchorItem
+      const anchor = appendedText ?? (anchorItem
         ? sourceText(anchorItem)
-        : [...items].reverse().map(sourceText).find((text): text is string => Boolean(text));
+        : [...items].reverse().map(sourceText).find((text): text is string => Boolean(text)));
       const text = next.kind === 'scene' ? next.title : next.text;
       const saved = await dialogueEditor.insertSourceBlock({
         kind: next.kind,
         text,
         ...(anchor ? { afterText: anchor } : {}),
       });
-      return saved || fail(`Unable to save ${next.kind} insertion to the Script source.`);
+      return rememberAppend(saved) || fail(`Unable to save ${next.kind} insertion to the Script source.`);
     }
     const source = (anchorItem?.rowIds.length ? anchorItem : [...items].reverse().find(
       (item) => item.rowIds.length > 0,
@@ -239,10 +271,25 @@ export function useScriptConversationEditor(input: {
       const row = snapshot.rows.find((candidate) => candidate.id === source);
       if (!row) throw new Error('The choice source row is no longer available.');
       const indexes = optionIndexes(row);
+      const firstIndex = indexes.length ? Math.max(...indexes) + 1 : 0;
+      if (next.options) {
+        const options = next.options.filter((option) => option.text.trim());
+        if (!options.length) throw new Error('Add at least one option before saving a branch.');
+        return options.map((option, offset): FlowEdit => {
+          const label = option.targetLabel?.trim();
+          const target = label ? snapshot.rows.find((candidate) => String(candidate.values.Label ?? '').trim() === label) : undefined;
+          if (label && !target) throw new Error(`Choice target “${label}” is no longer available.`);
+          return {
+            type: 'option', rowId: source, optionIndex: firstIndex + offset,
+            text: option.text.trim(), commands: option.commands,
+            target: target ? { kind: 'row', rowId: target.id } : { kind: 'end' },
+          };
+        });
+      }
       return {
         type: 'option',
         rowId: source,
-        optionIndex: indexes.length ? Math.max(...indexes) + 1 : 0,
+        optionIndex: firstIndex,
         text: next.text,
         target: { kind: 'end' },
       };
@@ -386,6 +433,15 @@ export function useScriptConversationEditor(input: {
     return dialogueEditor.reorderBlock(fromIndex, toIndex);
   }, [dialogueEditor, fail, items]);
 
+  const reorder = useCallback(async (itemId: string, targetId: string) => {
+    const movable = items.filter((item) => item.kind === 'dialogue' || item.kind === 'narration');
+    const fromIndex = movable.findIndex((item) => item.id === itemId);
+    const toIndex = movable.findIndex((item) => item.id === targetId);
+    if (fromIndex < 0 || toIndex < 0) return false;
+    if (fromIndex === toIndex) return true;
+    return dialogueEditor.reorderBlock(fromIndex, toIndex);
+  }, [dialogueEditor, items]);
+
   return {
     busy: flowBusy || dialogueEditor.isBusy,
     canUndo: !flowBusy && dialogueEditor.canUndo,
@@ -400,7 +456,9 @@ export function useScriptConversationEditor(input: {
     remove,
     convert,
     move,
+    reorder,
     changeSpeaker: (itemId, speaker) => dialogueEditor.changeBlockSpeaker(itemId, speaker),
+    changeSpeakerSide: dialogueEditor.changeSpeakerSide,
     undo: dialogueEditor.undo,
     redo: dialogueEditor.redo,
   };

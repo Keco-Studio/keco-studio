@@ -15,6 +15,7 @@ describe('Storyboard template snapshots', () => {
       characters: [{
         id: 'a', name: 'A', appearance: 'Blue coat',
         reference: { path: 'a.png', mimeType: 'image/png' },
+        scriptCharacterId: '66666666-6666-4666-8666-666666666666',
       }],
       shots: [{
         id: 'shot', sourceRowId: 'row', scene: 'Hall', speaker: 'A', dialogue: 'Hi',
@@ -32,6 +33,7 @@ describe('Storyboard template snapshots', () => {
       shots: [{ durationSeconds: 3, cameraMovement: 'static', effects: ['fade-in'] }],
     });
     expect(snapshot.characters[0].reference).toBeUndefined();
+    expect(snapshot.characters[0].scriptCharacterId).toBeUndefined();
     expect(snapshot.shots[0].artwork).toBeUndefined();
   });
 });

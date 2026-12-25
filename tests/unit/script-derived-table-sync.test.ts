@@ -12,7 +12,8 @@ describe('Script dialogue derived table synchronization', () => {
     );
 
     expect(source).toContain('prepareScriptDialogueDerivedTableOperations');
-    expect(source).toContain("const derivedTableOperations = input.command.type === 'reorder'");
+    expect(source).toContain('normalizeScriptDialogueCommandFromSource(current.markdown, input.command)');
+    expect(source).toContain("const derivedTableOperations = command.type === 'reorder'");
     expect(source).toContain(': await prepareScriptDialogueDerivedTableOperations({');
     expect(source).toContain('derivedTableOperations.length > 0 ? { derivedTableOperations }');
     expect(source).not.toContain('syncScriptDialogueDerivedTables');

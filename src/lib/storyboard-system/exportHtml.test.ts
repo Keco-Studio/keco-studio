@@ -69,5 +69,6 @@ describe('Storyboard HTML export', () => {
     expect(html).toContain('data:image/png;base64,portrait');
     expect(html).toContain('data:image/png;base64,scene');
     expect(html).toContain('id="art"');
+    expect(html).toContain('<div class="dialog"><div class="actors" id="actors"></div><b id="speaker">');
   });
 });

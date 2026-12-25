@@ -236,8 +236,20 @@ export function useScriptDialogueEditor({
 }: UseScriptDialogueEditorArgs) {
   const queryClient = useQueryClient();
   const [editingBlockId, setEditingBlockId] = useState<string | null>(null);
-  const [historyPast, setHistoryPast] = useState<HistoryEntry[]>([]);
-  const [historyFuture, setHistoryFuture] = useState<HistoryEntry[]>([]);
+  const [historyPast, setHistoryPastState] = useState<HistoryEntry[]>([]);
+  const [historyFuture, setHistoryFutureState] = useState<HistoryEntry[]>([]);
+  const historyPastRef = useRef<HistoryEntry[]>([]);
+  const historyFutureRef = useRef<HistoryEntry[]>([]);
+  const setHistoryPast = useCallback((update: HistoryEntry[] | ((current: HistoryEntry[]) => HistoryEntry[])) => {
+    const next = typeof update === 'function' ? update(historyPastRef.current) : update;
+    historyPastRef.current = next;
+    setHistoryPastState(next);
+  }, []);
+  const setHistoryFuture = useCallback((update: HistoryEntry[] | ((current: HistoryEntry[]) => HistoryEntry[])) => {
+    const next = typeof update === 'function' ? update(historyFutureRef.current) : update;
+    historyFutureRef.current = next;
+    setHistoryFutureState(next);
+  }, []);
   const [pendingCommands, setPendingCommands] = useState(0);
   const sourceTokenRef = useRef(sourceToken ?? null);
   useEffect(() => {
@@ -272,7 +284,7 @@ export function useScriptDialogueEditor({
   const pushHistory = useCallback((entry: HistoryEntry) => {
     setHistoryPast((prev) => [...prev, entry]);
     setHistoryFuture([]);
-  }, []);
+  }, [setHistoryFuture, setHistoryPast]);
 
   const isDerivedScript = Boolean(projectId && sourceDocumentId && sourceToken);
 
@@ -371,7 +383,7 @@ export function useScriptDialogueEditor({
     blockId: string | null,
     speaker: string,
     draft?: { action: string; dialogue: string },
-    options?: { sourceBlockId?: string },
+    options?: { sourceBlockId?: string; afterRowId?: string; afterText?: string; beforeText?: string },
   ) => {
     if (!supabase || !fields || busyRef.current) return false;
     busyRef.current = true;
@@ -384,9 +396,9 @@ export function useScriptDialogueEditor({
       | undefined;
     try {
       const block = blockId ? allDialogueBlocks.find((item) => item.id === blockId) : null;
-      const afterRowId = block
+      const afterRowId = options?.afterRowId ?? (block
         ? (block.speechRowId ?? block.actionRowId ?? null)
-        : (selectedRows[selectedRows.length - 1]?.id ?? null);
+        : (selectedRows[selectedRows.length - 1]?.id ?? null));
 
       const speechType = resolveSpeechTypeForSpeaker(speaker, rows, fields);
       if (isDerivedScript && draft && (draft.action.trim() || draft.dialogue.trim())) {
@@ -399,8 +411,10 @@ export function useScriptDialogueEditor({
           ? `${speaker}（${draft.action.trim()}）：${draft.dialogue.trim()}`
           : `${speaker}：${draft.dialogue.trim()}`;
         const sourceBlockId = options?.sourceBlockId ?? createClientUuid();
-        const afterText = previous ? sourceTextForDialogueBlock(previous, 'last') : undefined;
-        const beforeText = next ? sourceTextForDialogueBlock(next, 'first') : undefined;
+        const afterText = options?.afterText ?? (previous ? sourceTextForDialogueBlock(previous, 'last') : undefined);
+        const beforeText = options?.afterText !== undefined
+          ? options.beforeText
+          : next ? sourceTextForDialogueBlock(next, 'first') : undefined;
         await syncSource({
           type: 'insert',
           blockId: sourceBlockId,
@@ -455,12 +469,16 @@ export function useScriptDialogueEditor({
         const sourceText = draft.action.trim()
           ? `${speaker}（${draft.action.trim()}）：${draft.dialogue.trim()}`
           : `${speaker}：${draft.dialogue.trim()}`;
+        const afterText = options?.afterText ?? (previous ? sourceTextForDialogueBlock(previous, 'last') : undefined);
+        const beforeText = options?.afterText !== undefined
+          ? options.beforeText
+          : next ? sourceTextForDialogueBlock(next, 'first') : undefined;
         await syncSource({
           type: 'insert',
           blockId: inserted.speechRowId,
           text: sourceText,
-          ...(previous ? { afterText: sourceTextForDialogueBlock(previous, 'last') } : {}),
-          ...(next ? { beforeText: sourceTextForDialogueBlock(next, 'first') } : {}),
+          ...(afterText ? { afterText } : {}),
+          ...(beforeText ? { beforeText } : {}),
         });
         const { updateAsset } = await import('@/lib/services/libraryAssetsService');
         await Promise.all([
@@ -605,7 +623,7 @@ export function useScriptDialogueEditor({
     } finally {
       busyRef.current = false;
     }
-  }, [isDerivedScript, refresh, syncSource]);
+  }, [isDerivedScript, refresh, setHistoryPast, syncSource]);
 
   const saveSourceBlock = useCallback(async (input: {
     blockId: string;
@@ -772,28 +790,43 @@ export function useScriptDialogueEditor({
 
     busyRef.current = true;
     try {
+      if (isDerivedScript && (block.action.trim() || block.dialogue.trim())) {
+        const redo: Extract<ScriptDialogueDocumentCommand, { type: 'edit' }> = block.speechType === '3'
+          ? {
+              type: 'edit', blockId: block.id, role: 'narration',
+              previousText: block.dialogue || block.action,
+              nextText: values.dialogue || values.action,
+            }
+          : {
+              type: 'edit', blockId: block.id, role: 'action',
+              previousText: block.action, previousDialogue: block.dialogue,
+              nextText: values.action, speaker: block.speaker, dialogue: values.dialogue,
+            };
+        const undo: Extract<ScriptDialogueDocumentCommand, { type: 'edit' }> = block.speechType === '3'
+          ? { ...redo, previousText: values.dialogue || values.action, nextText: block.dialogue || block.action }
+          : {
+              ...redo, previousText: values.action, previousDialogue: values.dialogue,
+              nextText: block.action, dialogue: block.dialogue,
+            };
+        const result = await syncSource(redo, true);
+        const applied = result?.appliedCommand;
+        if (applied?.type === 'edit' && applied.role === 'action') {
+          pushHistory({
+            type: 'source-edit', redo: applied,
+            undo: {
+              ...applied, previousText: applied.nextText, previousDialogue: applied.dialogue,
+              nextText: applied.previousText, dialogue: applied.previousDialogue,
+            },
+          });
+        } else {
+          pushHistory({ type: 'source-edit', undo, redo });
+        }
+        void refresh();
+        return true;
+      }
       const writeSource = async () => {
         if (!isDerivedScript) return;
-        if (block.speechType === '3' && (block.dialogue.trim() || block.action.trim())) {
-          await syncSource({
-            type: 'edit', blockId: block.id, role: 'narration',
-            previousText: block.dialogue || block.action,
-            nextText: values.dialogue || values.action,
-          });
-          return;
-        }
-        if (block.action.trim() || block.dialogue.trim()) {
-          await syncSource({
-            type: 'edit',
-            blockId: block.id,
-            role: 'action',
-            previousText: block.action,
-            previousDialogue: block.dialogue,
-            nextText: values.action,
-            speaker: block.speaker,
-            dialogue: values.dialogue,
-          });
-        } else if (values.action.trim() || values.dialogue.trim()) {
+        if (values.action.trim() || values.dialogue.trim()) {
           await insertSourceTextForDraft(block, values);
         }
       };
@@ -964,9 +997,10 @@ export function useScriptDialogueEditor({
   const changeBlockSpeaker = useCallback(async (blockId: string, speaker: string) => {
     if (!supabase || !fields || busyRef.current) return false;
     const block = blocks.find((item) => item.id === blockId);
-    const character = characters.find((item) => item.name === speaker);
-    if (!block || !character) return false;
-    if (block.speaker === speaker) return true;
+    const nextSpeaker = speaker.trim();
+    const character = characters.find((item) => item.name === nextSpeaker);
+    if (!block || !nextSpeaker) return false;
+    if (block.speaker === nextSpeaker) return true;
 
     busyRef.current = true;
     try {
@@ -976,7 +1010,7 @@ export function useScriptDialogueEditor({
           blockId: block.id,
           role: 'speech',
           previousText: `${block.speaker}：${block.dialogue}`,
-          nextText: `${speaker}：${block.dialogue}`,
+          nextText: `${nextSpeaker}：${block.dialogue}`,
         });
       }
       const updates = await updateDialogueBlockSpeaker({
@@ -984,8 +1018,8 @@ export function useScriptDialogueEditor({
         rows,
         fields,
         block,
-        speaker,
-        speechType: character.speechType === '1' ? '1' : '2',
+        speaker: nextSpeaker,
+        speechType: character ? (character.speechType === '1' ? '1' : '2') : resolveSpeechTypeForSpeaker(nextSpeaker, rows, fields),
       });
       pushHistory({ type: 'speaker-change', updates });
       await refresh();
@@ -1171,8 +1205,8 @@ export function useScriptDialogueEditor({
   }, [blocks, fields, isDerivedScript, libraryId, pushHistory, queryClient, refresh, rows, supabase, syncSource]);
 
   const undo = useCallback(async () => {
-    if (!supabase || !fields || busyRef.current || historyPast.length === 0) return false;
-    const entry = historyPast[historyPast.length - 1];
+    if (!supabase || !fields || busyRef.current || historyPastRef.current.length === 0) return false;
+    const entry = historyPastRef.current[historyPastRef.current.length - 1];
     busyRef.current = true;
     try {
       if (entry.type === 'insert') {
@@ -1257,11 +1291,11 @@ export function useScriptDialogueEditor({
     } finally {
       busyRef.current = false;
     }
-  }, [applySpeakerSideHistory, fields, historyPast, libraryId, queryClient, refresh, rows, supabase, syncSource]);
+  }, [applySpeakerSideHistory, fields, libraryId, queryClient, refresh, rows, setHistoryFuture, setHistoryPast, supabase, syncSource]);
 
   const redo = useCallback(async () => {
-    if (!supabase || !fields || busyRef.current || historyFuture.length === 0) return false;
-    const entry = historyFuture[0];
+    if (!supabase || !fields || busyRef.current || historyFutureRef.current.length === 0) return false;
+    const entry = historyFutureRef.current[0];
     busyRef.current = true;
     try {
       let nextEntry = entry;
@@ -1343,14 +1377,14 @@ export function useScriptDialogueEditor({
     } finally {
       busyRef.current = false;
     }
-  }, [applySpeakerSideHistory, fields, historyFuture, libraryId, queryClient, refresh, rows, supabase, syncSource]);
+  }, [applySpeakerSideHistory, fields, libraryId, queryClient, refresh, rows, setHistoryFuture, setHistoryPast, supabase, syncSource]);
 
   const queuedInsertAfterBlock = useCallback(
     (
       blockId: string | null,
       speaker: string,
       draft?: { action: string; dialogue: string },
-      options?: { sourceBlockId?: string },
+      options?: { sourceBlockId?: string; afterRowId?: string; afterText?: string; beforeText?: string },
     ) => enqueueCommand(
       () => insertAfterBlock(blockId, speaker, draft, options),
     ),

@@ -8,7 +8,7 @@ export function createTemplateSnapshot(
     ...content,
     name,
     source: null,
-    characters: content.characters.map(({ reference: _reference, ...character }) => character),
+    characters: content.characters.map(({ reference: _reference, scriptCharacterId: _scriptCharacterId, ...character }) => character),
     shots: content.shots.map(({ artwork: _artwork, backdrop: _backdrop, ...shot }) => ({
       ...shot,
       sourceRowId: null,

@@ -3,7 +3,10 @@
 import React from 'react';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { StoryboardRow } from '@/lib/storyboard-system/storyboardService';
-import { ScriptStoryboardView } from './ScriptStoryboardView';
+import {
+  mergeSharedCharactersIntoStoryboard,
+  ScriptStoryboardView,
+} from './ScriptStoryboardView';
 
 const saveBlob = jest.fn(async (_blob: Blob, _filename: string, _mimeType?: string) => undefined);
 jest.mock('@/lib/desktopRuntime', () => ({
@@ -71,6 +74,73 @@ function response(body: unknown, status = 200) {
 
 describe('ScriptStoryboardView', () => {
   let fetchMock: jest.Mock;
+
+  it('merges shared Script cast without replacing Storyboard references', () => {
+    const merged = mergeSharedCharactersIntoStoryboard(board.content, [
+      { id: 'shared-lin', name: 'Lin', appearance: 'Updated blue coat' },
+      { id: 'sol', name: 'Sol', appearance: 'Yellow hat' },
+    ]);
+
+    expect(merged.characters).toEqual([
+      { id: 'lin', name: 'Lin', appearance: 'Updated blue coat' },
+      { id: 'mei', name: 'Mei', appearance: 'Red scarf' },
+      { id: 'sol', name: 'Sol', appearance: 'Yellow hat' },
+    ]);
+  });
+
+  it('links an already generated Script portrait without changing shot character identities', () => {
+    const profiles = [{
+      id: '66666666-6666-4666-8666-666666666666', name: 'Lin', appearance: 'Blue coat',
+      portraitUrl: '/api/script-character-profiles/66666666-6666-4666-8666-666666666666/portrait?assetId=portrait',
+    }];
+    const merged = mergeSharedCharactersIntoStoryboard(board.content, profiles);
+
+    expect(merged.characters[0]).toMatchObject({ id: 'lin', scriptCharacterId: profiles[0].id });
+    expect(merged.shots[0].visibleCharacterIds).toEqual(['lin', 'mei']);
+    expect(mergeSharedCharactersIntoStoryboard(merged, profiles)).toBe(merged);
+  });
+
+  it('preserves a Storyboard-specific reference when linking a shared Script character', () => {
+    const reference = { path: '/private/lin-custom.png', mimeType: 'image/png' as const };
+    const merged = mergeSharedCharactersIntoStoryboard({
+      ...board.content,
+      characters: [{ ...board.content.characters[0], reference }],
+    }, [{
+      id: '66666666-6666-4666-8666-666666666666', name: 'Lin', appearance: 'Blue coat',
+      portraitUrl: '/api/script-character-profiles/66666666-6666-4666-8666-666666666666/portrait',
+    }]);
+
+    expect(merged.characters[0].reference).toBe(reference);
+  });
+
+  it('includes previously generated characters absent from the original Storyboard cast', () => {
+    const merged = mergeSharedCharactersIntoStoryboard(board.content, [{
+      id: '66666666-6666-4666-8666-666666666666', name: 'Sol', appearance: 'Yellow hat',
+      portraitUrl: '/api/script-character-profiles/66666666-6666-4666-8666-666666666666/portrait',
+    }]);
+
+    expect(merged.characters[2]).toMatchObject({
+      name: 'Sol', scriptCharacterId: '66666666-6666-4666-8666-666666666666',
+    });
+  });
+
+  it('reuses the existing portrait in character position controls and on stage without regeneration', async () => {
+    render(<ScriptStoryboardView storyboard={board} userId={board.created_by} characterProfiles={[{
+      id: '66666666-6666-4666-8666-666666666666', name: 'Lin', appearance: 'Blue coat',
+      portraitUrl: '/api/script-character-profiles/66666666-6666-4666-8666-666666666666/portrait?assetId=portrait',
+    }]} />);
+
+    const panel = screen.getByRole('complementary', { name: 'Shot properties' });
+    const preview = await within(panel).findByAltText('Lin stage portrait');
+    expect(preview.getAttribute('src')).toBe('/api/script-character-profiles/66666666-6666-4666-8666-666666666666/portrait');
+    const stage = screen.getByRole('region', { name: 'Storyboard stage' });
+    expect(within(stage).getByAltText('Lin').getAttribute('src')).toBe(preview.getAttribute('src'));
+    fireEvent.click(within(panel).getByLabelText('Show Lin on stage'));
+    expect(within(stage).queryByAltText('Lin')).toBeNull();
+    fireEvent.click(within(panel).getByLabelText('Show Lin on stage'));
+    expect(within(stage).getByAltText('Lin')).toBeTruthy();
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/generate'))).toHaveLength(0);
+  });
 
   beforeEach(() => {
     window.localStorage.clear();

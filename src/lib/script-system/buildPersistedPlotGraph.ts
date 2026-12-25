@@ -1,23 +1,24 @@
 import type { FlowGraph } from './buildScriptFlowGraph';
 import { parseStoryPlotPlan } from '@/lib/story-plot/schema';
 import { validateStoryPlotPlan } from '@/lib/story-plot/validator';
+import { reconcileScriptFlowGraph } from './reconcileScriptFlowGraph';
 
 export function buildPersistedPlotGraph(
   value: unknown,
-  rowCount: number
+  rowCount: number,
+  flowRows?: Array<Record<string, string>>,
 ): FlowGraph | undefined {
   try {
     const parsed = parseStoryPlotPlan(value);
     const storyNodeIds = parsed.version === 2
       ? parsed.storyNodeOrder
       : parsed.nodes.flatMap((node) => node.storyNodeIds);
-    if (storyNodeIds.length !== rowCount) return undefined;
     const plan = validateStoryPlotPlan(parsed, storyNodeIds, { allowUnreachable: true });
     const rowIndexByStoryNodeId = new Map(
       storyNodeIds.map((storyNodeId, rowIndex) => [storyNodeId, rowIndex])
     );
 
-    return coalesceLegacyPlotFragments({
+    const graph: FlowGraph = {
       nodes: plan.nodes.map((node) => {
         const rowIndexes = node.storyNodeIds.map((storyNodeId) => (
           rowIndexByStoryNodeId.get(storyNodeId)!
@@ -38,7 +39,30 @@ export function buildPersistedPlotGraph(
         optionText: edge.optionText,
         optionIndex: edge.optionIndex,
       }),
-    });
+    };
+    if (flowRows && flowRows.length === rowCount) {
+      const knownIds = new Set(storyNodeIds);
+      const matchedIds = new Set<string>();
+      let hasDuplicateLabels = false;
+      const rows = flowRows.map((row, index) => {
+        const label = String(row.Label ?? row['Story jump node'] ?? row.label ?? '').trim();
+        if (!knownIds.has(label)) return { id: `inserted:${index}` };
+        if (matchedIds.has(label)) hasDuplicateLabels = true;
+        matchedIds.add(label);
+        return { id: label };
+      });
+      if (!hasDuplicateLabels && matchedIds.size > 0 && (
+        matchedIds.size === storyNodeIds.length || matchedIds.size === rowCount
+      )) {
+        return coalesceLegacyPlotFragments(reconcileScriptFlowGraph({
+          graph,
+          previousRows: storyNodeIds.map(id => ({ id })),
+          rows,
+        }));
+      }
+    }
+    if (storyNodeIds.length !== rowCount) return undefined;
+    return coalesceLegacyPlotFragments(graph);
   } catch {
     return undefined;
   }

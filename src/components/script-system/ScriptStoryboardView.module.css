@@ -189,15 +189,16 @@
 
 .stageCameraLayer {
   inset: -7%;
+  background: linear-gradient(155deg, #383147, #263c56 58%, #101a29);
 }
 
-.stageFrame {
+.stageArtwork {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   border: 0;
-  opacity: .68;
+  object-fit: cover;
   pointer-events: none;
 }
 
@@ -235,12 +236,12 @@
 .castOnStage {
   position: absolute;
   z-index: 2;
-  right: 5%;
-  bottom: 21%;
-  left: 5%;
+  right: 14px;
+  bottom: calc(100% + 8px);
+  left: 14px;
   display: flex;
   align-items: flex-end;
-  justify-content: space-evenly;
+  justify-content: space-between;
   pointer-events: none;
 }
 
@@ -522,6 +523,41 @@
   line-height: 1.45;
 }
 
+.propertySection input[type='file'] {
+  overflow: hidden;
+  padding: 0;
+  background: #f8fafc;
+  color: var(--script-muted);
+  cursor: pointer;
+}
+
+.propertySection input[type='file']::file-selector-button {
+  min-height: 33px;
+  margin: 0 9px 0 0;
+  border: 0;
+  border-right: 1px solid #cbd5e1;
+  border-radius: 5px 0 0 5px;
+  padding: 8px 10px;
+  background: #e0f2fe;
+  color: #075985;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.propertySection input[type='file']:not(:disabled):hover::file-selector-button {
+  background: #bae6fd;
+}
+
+.propertySection input[type='file']:disabled,
+.propertySection input[type='file']:disabled::file-selector-button {
+  cursor: not-allowed;
+}
+
+.propertySection input[type='file']:disabled {
+  opacity: .55;
+}
+
 .inlineFields {
   display: grid;
   grid-template-columns: 1fr 1.4fr;
@@ -584,6 +620,14 @@
 .castPositions > div > span {
   color: var(--script-muted);
   font-size: 9px;
+}
+
+.castPortrait {
+  width: 32px;
+  height: 40px;
+  flex-shrink: 0;
+  object-fit: contain;
+  image-rendering: pixelated;
 }
 
 .castPositions button,
@@ -760,7 +804,41 @@
   gap: 7px;
 }
 
+.placeholderStage {
+  border-color: var(--script-line);
+  background: var(--script-line);
+  box-shadow: none;
+}
+
+.placeholderShots {
+  display: flex;
+  gap: 8px;
+}
+
+.placeholderShots span {
+  width: 118px;
+  height: 68px;
+  border-radius: 7px;
+  background: var(--script-line);
+}
+
+.placeholderFields {
+  display: grid;
+  gap: 18px;
+  padding: 16px;
+}
+
+.placeholderFields span {
+  height: 32px;
+  border-radius: 7px;
+  background: var(--script-line);
+}
+
 @media (max-width: 900px) {
+  .placeholderLayout > .properties {
+    display: none;
+  }
+
   .layout {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -792,7 +870,7 @@
   }
 
   .stage {
-    min-height: 230px;
+    min-height: 320px;
   }
 
   .dialogueOverlay {

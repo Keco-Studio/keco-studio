@@ -25,6 +25,9 @@ type Fixture = {
   libraryName: string;
   firstAssetId: string;
   contentFieldId: string;
+  olderStoryboardId: string;
+  newestStoryboardId: string;
+  standaloneStoryboardId: string;
 };
 
 async function loginAs(page: Page, user: TemporaryUser) {
@@ -48,6 +51,13 @@ async function seedSavedScript(
   }).select('id').single();
   if (documentError || !document) throw documentError ?? new Error('Could not seed source document');
 
+  const membership = await admin.from('script_workspace_documents').insert({
+    project_id: input.projectId,
+    document_id: document.id,
+    imported_by: input.ownerId,
+  });
+  if (membership.error) throw membership.error;
+
   const libraryName = `Saved Script ${crypto.randomUUID().slice(0, 6)}`;
   const { data: library, error: libraryError } = await admin.from('libraries').insert({
     project_id: input.projectId,
@@ -59,7 +69,7 @@ async function seedSavedScript(
   }).select('id').single();
   if (libraryError || !library) throw libraryError ?? new Error('Could not seed Script');
 
-  const labels = ['Label', 'Name', 'Content', 'Option0', 'Option0_Next'] as const;
+  const labels = ['Label', 'Type', 'Name', 'Content', 'Option0', 'Option0_Next'] as const;
   const { data: fields, error: fieldsError } = await admin.from('library_field_definitions').insert(
     labels.map((label, orderIndex) => ({
       library_id: library.id,
@@ -86,13 +96,15 @@ async function seedSavedScript(
   const assetId = (index: number) => assets.find((asset) => asset.row_index === index)!.id as string;
   const { error: valuesError } = await admin.from('library_asset_values').insert([
     { asset_id: assetId(0), field_id: fieldId(0), value_json: 'Opening' },
-    { asset_id: assetId(0), field_id: fieldId(1), value_json: 'Guide' },
-    { asset_id: assetId(0), field_id: fieldId(2), value_json: 'Welcome to the city.' },
-    { asset_id: assetId(0), field_id: fieldId(3), value_json: 'Continue' },
-    { asset_id: assetId(0), field_id: fieldId(4), value_json: 'Ending' },
+    { asset_id: assetId(0), field_id: fieldId(1), value_json: '0' },
+    { asset_id: assetId(0), field_id: fieldId(2), value_json: 'Guide' },
+    { asset_id: assetId(0), field_id: fieldId(3), value_json: 'Welcome to the city.' },
+    { asset_id: assetId(0), field_id: fieldId(4), value_json: 'Continue' },
+    { asset_id: assetId(0), field_id: fieldId(5), value_json: 'Jump Ending' },
     { asset_id: assetId(1), field_id: fieldId(0), value_json: 'Ending' },
-    { asset_id: assetId(1), field_id: fieldId(1), value_json: 'Hero' },
-    { asset_id: assetId(1), field_id: fieldId(2), value_json: 'I am ready.' },
+    { asset_id: assetId(1), field_id: fieldId(1), value_json: '0' },
+    { asset_id: assetId(1), field_id: fieldId(2), value_json: 'Hero' },
+    { asset_id: assetId(1), field_id: fieldId(3), value_json: 'I am ready.' },
   ]);
   if (valuesError) throw valuesError;
 
@@ -100,11 +112,58 @@ async function seedSavedScript(
     libraryId: library.id as string,
     libraryName,
     firstAssetId: assetId(0),
-    contentFieldId: fieldId(2),
+    contentFieldId: fieldId(3),
   };
 }
 
-test.describe('independent Storyboard workspace', () => {
+function linkedContent(name: string, libraryId: string, firstAssetId: string) {
+  return {
+    version: 1 as const,
+    name,
+    directorNotes: '',
+    dialogue: [
+      { sourceRowId: firstAssetId, speaker: 'Guide', text: 'Welcome to the city.' },
+    ],
+    characters: [
+      { id: 'guide', name: 'Guide', appearance: 'Blue coat' },
+      { id: 'hero', name: 'Hero', appearance: 'Red scarf' },
+    ],
+    shots: [
+      {
+        id: 'shot-opening',
+        sourceRowId: firstAssetId,
+        scene: 'Opening square',
+        speaker: 'Guide',
+        dialogue: 'Welcome to the city.',
+        durationSeconds: 3,
+        cameraMovement: 'static' as const,
+        effects: [],
+        visibleCharacterIds: ['guide'],
+        branches: [{ choiceText: 'Continue', targetShotId: 'shot-ending' }],
+      },
+      {
+        id: 'shot-ending',
+        sourceRowId: null,
+        scene: 'City gate',
+        speaker: 'Hero',
+        dialogue: 'I am ready.',
+        durationSeconds: 3,
+        cameraMovement: 'static' as const,
+        effects: [],
+        visibleCharacterIds: ['hero'],
+        branches: [],
+      },
+    ],
+    source: {
+      libraryId,
+      dialogueVersion: 'e2e-dialogue-v1',
+      flowVersion: 'e2e-flow-v1',
+      fingerprint: 'e2e-storyboard-fingerprint',
+    },
+  };
+}
+
+test.describe('Storyboard inside the unified Script workspace', () => {
   test.describe.configure({ mode: 'serial', timeout: 180_000 });
   test.skip(!hasE2EAdmin, 'Requires a real local Supabase service-role environment');
 
@@ -123,7 +182,66 @@ test.describe('independent Storyboard workspace', () => {
       folderId: folder.id,
       ownerId: owner.id,
     });
-    fixture = { owner, projectId, folderId: folder.id, ...script };
+
+    const olderName = `${script.libraryName} older board`;
+    const newestName = `${script.libraryName} newest board`;
+    const older = await admin.from('storyboards').insert({
+      project_id: projectId,
+      folder_id: folder.id,
+      name: olderName,
+      source_script_library_id: script.libraryId,
+      source_version: 'e2e-flow-v1',
+      source_fingerprint: 'e2e-storyboard-fingerprint',
+      content: linkedContent(olderName, script.libraryId, script.firstAssetId),
+      created_by: owner.id,
+      updated_at: new Date(Date.now() - 60_000).toISOString(),
+    }).select('id').single();
+    if (older.error || !older.data) throw older.error ?? new Error('Could not seed older board');
+    const newest = await admin.from('storyboards').insert({
+      project_id: projectId,
+      folder_id: folder.id,
+      name: newestName,
+      source_script_library_id: script.libraryId,
+      source_version: 'e2e-flow-v1',
+      source_fingerprint: 'e2e-storyboard-fingerprint',
+      content: linkedContent(newestName, script.libraryId, script.firstAssetId),
+      created_by: owner.id,
+      updated_at: new Date().toISOString(),
+    }).select('id').single();
+    if (newest.error || !newest.data) throw newest.error ?? new Error('Could not seed newest board');
+
+    const standaloneName = 'Unlinked legacy Storyboard';
+    const standalone = await admin.from('storyboards').insert({
+      project_id: projectId,
+      folder_id: folder.id,
+      name: standaloneName,
+      source_script_library_id: null,
+      source_version: null,
+      source_fingerprint: null,
+      content: {
+        version: 1,
+        name: standaloneName,
+        directorNotes: '',
+        dialogue: [],
+        characters: [],
+        shots: [],
+        source: null,
+      },
+      created_by: owner.id,
+    }).select('id').single();
+    if (standalone.error || !standalone.data) {
+      throw standalone.error ?? new Error('Could not seed unlinked board');
+    }
+
+    fixture = {
+      owner,
+      projectId,
+      folderId: folder.id,
+      ...script,
+      olderStoryboardId: older.data.id as string,
+      newestStoryboardId: newest.data.id as string,
+      standaloneStoryboardId: standalone.data.id as string,
+    };
   });
 
   test.afterAll(async () => {
@@ -132,54 +250,113 @@ test.describe('independent Storyboard workspace', () => {
     await deleteTemporaryUser(admin, fixture.owner).catch(() => undefined);
   });
 
-  test('creates, imports, edits, previews, updates, reloads, and exports a Storyboard', async ({ page }) => {
+  test('redirects a linked legacy URL and selects the newest duplicate without deleting history', async ({ page }) => {
+    await page.route('**/api/script-plot-titles', (route) => route.fulfill({ json: { titles: {} } }));
     await loginAs(page, fixture.owner);
-    await page.goto(`/storyboard-system/${fixture.projectId}`, { waitUntil: 'domcontentloaded' });
+    await page.goto(
+      `/storyboard-system/${fixture.projectId}/${fixture.olderStoryboardId}`,
+      { waitUntil: 'domcontentloaded' },
+    );
 
-    await page.getByLabel('Saved Script', { exact: true }).selectOption({ label: fixture.libraryName });
+    await page.waitForURL(
+      `/script-system/${fixture.projectId}/script/${fixture.libraryId}?view=board`,
+      { timeout: 45_000 },
+    );
+    await expect(page.getByRole('heading', {
+      name: `${fixture.libraryName} newest board`,
+    })).toBeVisible();
+
+    const duplicates = await admin.from('storyboards').select('id', { count: 'exact' })
+      .eq('project_id', fixture.projectId)
+      .eq('source_script_library_id', fixture.libraryId);
+    expect(duplicates.error).toBeNull();
+    expect(duplicates.count).toBe(2);
+    expect(duplicates.data?.map((row) => row.id)).toEqual(expect.arrayContaining([
+      fixture.olderStoryboardId,
+      fixture.newestStoryboardId,
+    ]));
+  });
+
+  test('keeps Script edits out of Storyboard until an explicit confirmed update', async ({ page }) => {
+    await page.route('**/api/script-plot-titles', (route) => route.fulfill({ json: { titles: {} } }));
+    await loginAs(page, fixture.owner);
+    await page.goto(
+      `/script-system/${fixture.projectId}/script/${fixture.libraryId}?view=board`,
+      { waitUntil: 'domcontentloaded' },
+    );
     await expect(page.getByText('Welcome to the city.')).toBeVisible();
-    await page.getByRole('button', { name: 'Import Script' }).click();
-    await expect(page.getByRole('heading', { name: fixture.libraryName })).toBeVisible();
-    await expect(page.getByRole('tab')).toHaveCount(3);
-    await expect(page.getByText('Welcome to the city.')).toBeVisible();
 
-    await page.getByRole('tab', { name: 'Shot Script' }).click();
-    await page.getByRole('textbox', { name: 'Scene', exact: true }).fill('Rainy station');
-    await expect(page.getByText('Saved', { exact: true })).toBeVisible({ timeout: 15_000 });
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    await page.getByRole('tab', { name: 'Shot Script' }).click();
-    await expect(page.getByRole('textbox', { name: 'Scene', exact: true })).toHaveValue('Rainy station');
-
-    await page.getByRole('button', { name: 'Full preview' }).click();
-    await expect(page.getByRole('alertdialog', { name: 'Character artwork needed' })).toBeVisible();
-    await page.getByRole('button', { name: 'Continue anyway' }).click();
-    const player = page.frameLocator('iframe[title="Playable Storyboard"]');
-    await expect(player.getByText('Welcome to the city.')).toBeVisible();
-    await expect(player.getByRole('button', { name: 'Continue' })).toBeVisible({ timeout: 10_000 });
-    await player.getByRole('button', { name: 'Continue' }).click();
-    await expect(player.getByText('I am ready.')).toBeVisible();
-    await page.getByRole('button', { name: 'Close preview' }).click();
-
-    const { error: updateError } = await admin.from('library_asset_values')
+    const update = await admin.from('library_asset_values')
       .update({ value_json: 'Welcome back to the city.' })
       .eq('asset_id', fixture.firstAssetId)
       .eq('field_id', fixture.contentFieldId);
-    if (updateError) throw updateError;
+    if (update.error) throw update.error;
 
-    await page.getByRole('button', { name: 'Choose Script source' }).click();
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await expect(page.getByText('Welcome to the city.')).toBeVisible();
+    await expect(page.getByText('Welcome back to the city.')).toHaveCount(0);
+
     await page.getByRole('button', { name: 'Update from Script' }).click();
-    await page.getByRole('button', { name: 'Cancel' }).click();
-    await page.getByRole('tab', { name: 'Dialogue' }).click();
+    const confirmation = page.getByRole('dialog', { name: 'Confirm Storyboard update' });
+    await expect(confirmation).toBeVisible();
+    await confirmation.getByRole('button', { name: 'Cancel' }).click();
     await expect(page.getByText('Welcome to the city.')).toBeVisible();
 
-    await page.getByRole('button', { name: 'Choose Script source' }).click();
     await page.getByRole('button', { name: 'Update from Script' }).click();
-    await page.getByRole('button', { name: 'Update Storyboard' }).click();
+    await confirmation.getByRole('button', { name: 'Update Storyboard' }).click();
+    await expect(page.getByText('Storyboard updated from the saved Script.')).toBeVisible();
     await expect(page.getByText('Welcome back to the city.')).toBeVisible();
+  });
 
-    const downloadPromise = page.waitForEvent('download');
-    await page.getByRole('button', { name: 'Export HTML' }).click();
-    const download = await downloadPromise;
-    expect(download.suggestedFilename()).toBe(`${fixture.libraryName}.html`);
+  test('reports an autosave conflict and restores the browser recovery draft after reload', async ({ page }) => {
+    await page.route('**/api/script-plot-titles', (route) => route.fulfill({ json: { titles: {} } }));
+    await loginAs(page, fixture.owner);
+    await page.goto(
+      `/script-system/${fixture.projectId}/script/${fixture.libraryId}?view=board`,
+      { waitUntil: 'domcontentloaded' },
+    );
+    const scene = page.getByRole('complementary', { name: 'Shot properties' })
+      .getByLabel('Scene / backdrop');
+    await expect(scene).toBeVisible();
+
+    const currentResponse = await page.request.get(`/api/storyboards/${fixture.newestStoryboardId}`);
+    expect(currentResponse.status()).toBe(200);
+    const current = (await currentResponse.json()).storyboard;
+    const externalResponse = await page.request.patch(`/api/storyboards/${fixture.newestStoryboardId}`, {
+      data: {
+        revision: current.revision,
+        content: { ...current.content, directorNotes: 'Saved by another browser.' },
+      },
+    });
+    expect(externalResponse.status()).toBe(200);
+
+    await scene.fill('Local conflict recovery stage');
+    await expect(page.getByText(/changed elsewhere.*recovery draft is preserved/i)).toBeVisible({
+      timeout: 15_000,
+    });
+
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    const recovery = page.getByRole('alert').filter({
+      hasText: 'A newer browser recovery draft is available.',
+    });
+    await expect(recovery).toBeVisible();
+    await recovery.getByRole('button', { name: 'Restore draft' }).click();
+    await expect(page.getByRole('complementary', { name: 'Shot properties' })
+      .getByLabel('Scene / backdrop')).toHaveValue('Local conflict recovery stage');
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible({ timeout: 15_000 });
+  });
+
+  test('shows recovery guidance when a legacy Storyboard no longer has a source Script', async ({ page }) => {
+    await loginAs(page, fixture.owner);
+    await page.goto(
+      `/storyboard-system/${fixture.projectId}/${fixture.standaloneStoryboardId}`,
+      { waitUntil: 'domcontentloaded' },
+    );
+
+    await expect(page.getByRole('heading', { name: 'Storyboard needs its source Script' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Open Script workspace' })).toHaveAttribute(
+      'href',
+      `/script-system/${fixture.projectId}`,
+    );
   });
 });

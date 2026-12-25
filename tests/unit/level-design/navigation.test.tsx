@@ -53,9 +53,8 @@ describe('Level Design product navigation', () => {
 
     expect(labels).toEqual([
       'Simulator',
-      'Script',
+      'Story',
       'Level Design',
-      'Storyboard',
       'Map',
       'GDD',
       'System Designer',

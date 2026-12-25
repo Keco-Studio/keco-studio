@@ -101,6 +101,8 @@ describe('scriptWorkspaceCreationService', () => {
     expect(resolveStoryForImport).toHaveBeenCalledWith(sourceText, expect.objectContaining({
       scriptTextSyntax: true,
       enableAiPlotPlanning: false,
+      creativeExpansion: mode === 'agent',
+      trustedScriptSyntax: false,
     }));
     expect(importStoryDocument).toHaveBeenCalledTimes(1);
     expect(importStoryDocument).toHaveBeenCalledWith(client, expect.objectContaining({
@@ -128,7 +130,7 @@ describe('scriptWorkspaceCreationService', () => {
     expect(result).toEqual({ documentId, libraryId: 'library-1' });
     expect(resolveStoryForImport).toHaveBeenCalledWith(
       expect.stringContaining('Character A: Opening line'),
-      expect.objectContaining({ scriptTextSyntax: true })
+      expect.objectContaining({ scriptTextSyntax: true, trustedScriptSyntax: true })
     );
     expect(resolveStoryForImport).not.toHaveBeenCalledWith(
       expect.stringContaining('Attacker:'),
@@ -197,6 +199,29 @@ describe('scriptWorkspaceCreationService', () => {
       libraryName: 'Empty Scene',
       documentSource: { sourceDocumentId: documentId, exportType: 'script' },
     }));
+  });
+
+  it('reports the invalid generated label and cleans up without persisting a fallback brief', async () => {
+    jest.mocked(resolveStoryForImport).mockResolvedValueOnce({
+      document: story,
+      plotPlan,
+      fallback: true,
+      validationError: 'Branch or merge "Oend" has no story content.',
+    } as never);
+
+    await expect(createScriptWorkspace({
+      supabase: client,
+      userId,
+      projectId,
+      name: 'Incomplete Agent Script',
+      mode: 'agent',
+      prompt: '国外攻打帝国',
+    })).rejects.toThrow('Oend');
+
+    expect(importStoryDocument).not.toHaveBeenCalled();
+    expect(syncConvertedScriptSource).not.toHaveBeenCalled();
+    expect(deleteScriptWorkspaceDocument).toHaveBeenCalledWith(client, { projectId, documentId });
+    expect(deleteDocument).toHaveBeenCalledWith(client, documentId);
   });
 
   it('removes membership and the backing document when conversion fails', async () => {

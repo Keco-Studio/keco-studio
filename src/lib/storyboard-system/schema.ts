@@ -55,6 +55,7 @@ const characterSchema = z.object({
   name: z.string().trim().min(1).max(100),
   appearance: z.string().max(4000),
   reference: assetReferenceSchema.optional(),
+  scriptCharacterId: z.string().uuid().optional(),
 });
 
 const sourceSnapshotSchema = z.object({

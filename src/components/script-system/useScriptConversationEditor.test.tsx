@@ -31,6 +31,7 @@ function dialogueEditor(): DialogueEditorDouble {
     deleteBlock: jest.fn(async () => true),
     reorderBlock: jest.fn(async () => true),
     changeBlockSpeaker: jest.fn(async () => true),
+    changeSpeakerSide: jest.fn(async () => true),
     undo: jest.fn(async () => true),
     redo: jest.fn(async () => true),
     isBusy: false,
@@ -77,6 +78,86 @@ function response(body: unknown, status = 200): Response {
 }
 
 describe('useScriptConversationEditor', () => {
+  it.each([undefined, items[0].id])('keeps sequential tail insertions ordered from a stale render with anchor %s', async (afterItemId) => {
+    const dialogue = dialogueEditor();
+    const persisted = ['Mara（waits）：Hello'];
+    dialogue.insertSourceBlock = jest.fn<DialogueEditorDouble['insertSourceBlock']>(async (input) => {
+      persisted.splice(persisted.indexOf(input.afterText ?? '') + 1, 0, input.text);
+      return true;
+    });
+    dialogue.insertAfterBlock = jest.fn<DialogueEditorDouble['insertAfterBlock']>(async (blockId, speaker, draft, options) => {
+      const anchor = options?.afterText ?? (blockId === items[0].id ? 'Mara（waits）：Hello' : '');
+      persisted.splice(persisted.indexOf(anchor) + 1, 0, `${speaker}：${draft?.dialogue}`);
+      return true;
+    });
+    const { result } = renderHook(() => useScriptConversationEditor({ libraryId: 'script', items, dialogueEditor: dialogue }));
+    const insert = result.current.insert;
+    await act(async () => {
+      expect(await insert({ kind: 'narration', text: 'New narration.', ...(afterItemId ? { afterItemId } : {}) })).toBe(true);
+      expect(await insert({ kind: 'dialogue', speaker: 'Ivo', text: 'Footer reply.' })).toBe(true);
+    });
+    expect(persisted).toEqual(['Mara（waits）：Hello', 'New narration.', 'Ivo：Footer reply.']);
+  });
+
+  it('does not replace the append anchor when inserting in the middle of a conversation', async () => {
+    const dialogue = dialogueEditor();
+    const tail: ScriptConversationItem = {
+      kind: 'narration', id: 'last-note', text: 'Original ending.', rowIds: ['last-note'],
+    };
+    const { result } = renderHook(() => useScriptConversationEditor({ libraryId: 'script', items: [...items, tail], dialogueEditor: dialogue }));
+    const insert = result.current.insert;
+    await act(async () => {
+      expect(await insert({ kind: 'narration', text: 'Middle note.', afterItemId: items[0].id })).toBe(true);
+      expect(await insert({ kind: 'dialogue', speaker: 'Ivo', text: 'Footer reply.' })).toBe(true);
+    });
+    expect(dialogue.insertAfterBlock).toHaveBeenCalledWith('last-note', 'Ivo', { action: '', dialogue: 'Footer reply.' });
+  });
+
+  it('anchors dialogue insertion after a scene instead of appending to the last dialogue', async () => {
+    const dialogue = dialogueEditor();
+    const scene: ScriptConversationItem = { kind: 'scene', id: 'scene', title: 'Harbor', rowIds: ['scene'] };
+    const { result } = renderHook(() => useScriptConversationEditor({
+      libraryId: 'script', items: [scene, ...items], dialogueEditor: dialogue,
+    }));
+    await act(async () => {
+      expect(await result.current.insert({ kind: 'dialogue', speaker: 'Mara', text: 'Rain.', afterItemId: 'scene' })).toBe(true);
+    });
+    expect(dialogue.insertAfterBlock).toHaveBeenCalledWith(null, 'Mara', { action: '', dialogue: 'Rain.' }, {
+      afterRowId: 'scene', afterText: 'Harbor', beforeText: 'waits',
+    });
+  });
+
+  it('does not silently append when an insert anchor disappeared', async () => {
+    const dialogue = dialogueEditor();
+    const { result } = renderHook(() => useScriptConversationEditor({ libraryId: 'script', items, dialogueEditor: dialogue }));
+    await act(async () => {
+      expect(await result.current.insert({ kind: 'dialogue', speaker: 'Mara', text: 'Rain.', afterItemId: 'missing' })).toBe(false);
+    });
+    expect(dialogue.insertAfterBlock).not.toHaveBeenCalled();
+  });
+
+  it('delegates drag reorder and speaker positioning to the existing dialogue editor', async () => {
+    const dialogue = dialogueEditor();
+    const nextItems: ScriptConversationItem[] = [
+      ...items,
+      { kind: 'scene', id: 'scene', title: 'Harbor', rowIds: ['scene'] },
+      { kind: 'narration', id: 'note', text: 'Rain falls.', rowIds: ['note'] },
+    ];
+    const { result } = renderHook(() => useScriptConversationEditor({
+      projectId: 'project', libraryId: 'script', items: nextItems, dialogueEditor: dialogue,
+    }));
+
+    await act(async () => {
+      expect(await result.current.reorder(items[0].id, 'note')).toBe(true);
+      expect(await result.current.changeSpeakerSide('Mara', 'right')).toBe(true);
+    });
+
+    expect(dialogue.reorderBlock).toHaveBeenCalledWith(0, 1);
+    expect(dialogue.changeSpeakerSide).toHaveBeenCalledWith('Mara', 'right');
+    await act(async () => expect(await result.current.reorder(items[0].id, 'scene')).toBe(false));
+    expect(dialogue.reorderBlock).toHaveBeenCalledTimes(1);
+  });
+
   it('removes an inserted split tail when shortening the original fails', async () => {
     const dialogue = dialogueEditor();
     const rollbackSourceInsert = jest.fn(async (_input: Parameters<
@@ -156,6 +237,41 @@ describe('useScriptConversationEditor', () => {
     expect(dialogue.undo).toHaveBeenCalledTimes(1);
     expect(dialogue.redo).toHaveBeenCalledTimes(1);
     expect(dialogue.waitForIdle).toHaveBeenCalledTimes(1);
+  });
+
+  it('inserts both branch options atomically after existing option indexes', async () => {
+    const dialogue = dialogueEditor();
+    const fetchMock = mockFetch()
+      .mockResolvedValueOnce(response({
+        rows: [
+          { id: items[0].id, values: { Label: 'Start', Option0: 'Stay', Option3: 'Wait' } },
+          { id: 'destination', values: { Label: 'Dock' } },
+        ], fingerprint: 'branch-fingerprint', canEdit: true, diagnostics: [],
+      }))
+      .mockResolvedValueOnce(response({ saved: true }));
+    const { result } = renderHook(() => useScriptConversationEditor({
+      projectId: 'project-1', libraryId: 'library-1', items, dialogueEditor: dialogue,
+    }), { wrapper: wrapper(new QueryClient()) });
+
+    await act(async () => {
+      expect(await result.current.insert({
+        kind: 'choice', text: 'Option A', afterItemId: items[0].id,
+        options: [
+          { text: 'Option A', targetLabel: '', commands: '' },
+          { text: 'Leave', targetLabel: 'Dock', commands: '' },
+        ],
+      })).toBe(true);
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
+      expectedFingerprint: 'branch-fingerprint', requestId: expect.any(String),
+      edits: [
+        { type: 'option', rowId: items[0].id, optionIndex: 4, text: 'Option A', commands: '', target: { kind: 'end' } },
+        { type: 'option', rowId: items[0].id, optionIndex: 5, text: 'Leave', commands: '', target: { kind: 'row', rowId: 'destination' } },
+      ],
+    });
+    expect(dialogue.refreshAfterFlow).toHaveBeenCalledTimes(1);
   });
 
   it('flushes dialogue then posts one choice edit against the latest fingerprint', async () => {

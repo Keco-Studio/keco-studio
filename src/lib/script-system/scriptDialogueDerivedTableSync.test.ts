@@ -36,6 +36,64 @@ const rows = [
 ];
 
 describe('planDerivedDialogueCommand', () => {
+  it('matches a source cue against a mirrored table that folded it into speech content', () => {
+    const imported = [row('speech', '2', 'Lu', 'whispers\noriginal line', 1)];
+    expect(buildDerivedDialogueTableOperation('table', imported, fields, {
+      type: 'edit', role: 'action', blockId: 'origin-row',
+      previousText: 'whispers', previousDialogue: 'original line',
+      nextText: 'smiles', speaker: 'Lu', dialogue: 'original line',
+    })).toMatchObject({
+      type: 'edit', actionRowId: null, speechRowId: 'speech',
+      action: 'smiles', dialogue: 'original line',
+    });
+  });
+
+  it('does not guess between mirrored rows with identical folded expressions', () => {
+    const imported = [
+      row('speech-a', '2', 'Lu', 'whispers\noriginal line', 1),
+      row('speech-b', '2', 'Lu', 'whispers\noriginal line', 2),
+    ];
+    expect(buildDerivedDialogueTableOperation('table', imported, fields, {
+      type: 'edit', role: 'action', blockId: 'origin-row',
+      previousText: 'whispers', previousDialogue: 'original line',
+      nextText: 'smiles', speaker: 'Lu', dialogue: 'original line',
+    })).toBeNull();
+  });
+
+  it('edits only the row-identified dialogue when the same speaker repeats identical lines', () => {
+    const repeated = [
+      row('speech-a', '1', 'Lin', 'Hello', 1),
+      row('speech-b', '1', 'Lin', 'Hello', 2),
+    ];
+    expect(buildDerivedDialogueTableOperation('script', repeated, fields, {
+      type: 'edit', role: 'action', blockId: 'speech-b',
+      previousText: '', previousDialogue: 'Hello', nextText: 'smiles', speaker: 'Lin', dialogue: 'Hello again',
+    })).toMatchObject({
+      type: 'edit', actionRowId: null, speechRowId: 'speech-b',
+      speaker: 'Lin', action: 'smiles', dialogue: 'Hello again',
+    });
+  });
+
+  it('edits only the row-identified narration when environment text repeats', () => {
+    const repeated = [
+      row('rain-a', '3', 'Narrator', 'Rain falls.', 1),
+      row('rain-b', '3', 'Narrator', 'Rain falls.', 2),
+    ];
+    expect(buildDerivedDialogueTableOperation('script', repeated, fields, {
+      type: 'edit', role: 'narration', blockId: 'rain-b', previousText: 'Rain falls.', nextText: 'Rain stops.',
+    })).toMatchObject({ type: 'edit', speechRowId: 'rain-b', dialogue: 'Rain stops.' });
+    expect(buildDerivedDialogueTableOperation('script', repeated, fields, {
+      type: 'edit', role: 'narration', blockId: 'unmapped-source-anchor', previousText: 'Rain falls.', nextText: 'Rain stops.',
+    })).toBeNull();
+  });
+
+  it('retains unique text matching for sibling Tables with different physical row IDs', () => {
+    expect(buildDerivedDialogueTableOperation('table-id', rows, fields, {
+      type: 'edit', role: 'action', blockId: 'origin-script-row',
+      previousText: 'whispers', previousDialogue: 'original line', nextText: 'smiles', speaker: 'Lu', dialogue: 'new line',
+    })).toMatchObject({ type: 'edit', actionRowId: 'action', speechRowId: 'speech', dialogue: 'new line' });
+  });
+
   it('matches an edit using the complete old dialogue block', () => {
     const plan = planDerivedDialogueCommand(rows, fields, {
       type: 'edit',

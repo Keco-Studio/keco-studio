@@ -1,11 +1,13 @@
 import { z } from 'zod';
 import { NextRequest, NextResponse } from 'next/server';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { withAuth } from '@/lib/auth/route-auth';
 import { renderStoryboardHtml } from '@/lib/storyboard-system/exportHtml';
 import {
   getStoryboard,
   StoryboardNotFoundError,
   StoryboardPermissionError,
+  type StoryboardRow,
 } from '@/lib/storyboard-system/storyboardService';
 
 type Context = { params: Promise<{ storyboardId: string }> };
@@ -22,6 +24,36 @@ function contentDisposition(name: string) {
   const encoded = encodeURIComponent(`${safe}.html`).replace(/[!'()*]/g, (character) =>
     `%${character.charCodeAt(0).toString(16).toUpperCase()}`);
   return `attachment; filename="${fallback}.html"; filename*=UTF-8''${encoded}`;
+}
+
+async function sharedCharacterPortrait(
+  supabase: SupabaseClient,
+  storyboard: StoryboardRow,
+  scriptCharacterId: string,
+): Promise<{ bytes: Uint8Array; mimeType: string } | null> {
+  const profileQuery = supabase.from('script_character_profiles')
+    .select('portrait_asset_id')
+    .eq('id', scriptCharacterId)
+    .eq('project_id', storyboard.project_id);
+  const libraryId = storyboard.source_script_library_id ?? storyboard.content.source?.libraryId;
+  if (libraryId) profileQuery.eq('script_library_id', libraryId);
+  const { data: profile, error: profileError } = await profileQuery.maybeSingle();
+  if (profileError) throw profileError;
+  if (!profile?.portrait_asset_id) return null;
+  const { data: asset, error: assetError } = await supabase.from('project_game_assets')
+    .select('storage_bucket,storage_path,mime_type')
+    .eq('id', profile.portrait_asset_id)
+    .eq('project_id', storyboard.project_id)
+    .eq('category', 'character')
+    .maybeSingle();
+  if (assetError) throw assetError;
+  if (!asset || asset.storage_bucket !== 'project-assets'
+    || !['image/png', 'image/jpeg', 'image/webp'].includes(asset.mime_type)
+    || asset.storage_path?.includes('..')
+    || asset.storage_path?.split('/')[1] !== storyboard.project_id) return null;
+  const { data, error } = await supabase.storage.from('project-assets').download(asset.storage_path);
+  if (error || !data) throw error ?? new Error('The shared character portrait is unavailable');
+  return { bytes: new Uint8Array(await data.arrayBuffer()), mimeType: asset.mime_type };
 }
 
 export const GET = withAuth(async function GET(
@@ -50,6 +82,15 @@ export const GET = withAuth(async function GET(
     const characterId = characterIdResult.data;
     if (characterId) {
       const character = storyboard.content.characters.find((item) => item.id === characterId);
+      if (character?.scriptCharacterId && !character.reference) {
+        const portrait = await sharedCharacterPortrait(supabase, storyboard, character.scriptCharacterId);
+        if (!portrait) {
+          return NextResponse.json({ error: 'Character reference not found' }, { status: 404 });
+        }
+        return new NextResponse(new Uint8Array(portrait.bytes), {
+          headers: { 'content-type': portrait.mimeType, 'cache-control': 'private, no-store' },
+        });
+      }
       if (!character?.reference) {
         return NextResponse.json({ error: 'Character reference not found' }, { status: 404 });
       }
@@ -105,8 +146,16 @@ export const GET = withAuth(async function GET(
       shots: [{ ...selectedShot, branches: [] }],
     } : storyboard.content;
     const references = new Map<string, string>();
+    const characterDataUrls = new Map<string, string>();
     for (const character of content.characters) {
       if (character.reference) references.set(character.reference.path, character.reference.mimeType);
+      else if (character.scriptCharacterId) {
+        const portrait = await sharedCharacterPortrait(supabase, storyboard, character.scriptCharacterId);
+        if (!portrait) {
+          return NextResponse.json({ error: 'A shared character portrait is unavailable' }, { status: 502 });
+        }
+        characterDataUrls.set(character.id, `data:${portrait.mimeType};base64,${Buffer.from(portrait.bytes).toString('base64')}`);
+      }
     }
     for (const shot of content.shots) {
       if (shot.artwork) references.set(shot.artwork.path, shot.artwork.mimeType);
@@ -127,7 +176,7 @@ export const GET = withAuth(async function GET(
       assetDataUrls.set(path, `data:${mimeType};base64,${bytes.toString('base64')}`);
     }
 
-    const html = renderStoryboardHtml(content, { assetDataUrls });
+    const html = renderStoryboardHtml(content, { assetDataUrls, characterDataUrls });
     return new NextResponse(html, {
       headers: {
         'content-type': 'text/html; charset=utf-8',

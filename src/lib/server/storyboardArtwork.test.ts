@@ -102,4 +102,30 @@ describe('Storyboard artwork providers', () => {
       }),
     });
   });
+
+  it.each([
+    { status: 503, payload: { message: 'name resolution failed' }, code: 'IMAGE_SERVICE_UNAVAILABLE', expectedStatus: 503, message: /start or deploy.*pixellab-character/i },
+    { status: 502, payload: { code: 'pixellab_not_configured' }, code: 'IMAGE_PROVIDER_NOT_CONFIGURED', expectedStatus: 503, message: /PixelLab API token/ },
+    { status: 502, payload: { code: 'pixellab_quota_exceeded' }, code: 'IMAGE_PROVIDER_QUOTA_EXCEEDED', expectedStatus: 402, message: /credits/i },
+    { status: 502, payload: { code: 'pixellab_rate_limited' }, code: 'IMAGE_PROVIDER_RATE_LIMITED', expectedStatus: 429, message: /wait/i },
+    { status: 403, payload: { code: 'authorization_failed' }, code: 'IMAGE_GENERATION_FORBIDDEN', expectedStatus: 403, message: /not authorized/i },
+    { status: 502, payload: { code: 'pixellab_upstream', error: 'secret upstream detail' }, code: 'IMAGE_GENERATION_FAILED', expectedStatus: 502, message: /retry/i },
+  ])('maps image function errors to actionable safe errors for $code', async ({ status, payload, code, expectedStatus, message }) => {
+    invoke.mockResolvedValue({ data: null, error: { context: new Response(JSON.stringify(payload), { status }) } });
+    await expect(generateCharacterReference(content, 'lin', {
+      projectId: 'project-1', actorUserId: 'user-1',
+    }, new AbortController().signal)).rejects.toMatchObject({
+      code, status: expectedStatus, message: expect.stringMatching(message),
+    });
+  });
+
+  it('identifies an unreachable image function without exposing transport details', async () => {
+    invoke.mockResolvedValue({ data: null, error: { name: 'FunctionsFetchError', message: 'secret upstream detail' } });
+    await expect(generateCharacterReference(content, 'lin', {
+      projectId: 'project-1', actorUserId: 'user-1',
+    }, new AbortController().signal)).rejects.toMatchObject({
+      code: 'IMAGE_SERVICE_UNAVAILABLE', status: 503,
+      message: expect.stringMatching(/start or deploy.*pixellab-character/i),
+    });
+  });
 });

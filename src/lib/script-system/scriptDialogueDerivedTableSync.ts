@@ -220,6 +220,9 @@ export function planDerivedDialogueCommand(
   command: ScriptDialogueDocumentCommand,
 ): DerivedDialogueCommandPlan | null {
   const blocks = buildScriptDialogueBlocks(rows, fields);
+  const identifiedBlock = command.type === 'edit' && command.blockId
+    ? blocks.find((candidate) => candidate.id === command.blockId || candidate.actionRowId === command.blockId)
+    : undefined;
 
   if (command.type === 'edit' && command.speechType) {
     const block = command.blockId
@@ -281,7 +284,7 @@ export function planDerivedDialogueCommand(
   }
 
   if (command.type === 'edit' && command.role === 'narration') {
-    const block = uniqueBlock(blocks, (candidate) => (
+    const block = identifiedBlock?.speechType === '3' ? identifiedBlock : uniqueBlock(blocks, (candidate) => (
       candidate.speechType === '3'
       && normalized(candidate.dialogue) === normalized(command.previousText)
     ));
@@ -299,13 +302,21 @@ export function planDerivedDialogueCommand(
 
   if (command.type === 'edit' && command.role === 'action') {
     const previousSpeaker = command.previousSpeaker ?? command.speaker;
-    let block = uniqueBlock(blocks, (candidate) => (
+    let block = identifiedBlock ?? uniqueBlock(blocks, (candidate) => (
       (!previousSpeaker || normalized(candidate.speaker) === normalized(previousSpeaker))
       && normalized(candidate.action) === normalized(command.previousText)
       && normalized(candidate.dialogue) === normalized(
         command.previousDialogue ?? command.dialogue,
       )
     ));
+    if (!block && previousSpeaker && command.previousText.trim() && command.previousDialogue !== undefined) {
+      block = uniqueBlock(blocks, (candidate) => (
+        normalized(candidate.speaker) === normalized(previousSpeaker)
+        && !candidate.action.trim()
+        && candidate.dialogue.replace(/\r\n?/g, '\n').trim()
+          === `${command.previousText.trim()}\n${command.previousDialogue!.trim()}`
+      ));
+    }
     if (!block && previousSpeaker && (command.previousDialogue ?? command.dialogue)) {
       block = uniqueBlock(blocks, (candidate) => (
         normalized(candidate.speaker) === normalized(previousSpeaker)

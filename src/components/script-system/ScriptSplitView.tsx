@@ -11,6 +11,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AssetRow } from '@/lib/types/libraryAssets';
 import type { DocumentStateToken } from '@/lib/documents/documentStateTypes';
+import { showErrorToast } from '@/lib/utils/toast';
 import type { ScriptColumns } from '@/components/libraries/components/VisualNovelScriptView';
 import type { ScriptDialogueCharacter } from '@/lib/script-system/scriptDialogueBlocks';
 import {
@@ -23,14 +24,14 @@ import {
   type StoryGraphPreviewClearDetail,
   type StoryGraphPreviewShowDetail,
 } from '@/lib/script-system/storyGraphPreviewEvents';
-import {
-  coalesceThinLinearPlotNodes,
-  displayScriptFlowGraph,
-  retitleFlowGraph,
-  type FlowGraph,
-} from '@/lib/script-system/buildScriptFlowGraph';
-import { reconcileScriptFlowGraph } from '@/lib/script-system/reconcileScriptFlowGraph';
+import type { FlowGraph } from '@/lib/script-system/buildScriptFlowGraph';
+import { useScriptFlowGraph } from './useScriptFlowGraph';
 import { buildScriptConversationItems } from '@/lib/script-system/scriptConversationModel';
+import {
+  loadScriptCharacterProfiles,
+  saveScriptCharacterProfile,
+  saveScriptCharacterPortrait,
+} from '@/lib/script-system/scriptCharacterProfilesService';
 import {
   parseScriptWorkspaceView,
   scriptWorkspaceHref,
@@ -43,7 +44,12 @@ import { ScriptDialogueView, type ScriptDialogueViewHandle } from './ScriptDialo
 import { ScriptFlowView } from './ScriptFlowView';
 import { ScriptWorkspaceTabs } from './ScriptWorkspaceTabs';
 import { ScriptWorkspaceToolbar } from './ScriptWorkspaceToolbar';
-import { ScriptStoryboardView } from './ScriptStoryboardView';
+import { ScriptStoryboardPlaceholder, ScriptStoryboardView } from './ScriptStoryboardView';
+import type {
+  ScriptCharacterLibraryTable,
+  ScriptCharacterProfile,
+  ScriptCharacterPortraitOptions,
+} from './ScriptCharacterPicker';
 import styles from './ScriptSplitView.module.css';
 
 
@@ -108,11 +114,6 @@ export function resolveSelectedPlotNodeId(params: {
   return graph.nodes[0]?.id ?? '';
 }
 
-function sameRowIds(left: readonly string[], right: readonly string[]): boolean {
-  return left.length === right.length
-    && left.every((rowId, index) => rowId === right[index]);
-}
-
 function flowRowsForWorkspace(
   rows: AssetRow[],
   flowRows: Array<Record<string, string>>,
@@ -173,28 +174,7 @@ export function ScriptSplitView({
     libraryName,
     enabled: view === 'board' && Boolean(projectId),
   });
-  const initialGraph = useMemo(
-    () => displayScriptFlowGraph(persistedGraph, flowRows),
-    [flowRows, persistedGraph]
-  );
-  const rowIds = useMemo(() => rows.map((row) => row.id), [rows]);
-  const [graphState, setGraphState] = useState(() => ({
-    libraryId,
-    graph: initialGraph,
-    rowIds,
-  }));
-  let graph = graphState.graph;
-  if (graphState.libraryId !== libraryId) {
-    graph = initialGraph;
-    setGraphState({ libraryId, graph, rowIds });
-  } else if (!sameRowIds(graphState.rowIds, rowIds)) {
-    graph = retitleFlowGraph(coalesceThinLinearPlotNodes(reconcileScriptFlowGraph({
-      graph: graphState.graph,
-      previousRows: graphState.rowIds.map((id) => ({ id })),
-      rows,
-    }), flowRows), flowRows);
-    setGraphState({ libraryId, graph, rowIds });
-  }
+  const graph = useScriptFlowGraph({ libraryId, rows, flowRows, persistedGraph });
   const [graphPreview, setGraphPreview] = useState<StoryGraphPreviewShowDetail | null>(null);
   const [plotSelection, setPlotSelection] = useState(() => ({
     libraryId,
@@ -212,6 +192,90 @@ export function ScriptSplitView({
     graph,
   });
   const displayedGraph = graphPreview?.graph ?? graph;
+  const [characterProfiles, setCharacterProfiles] = useState<ScriptCharacterProfile[]>([]);
+  const [characterLibraryTables, setCharacterLibraryTables] = useState<ScriptCharacterLibraryTable[]>([]);
+  const [characterPortraitBusy, setCharacterPortraitBusy] = useState('');
+  const [characterPortraitError, setCharacterPortraitError] = useState('');
+
+  const updateCharacterProfile = useCallback((saved: ScriptCharacterProfile) => {
+    setCharacterProfiles((current) => [
+      ...current.filter((profile) => profile.id !== saved.id && profile.name.trim().toLowerCase() !== saved.name.trim().toLowerCase()),
+      saved,
+    ]);
+  }, []);
+
+  const createCharacter = useCallback(async (profile: ScriptCharacterProfile, options: ScriptCharacterPortraitOptions) => {
+    if (!projectId) throw new Error('A project is required to create characters');
+    setCharacterPortraitBusy(profile.id);
+    setCharacterPortraitError('');
+    try {
+      let saved = await saveScriptCharacterProfile(projectId, libraryId, profile);
+      if (options.file || options.generate) saved = await saveScriptCharacterPortrait(saved.id, options.file);
+      updateCharacterProfile(saved);
+    } finally {
+      setCharacterPortraitBusy('');
+    }
+  }, [libraryId, projectId, updateCharacterProfile]);
+
+  useEffect(() => {
+    if (!projectId || !supabase) return;
+    let cancelled = false;
+    void loadScriptCharacterProfiles(projectId, libraryId)
+      .then((result) => {
+        if (cancelled) return;
+        setCharacterProfiles(result.profiles);
+        setCharacterLibraryTables(result.libraryTables);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setCharacterProfiles([]);
+        setCharacterLibraryTables([]);
+      });
+    return () => { cancelled = true; };
+  }, [libraryId, projectId, supabase]);
+
+  const changeCharacterProfile = useCallback(async (profile: ScriptCharacterProfile) => {
+    if (!projectId) return;
+    try {
+      const saved = await saveScriptCharacterProfile(projectId, libraryId, profile);
+      setCharacterProfiles((current) => {
+        const normalizedName = saved.name.trim().toLowerCase();
+        const next = current.filter((item) => (
+          item.id !== saved.id && item.name.trim().toLowerCase() !== normalizedName
+        ));
+        return [...next, saved];
+      });
+    } catch (error) {
+      showErrorToast(error instanceof Error ? error.message : 'Failed to add character');
+    }
+  }, [libraryId, projectId]);
+
+  const importCharacterProfiles = useCallback(async (
+    selectedCharacters: ScriptCharacterLibraryTable['characters'],
+    sourceLibraryId: string,
+  ) => {
+    if (!projectId) return;
+    try {
+      const saved = await Promise.all(selectedCharacters.map((character) => (
+        saveScriptCharacterProfile(projectId, libraryId, {
+          id: `library:${character.id}`,
+          name: character.name,
+          appearance: character.appearance ?? '',
+          sourceLibraryId,
+          sourceAssetId: character.id,
+        })
+      )));
+      setCharacterProfiles((current) => {
+        const importedNames = new Set(saved.map((profile) => profile.name.trim().toLowerCase()));
+        return [
+          ...current.filter((profile) => !importedNames.has(profile.name.trim().toLowerCase())),
+          ...saved,
+        ];
+      });
+    } catch (error) {
+      showErrorToast(error instanceof Error ? error.message : 'Failed to import characters');
+    }
+  }, [libraryId, projectId]);
 
   const selectedRows = useMemo(() => {
     const selected = graph.nodes.find((node) => node.id === selectedPlotNodeId);
@@ -256,6 +320,24 @@ export function ScriptSplitView({
     items: conversationItems,
     dialogueEditor,
   });
+
+  const changeCharacterPortrait = useCallback(async (characterId: string, file?: File, draft?: ScriptCharacterProfile) => {
+    if (!projectId || characterPortraitBusy) return;
+    const profile = draft ?? characterProfiles.find((character) => character.id === characterId)
+      ?? { id: characterId, name: characterId, appearance: '' };
+    setCharacterPortraitBusy(file ? `reference-upload:${characterId}` : characterId);
+    setCharacterPortraitError('');
+    try {
+      const saved = await saveScriptCharacterProfile(projectId, libraryId, profile);
+      updateCharacterProfile(await saveScriptCharacterPortrait(saved.id, file));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Failed to save portrait';
+      setCharacterPortraitError(message);
+      showErrorToast(message);
+    } finally {
+      setCharacterPortraitBusy('');
+    }
+  }, [characterPortraitBusy, characterProfiles, libraryId, projectId, updateCharacterProfile]);
 
   const flowViewRows = useMemo(
     () => flowRowsForWorkspace(rows, flowRows, scriptColumns),
@@ -343,6 +425,15 @@ export function ScriptSplitView({
               ref={dialogueViewRef}
               items={conversationItems}
               characters={dialogueEditor.characters}
+              characterProfiles={characterProfiles}
+              onChangeCharacterProfile={projectId ? changeCharacterProfile : undefined}
+              onCreateCharacter={projectId ? createCharacter : undefined}
+              onGenerateCharacterPortrait={projectId ? (characterId, profile) => changeCharacterPortrait(characterId, undefined, profile) : undefined}
+              onUploadCharacterPortrait={projectId ? changeCharacterPortrait : undefined}
+              characterPortraitBusy={characterPortraitBusy}
+              characterPortraitError={characterPortraitError}
+              libraryTables={characterLibraryTables}
+              onImportCharacters={projectId ? importCharacterProfiles : undefined}
               editor={conversationEditor}
               branchName={selectedBranchName || undefined}
               onOpenCharacter={onOpenCharacter}
@@ -368,9 +459,13 @@ export function ScriptSplitView({
           </section>
         ) : null}
         {view === 'board' ? (
-          <section className={`${styles.surface} ${styles.storyboardSurface}`} aria-label="Storyboard">
+          <section
+            className={`${styles.surface} ${styles.storyboardSurface}`}
+            aria-label="Storyboard"
+            aria-busy={!scriptStoryboard.error && (!scriptStoryboard.storyboard || !userId)}
+          >
             {scriptStoryboard.error ? (
-              <div className={styles.storyboardLoading} role="alert">
+              <div className={styles.storyboardError} role="alert">
                 <h2>Storyboard unavailable</h2>
                 <p>{scriptStoryboard.error}</p>
                 <button type="button" onClick={scriptStoryboard.retry}>Retry</button>
@@ -380,14 +475,10 @@ export function ScriptSplitView({
                 key={`${userId}:${scriptStoryboard.storyboard.id}`}
                 storyboard={scriptStoryboard.storyboard}
                 userId={userId}
+                characterProfiles={characterProfiles}
               />
             ) : (
-              <div className={styles.storyboardLoading} role="status" aria-live="polite">
-                <h2>{scriptStoryboard.storyboard && !userId
-                  ? 'Loading current user'
-                  : scriptStoryboard.creating ? 'Creating Storyboard' : 'Loading Storyboard'}</h2>
-                <p>Preparing the Storyboard workspace…</p>
-              </div>
+              <ScriptStoryboardPlaceholder name={`${libraryName.trim() || 'Untitled Script'} board`} />
             )}
           </section>
         ) : null}

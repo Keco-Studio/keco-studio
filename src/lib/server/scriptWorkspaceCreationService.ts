@@ -33,6 +33,8 @@ export type ResolveAndPersistScriptInput = {
   documentSource?: { sourceDocumentId: string; exportType: 'table' | 'script' };
   sourceSnapshot?: DocumentExportSnapshot;
   skipSemanticAuditAfterValidation?: boolean;
+  creativeExpansion?: boolean;
+  trustedScriptSyntax?: boolean;
   signal?: AbortSignal;
   onProgress?: (progress: ImportProgressEvent) => void;
 };
@@ -68,15 +70,21 @@ export async function resolveAndPersistScript(
       skipSemanticAuditAfterValidation,
       enableAiPlotPlanning: false,
       scriptTextSyntax: true,
+      creativeExpansion: Boolean(input.creativeExpansion),
+      trustedScriptSyntax: Boolean(input.trustedScriptSyntax),
       usageBinding,
       onProgress: input.onProgress,
       onLlmTelemetry: (event) => console.info('[import-script:llm]', event),
     }),
     {
       shouldCache: (value) => !('fallback' in value && value.fallback),
-      variant: skipSemanticAuditAfterValidation
-        ? 'document-script-text-v3'
-        : 'import-script-text-v3',
+      variant: input.trustedScriptSyntax
+        ? 'trusted-script-text-v1'
+        : input.creativeExpansion
+          ? 'agent-script-text-v1'
+          : skipSemanticAuditAfterValidation
+            ? 'document-script-text-v3'
+            : 'import-script-text-v3',
     }
   );
   if (conversion.cacheHit) {
@@ -84,7 +92,10 @@ export async function resolveAndPersistScript(
   }
   const resolved = conversion.value;
   if ('fallback' in resolved && resolved.fallback) {
-    throw new Error('AI Script conversion could not be validated. The source document is unchanged; please retry.');
+    const detail = 'validationError' in resolved && typeof resolved.validationError === 'string'
+      ? ` ${resolved.validationError}`
+      : '';
+    throw new Error(`AI Script conversion could not be validated. The source document is unchanged; please retry.${detail}`);
   }
   if (input.signal?.aborted) {
     throw input.signal.reason ?? new DOMException('Aborted', 'AbortError');
@@ -174,6 +185,8 @@ export async function createScriptWorkspace(
           documentSource,
           sourceSnapshot: await getDocumentExportSource(supabase, userId, document.id, 'script'),
           skipSemanticAuditAfterValidation: true,
+          creativeExpansion: mode === 'agent',
+          trustedScriptSyntax: mode === 'template',
           signal: input.signal,
           onProgress: input.onProgress,
         });

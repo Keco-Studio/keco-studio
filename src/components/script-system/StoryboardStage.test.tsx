@@ -55,64 +55,132 @@ function installMatchMedia(reducedMotion: boolean) {
 }
 
 describe('StoryboardStage', () => {
-  let fetchMock: jest.Mock;
+  it('uses a shared Script portrait when the storyboard has no generated reference', () => {
+    render(<StoryboardStage storyboardId="board-1" content={{
+      ...content, characters: [{ ...content.characters[0], reference: undefined }],
+    }} {...{ characterPortraits: { Lin: '/api/script-character-profiles/lin/portrait?assetId=portrait-1' } }} />);
+    expect(screen.getByAltText('Lin').getAttribute('src')).toBe('/api/script-character-profiles/lin/portrait?assetId=portrait-1');
+  });
 
   beforeEach(() => {
     jest.useFakeTimers();
     installMatchMedia(false);
-    fetchMock = jest.fn().mockResolvedValue({
-      ok: true,
-      text: async () => '<!doctype html><html><body>Loaded authenticated shot</body></html>',
-    } as Response);
-    Object.defineProperty(globalThis, 'fetch', { configurable: true, value: fetchMock });
   });
 
   afterEach(() => {
     cleanup();
     jest.runOnlyPendingTimers();
     jest.useRealTimers();
-    Reflect.deleteProperty(globalThis, 'fetch');
   });
 
-  it('loads authenticated shot HTML into a sandboxed inline frame instead of navigating to an attachment', async () => {
-    render(<StoryboardStage storyboardId="board-1" content={content} />);
+  it('renders private artwork directly with a single dialogue layer and no embedded player', () => {
+    const { container } = render(<StoryboardStage storyboardId="board-1" content={content} />);
 
-    const frame = await screen.findByTitle('Guest room · Lin · The lock is warm.');
-    expect(fetchMock).toHaveBeenCalledWith(
-      '/api/storyboards/board-1/export?shotId=door',
-      expect.objectContaining({ cache: 'no-store', signal: expect.any(AbortSignal) }),
+    expect(screen.getByAltText('Guest room artwork').getAttribute('src')).toBe(
+      '/api/storyboards/board-1/export?shotImageId=door',
     );
-    expect(frame.getAttribute('src')).toBeNull();
-    expect(frame.getAttribute('srcdoc')).toContain('Loaded authenticated shot');
-    expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
+    expect(screen.getAllByText('The lock is warm.')).toHaveLength(1);
+    expect(screen.getAllByAltText('Lin')).toHaveLength(1);
+    expect(container.querySelector('iframe')).toBeNull();
+    act(() => jest.advanceTimersByTime(10_000));
+    expect(screen.queryByText('Playback complete')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Replay' })).toBeNull();
   });
 
-  it('starts on the first shot and navigates previous, next, and the shot strip', async () => {
+  it('anchors the cast to the speaker panel so portraits stay above growing dialogue and choices', () => {
+    render(<StoryboardStage storyboardId="board-1" content={{
+      ...content,
+      shots: [{
+        ...content.shots[0],
+        dialogue: 'The lock is warm.\nSomeone was here just a moment ago.',
+        branches: [{ choiceText: 'Open the door', targetShotId: 'hall' }],
+      }, content.shots[1]],
+    }} />);
+
+    const cast = screen.getByLabelText('Characters on stage');
+    const speaker = screen.getByText('Lin', { selector: 'strong' });
+    expect(cast.parentElement).toBe(speaker.parentElement);
+    expect(cast.contains(screen.getByAltText('Lin'))).toBe(true);
+    expect(cast.parentElement?.contains(screen.getByRole('button', { name: 'Open the door' }))).toBe(true);
+  });
+
+  it('waits for a choice and continues playback along its nonadjacent target', () => {
+    const branching: StoryboardContent = {
+      ...content,
+      shots: [
+        { ...content.shots[0], branches: [
+          { choiceText: 'Take the stairs', targetShotId: 'stairs' },
+          { choiceText: 'Wait in the hall', targetShotId: 'hall' },
+        ] },
+        content.shots[1],
+        { ...content.shots[2], branches: [{ choiceText: '', targetShotId: 'hall' }] },
+      ],
+    };
+    render(<StoryboardStage storyboardId="board-1" content={branching} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Play Storyboard' }));
+    act(() => jest.advanceTimersByTime(10_000));
+    expect(screen.getByRole('button', { name: 'Pause Storyboard' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Shot 1' }).getAttribute('aria-current')).toBe('true');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Take the stairs' }));
+    expect(screen.getByRole('button', { name: 'Shot 3' }).getAttribute('aria-current')).toBe('true');
+    expect(screen.getByText('There you are.')).toBeTruthy();
+    expect(screen.queryByText('The lock is warm.')).toBeNull();
+    act(() => jest.advanceTimersByTime(1_000));
+    expect(screen.getByRole('button', { name: 'Shot 2' }).getAttribute('aria-current')).toBe('true');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Pause Storyboard' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Shot 1' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Wait in the hall' }));
+    expect(screen.getByRole('button', { name: 'Shot 2' }).getAttribute('aria-current')).toBe('true');
+    expect(screen.getByText('Footsteps stop.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Play Storyboard' })).toBeTruthy();
+  });
+
+  it('uses an uploaded backdrop when no generated artwork exists', () => {
+    const withBackdrop: StoryboardContent = {
+      ...content,
+      shots: [{
+        ...content.shots[0],
+        artwork: undefined,
+        backdrop: { path: '/private/backdrop.png', mimeType: 'image/png' },
+        branches: [],
+      }],
+    };
+    render(<StoryboardStage storyboardId="board-1" content={withBackdrop} />);
+
+    expect(screen.getByAltText('Guest room artwork').getAttribute('src')).toBe(
+      '/api/storyboards/board-1/export?shotImageId=door',
+    );
+    expect(screen.queryByText('Scene artwork has not been generated')).toBeNull();
+  });
+
+  it('starts on the first shot and navigates previous, next, and the shot strip', () => {
     render(<StoryboardStage storyboardId="board-1" content={content} />);
 
     expect(screen.getByRole('button', { name: 'Shot 1' }).getAttribute('aria-current')).toBe('true');
-    expect(await screen.findByTitle('Guest room · Lin · The lock is warm.')).toBeTruthy();
+    expect(screen.getByText('The lock is warm.')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Next shot' }));
-    await screen.findByTitle('Hallway · Narrator · Footsteps stop.');
+    expect(screen.getByText('Footsteps stop.')).toBeTruthy();
+    expect(screen.getByText('Scene artwork has not been generated')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Shot 2' }).getAttribute('aria-current')).toBe('true');
     fireEvent.click(screen.getByRole('button', { name: 'Previous shot' }));
-    await screen.findByTitle('Guest room · Lin · The lock is warm.');
+    expect(screen.getByText('The lock is warm.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Shot 1' }).getAttribute('aria-current')).toBe('true');
     fireEvent.click(screen.getByRole('button', { name: 'Shot 3' }));
-    await screen.findByTitle('Stairwell · Lin · There you are.');
     expect(screen.getByText('There you are.')).toBeTruthy();
   });
 
-  it('plays by persisted duration, pauses, and follows automatic and choice branches', async () => {
+  it('plays by persisted duration, pauses, and follows automatic and choice branches', () => {
     render(<StoryboardStage storyboardId="board-1" content={content} />);
-    await screen.findByTitle('Guest room · Lin · The lock is warm.');
 
     fireEvent.click(screen.getByRole('button', { name: 'Play Storyboard' }));
     act(() => jest.advanceTimersByTime(2_999));
     expect(screen.getByRole('button', { name: 'Shot 1' }).getAttribute('aria-current')).toBe('true');
     act(() => jest.advanceTimersByTime(1));
-    await screen.findByTitle('Hallway · Narrator · Footsteps stop.');
+    expect(screen.getByText('Footsteps stop.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Shot 2' }).getAttribute('aria-current')).toBe('true');
 
     fireEvent.click(screen.getByRole('button', { name: 'Pause Storyboard' }));
@@ -120,11 +188,11 @@ describe('StoryboardStage', () => {
     expect(screen.getByRole('button', { name: 'Shot 2' }).getAttribute('aria-current')).toBe('true');
 
     fireEvent.click(screen.getByRole('button', { name: 'Follow the sound' }));
-    await screen.findByTitle('Stairwell · Lin · There you are.');
+    expect(screen.getByText('There you are.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Shot 3' }).getAttribute('aria-current')).toBe('true');
   });
 
-  it('stops on a shot with no exit and does not advance a textual choice without a target', async () => {
+  it('stops on a shot with no exit and does not advance a textual choice without a target', () => {
     const noExit: StoryboardContent = {
       ...content,
       shots: [
@@ -133,7 +201,6 @@ describe('StoryboardStage', () => {
       ],
     };
     const { rerender } = render(<StoryboardStage storyboardId="board-1" content={noExit} />);
-    await screen.findByTitle('Guest room · Lin · The lock is warm.');
 
     fireEvent.click(screen.getByRole('button', { name: 'Play Storyboard' }));
     act(() => jest.advanceTimersByTime(3_000));
@@ -152,27 +219,27 @@ describe('StoryboardStage', () => {
     expect(screen.getByRole('button', { name: 'Shot 1' }).getAttribute('aria-current')).toBe('true');
   });
 
-  it('applies persisted camera and effect animations and renders authenticated strip thumbnails', async () => {
+  it('applies persisted camera and effect animations and renders authenticated strip thumbnails', () => {
     render(<StoryboardStage storyboardId="board-1" content={content} />);
 
-    const frame = await screen.findByTitle('Guest room · Lin · The lock is warm.');
-    expect((frame.parentElement as HTMLElement).style.animationName).toBe('storyboardPushIn');
-    expect((frame.parentElement?.parentElement as HTMLElement).style.animationName).toContain('storyboardFadeIn');
+    const artwork = screen.getByAltText('Guest room artwork');
+    expect((artwork.parentElement as HTMLElement).style.animationName).toBe('storyboardPushIn');
+    expect((artwork.parentElement?.parentElement as HTMLElement).style.animationName).toContain('storyboardFadeIn');
     expect(screen.getByAltText('Guest room thumbnail').getAttribute('src')).toBe(
       '/api/storyboards/board-1/export?shotImageId=door',
     );
   });
 
-  it('keeps navigation usable while reduced motion removes stage animation', async () => {
+  it('keeps navigation usable while reduced motion removes stage animation', () => {
     installMatchMedia(true);
     render(<StoryboardStage storyboardId="board-1" content={content} />);
 
-    const frame = await screen.findByTitle('Guest room · Lin · The lock is warm.');
-    expect((frame.parentElement as HTMLElement).style.animationName).toBe('none');
-    expect((frame.parentElement?.parentElement as HTMLElement).style.animationName).toBe('none');
+    const artwork = screen.getByAltText('Guest room artwork');
+    expect((artwork.parentElement as HTMLElement).style.animationName).toBe('none');
+    expect((artwork.parentElement?.parentElement as HTMLElement).style.animationName).toBe('none');
     fireEvent.click(screen.getByRole('button', { name: 'Play Storyboard' }));
     act(() => jest.advanceTimersByTime(3_000));
-    await screen.findByTitle('Hallway · Narrator · Footsteps stop.');
+    expect(screen.getByText('Footsteps stop.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Shot 2' }).getAttribute('aria-current')).toBe('true');
   });
 });

@@ -376,11 +376,11 @@ export function ScriptSidebar({ projectId }: ScriptSidebarProps) {
   return (
     <aside
       className={`${styles.sidebar} ${!isSidebarVisible ? styles.sidebarHidden : ''}`}
-      aria-label="Script Generator workspace"
+      aria-label="Story Generator workspace"
       aria-hidden={!isSidebarVisible}
     >
       <div className={styles.brand}>
-        <strong className={styles.brandTitle}>Script Generator</strong>
+        <strong className={styles.brandTitle}>Story Generator</strong>
         <p className={styles.brandSubtitle}>
           Turn design documents into editable dialogue scripts and branching flows.
         </p>

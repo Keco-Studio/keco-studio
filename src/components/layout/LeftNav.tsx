@@ -402,14 +402,14 @@ export function LeftNav({ userId, assistantAvailable = false, assistantOpen = fa
           <button
             type="button"
             className={`${styles.item} ${styles.designItem} ${onScript ? styles.itemActive : ''}`}
-            aria-label="Script"
+            aria-label="Story"
             aria-current={onScript ? 'page' : undefined}
             onClick={() => navigate('script')}
           >
             <span className={styles.iconWrap}>
               <IconSpeechBubble active={onScript} />
             </span>
-            <span className={styles.label}>Script</span>
+            <span className={styles.label}>Story</span>
           </button>
           <button
             type="button"

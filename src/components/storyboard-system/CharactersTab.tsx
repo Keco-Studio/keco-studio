@@ -31,7 +31,7 @@ export function CharactersTab({
   onContinue: () => void;
 }) {
   const [selectedName, setSelectedName] = useState(content.characters[0]?.name ?? '');
-  const missing = content.characters.filter((character) => !character.reference);
+  const missing = content.characters.filter((character) => !character.reference && !character.scriptCharacterId);
 
   const changeProfile = (profile: ScriptCharacterProfile) => {
     const existing = content.characters.some((character) => character.id === profile.id);
@@ -60,7 +60,7 @@ export function CharactersTab({
         onSelect={setSelectedName}
         onChangeProfile={changeProfile}
         onGenerateReference={onGenerate}
-        onUploadReference={onUpload}
+        onUploadReference={(characterId, file) => onUpload(characterId, file)}
         storyboardId={storyboardId}
         revision={revision}
         busyKey={busyKey}
