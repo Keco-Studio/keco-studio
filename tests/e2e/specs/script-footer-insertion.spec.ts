@@ -12,7 +12,7 @@ const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const hasLocalAdmin = Boolean(supabaseUrl && process.env.SUPABASE_SERVICE_ROLE_KEY
   && ['localhost', '127.0.0.1', '[::1]'].includes(new URL(supabaseUrl).hostname));
 
-test('footer add menu opens focused blank rows and persists completed dialogue', async ({ page }) => {
+test('footer add menu opens focused drafts and persists completed dialogue', async ({ page }) => {
   test.skip(!hasLocalAdmin, 'Requires local Supabase service-role fixtures');
   test.setTimeout(180_000);
   const admin = getE2EAdminClient();
@@ -51,7 +51,7 @@ test('footer add menu opens focused blank rows and persists completed dialogue',
         const draft = dialogue.getByRole('textbox', { name: `New ${kind.toLowerCase()} below conversation` });
         await expect(draft).toBeVisible();
         await expect(draft).toBeFocused();
-        await expect(draft).toHaveValue('');
+        await expect(draft).toHaveValue(kind === 'Choice' ? 'Option A' : '');
         await draft.press('Escape');
         await expect(draft).toHaveCount(0);
         await expect(dialogue.getByLabel('Write the next line')).toBeFocused();

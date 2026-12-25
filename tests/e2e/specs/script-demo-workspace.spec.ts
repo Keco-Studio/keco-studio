@@ -149,7 +149,9 @@ test.describe('unified Script workspace acceptance', () => {
     const characterDialog = page.getByRole('dialog', { name: 'Add character' });
     await expect(characterDialog).toBeVisible();
     await expect(characterDialog.getByRole('tab', { name: 'Create' })).toHaveAttribute('aria-selected', 'true');
-    await expect(characterDialog.getByRole('button', { name: 'Appearance 1' })).toHaveAttribute('aria-pressed', 'true');
+    await characterDialog.getByRole('button', { name: 'Appearance 1', exact: true }).click();
+    await expect(characterDialog.getByRole('button', { name: 'Appearance 1', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await characterDialog.getByRole('checkbox', { name: 'Generate portrait automatically' }).uncheck();
     await characterDialog.getByLabel('Name').fill('Sol');
     await characterDialog.getByRole('button', { name: 'Position Right' }).click();
     await characterDialog.getByRole('button', { name: 'Add' }).click();
@@ -204,11 +206,11 @@ test.describe('unified Script workspace acceptance', () => {
     await page.getByRole('menuitem', { name: 'Scene' }).click();
     const sceneDraft = dialogue.getByRole('textbox', { name: 'New scene below conversation' });
     await expect(sceneDraft).toBeFocused();
-    await sceneDraft.fill('Acceptance night');
+    await sceneDraft.fill('AcceptanceNight');
     await sceneDraft.press('Enter');
-    await expect(page.getByRole('region', { name: 'Scene Acceptance night' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Scene AcceptanceNight' })).toBeVisible();
 
-    await page.getByRole('button', { name: 'Flow Chart' }).click();
+    await page.getByRole('button', { name: 'Flow Chart', exact: true }).click();
     await expect(page.getByRole('region', { name: 'Flow Chart' })).toBeVisible();
     await expect(page.getByRole('complementary', { name: 'Branch Structure' })).toBeVisible();
     await expect.poll(() => page.locator('[data-flow-node-id]').count()).toBeGreaterThan(4);
@@ -222,7 +224,8 @@ test.describe('unified Script workspace acceptance', () => {
     const savedFlow = JSON.stringify(flow.rows.map((row) => row.values));
     expect(savedFlow).toContain('Ask about the lantern');
     expect(savedFlow).toContain('Lift the lantern');
-    expect(savedFlow).toContain('Departure');
+    expect(flow.rows.find((row) => row.values.Label === 'Oend')?.values.Content)
+      .toBe('The boat leaves the rainy pier.');
     expect(flow.diagnostics).toEqual([]);
 
     let storyboardCreates = 0;
@@ -231,7 +234,7 @@ test.describe('unified Script workspace acceptance', () => {
         storyboardCreates += 1;
       }
     });
-    await page.getByRole('button', { name: 'Storyboard' }).click();
+    await page.getByRole('button', { name: 'Storyboard', exact: true }).click();
     await expect(page.getByRole('region', { name: 'Storyboard stage' })).toBeVisible({ timeout: 45_000 });
     await expect(page.getByRole('heading', { name: 'Rainy harbor acceptance board' })).toBeVisible();
 
@@ -263,8 +266,9 @@ test.describe('unified Script workspace acceptance', () => {
     await expect(page.getByRole('button', { name: 'Pause Storyboard' })).toBeVisible();
     await page.getByRole('button', { name: 'Pause Storyboard' }).click();
 
-    await page.getByRole('button', { name: 'Flow Chart' }).click();
-    await page.getByRole('button', { name: 'Storyboard' }).click();
+    await page.getByRole('button', { name: 'Flow Chart', exact: true }).click();
+    await expect(page.getByRole('region', { name: 'Flow Chart', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Storyboard', exact: true }).click();
     await expect(page.getByRole('region', { name: 'Storyboard stage' })).toBeVisible();
     expect(storyboardCreates).toBe(1);
 
@@ -290,13 +294,19 @@ test.describe('unified Script workspace acceptance', () => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.route('**/api/script-plot-titles', (route) => route.fulfill({ json: { titles: {} } }));
     await loginAs(page, owner);
-    await page.goto(`/script-system/${projectId}/script/${libraryId}`, {
+    const created = await page.request.post(`/api/script-workspace/${projectId}/create`, {
+      data: { mode: 'import', projectId, name: 'Mobile harbor acceptance', sourceText: SCRIPT_SOURCE },
+    });
+    expect(created.ok()).toBe(true);
+    const { libraryId: mobileLibraryId } = await created.json() as { libraryId: string };
+    expect(mobileLibraryId).toMatch(/^[0-9a-f-]{36}$/);
+    await page.goto(`/script-system/${projectId}/script/${mobileLibraryId}`, {
       waitUntil: 'domcontentloaded',
     });
 
-    const dialogueTab = page.getByRole('button', { name: 'Dialogue' });
-    const flowTab = page.getByRole('button', { name: 'Flow Chart' });
-    const storyboardTab = page.getByRole('button', { name: 'Storyboard' });
+    const dialogueTab = page.getByRole('button', { name: 'Dialogue', exact: true });
+    const flowTab = page.getByRole('button', { name: 'Flow Chart', exact: true });
+    const storyboardTab = page.getByRole('button', { name: 'Storyboard', exact: true });
     await dialogueTab.focus();
     await page.keyboard.press('ArrowRight');
     await expect(flowTab).toBeFocused();

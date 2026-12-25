@@ -10,7 +10,9 @@ test.describe('Script flow tree on local Supabase', () => {
     if (!['localhost', '127.0.0.1'].includes(new URL(process.env.NEXT_PUBLIC_SUPABASE_URL!).hostname)) throw new Error('Local database required');
     fx = await buildProjectFixture();
     const document = await fx.svc.from('documents').insert({ project_id: fx.projectId, name: 'Flow test source', created_by: fx.owner.id,
-      content: `<BlockAnchor id="${randomUUID()}" />Opening\n\n<BlockAnchor id="${randomUUID()}" />Ending` }).select('id').single();
+      content: [
+        'Opening', 'Hero: Middle branch', 'Guide: Nested branch', 'Ending',
+      ].map((text) => `<BlockAnchor id="${randomUUID()}" />${text}`).join('\n\n') }).select('id').single();
     expect(document.error).toBeNull();
     expect((await fx.svc.from('script_workspace_documents').insert({ project_id: fx.projectId, document_id: document.data.id, imported_by: fx.owner.id })).error).toBeNull();
     expect((await fx.svc.from('libraries').update({ source_document_id: document.data.id, document_export_type: 'script' }).eq('id', fx.libraryId)).error).toBeNull();
@@ -41,8 +43,8 @@ test.describe('Script flow tree on local Supabase', () => {
     expect(schema.error).toBeNull();
     const rows = [
       ['Start', '4', '', 'Opening', '', 'Take the bridge', 'Jump Branch', 'Wait here', 'Jump Merge'],
-      ['Branch', '0', 'Hero', 'Middle branch', '', 'Continue inward', 'Jump Nested', '', ''],
-      ['Nested', '0', 'Guide', 'Nested branch', 'Jump Merge', '', '', '', ''],
+      ['Branch', '2', 'Hero', 'Middle branch', '', 'Continue inward', 'Jump Nested', '', ''],
+      ['Nested', '1', 'Guide', 'Nested branch', 'Jump Merge', '', '', '', ''],
       ['Merge', '4', '', 'Ending', 'End', '', '', '', ''],
     ];
     for (const [index, values] of rows.entries()) {
@@ -58,11 +60,11 @@ test.describe('Script flow tree on local Supabase', () => {
     const login = new LoginPage(page);
     await login.goto(); await login.login({ email: fx.owner.email, password: TEST_PASSWORD });
     await waitForSupabaseAuthStorage(page);
-    await page.goto(`/script-system/${fx.projectId}/script/${fx.libraryId}`);
+    await page.goto(`/script-system/${fx.projectId}/script/${fx.libraryId}?view=flow`);
     const branchStructure = page.getByRole('complementary', { name: 'Branch Structure' });
     await expect(branchStructure).toBeVisible();
     await expect(branchStructure.locator('[data-flow-node-id]')).toHaveCount(4);
-    await expect(branchStructure.getByText('Take the bridge')).toBeVisible();
+    await expect(branchStructure.locator('svg title').filter({ hasText: 'Take the bridge' })).toHaveText('Take the bridge');
     const endpoint = `/api/script-flow/${fx.projectId}/${fx.libraryId}`;
     const loaded = await page.request.get(endpoint);
     expect(loaded.status()).toBe(200);

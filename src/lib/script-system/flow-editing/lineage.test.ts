@@ -49,6 +49,16 @@ describe('flow source identity', () => {
     const bindings = resolveFlowLineage(rows, blocks).bindings;
     expect(resolveFlowLineage(rows, [{ ...blocks[0], text: 'Ada（smiles）：A new line' }], bindings).diagnostics).toHaveLength(0);
   });
+  it('maps an inserted scene with empty compiled content using its heading label', () => {
+    const source = [{ blockId: 'scene', text: 'AcceptanceNight', nodeIndex: 0 }];
+    const result = resolveFlowLineage([
+      { id: 'scene-row', values: { Type: '4', Label: 'AcceptanceNight', Content: '' } },
+    ], source);
+    expect(result.diagnostics).toEqual([]);
+    expect(result.bindings).toEqual([
+      { rowId: 'scene-row', blockId: 'scene', role: 'text', sourceText: 'AcceptanceNight' },
+    ]);
+  });
   it('maps ordinary Type 3 narration to a plain source block', () => {
     const source = [{ blockId: 'narration', text: 'The door opens.', nodeIndex: 0 }];
     const result = resolveFlowLineage([{ id: 'n', values: { Type: '3', Name: '', Content: 'The door opens.' } }], source);

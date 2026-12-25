@@ -9,6 +9,7 @@
 const config = {
   preset: 'ts-jest',
   testEnvironment: 'node',
+  setupFiles: ['<rootDir>/tests/helpers/web-encoding-setup.cjs'],
   // Both tests/ (the main suite) and src/ (colocated script-parser regression
   // tests from issue #162) — omitting src/ silently skips those in CI.
   roots: ['<rootDir>/tests', '<rootDir>/src'],

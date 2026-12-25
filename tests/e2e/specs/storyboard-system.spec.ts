@@ -284,7 +284,8 @@ test.describe('Storyboard inside the unified Script workspace', () => {
       `/script-system/${fixture.projectId}/script/${fixture.libraryId}?view=board`,
       { waitUntil: 'domcontentloaded' },
     );
-    await expect(page.getByText('Welcome to the city.')).toBeVisible();
+    const stage = page.getByRole('region', { name: 'Storyboard stage', exact: true });
+    await expect(stage.getByText('Welcome to the city.')).toBeVisible();
 
     const update = await admin.from('library_asset_values')
       .update({ value_json: 'Welcome back to the city.' })
@@ -293,19 +294,19 @@ test.describe('Storyboard inside the unified Script workspace', () => {
     if (update.error) throw update.error;
 
     await page.reload({ waitUntil: 'domcontentloaded' });
-    await expect(page.getByText('Welcome to the city.')).toBeVisible();
-    await expect(page.getByText('Welcome back to the city.')).toHaveCount(0);
+    await expect(stage.getByText('Welcome to the city.')).toBeVisible();
+    await expect(stage.getByText('Welcome back to the city.')).toHaveCount(0);
 
     await page.getByRole('button', { name: 'Update from Script' }).click();
     const confirmation = page.getByRole('dialog', { name: 'Confirm Storyboard update' });
     await expect(confirmation).toBeVisible();
     await confirmation.getByRole('button', { name: 'Cancel' }).click();
-    await expect(page.getByText('Welcome to the city.')).toBeVisible();
+    await expect(stage.getByText('Welcome to the city.')).toBeVisible();
 
     await page.getByRole('button', { name: 'Update from Script' }).click();
     await confirmation.getByRole('button', { name: 'Update Storyboard' }).click();
     await expect(page.getByText('Storyboard updated from the saved Script.')).toBeVisible();
-    await expect(page.getByText('Welcome back to the city.')).toBeVisible();
+    await expect(stage.getByText('Welcome back to the city.')).toBeVisible();
   });
 
   test('reports an autosave conflict and restores the browser recovery draft after reload', async ({ page }) => {

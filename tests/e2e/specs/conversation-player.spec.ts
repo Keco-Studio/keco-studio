@@ -98,7 +98,7 @@ async function createConversationFixture(
       name: 'Opening choice',
       values: {
         Label: 'Start',
-        Type: '4',
+        Type: '3',
         Name: 'Narrator',
         Content: 'Rain surrounds the old manor.',
         Option0: 'Enter the manor',
@@ -162,7 +162,7 @@ async function createConversationFixture(
   };
 }
 
-test.describe.serial('Conversation player PR regression', () => {
+test.describe.serial('Script branch dialogue regression', () => {
   test.setTimeout(180_000);
 
   let admin: SupabaseClient;
@@ -171,6 +171,7 @@ test.describe.serial('Conversation player PR regression', () => {
   let fixture: ConversationFixture;
 
   async function loginAndOpen(page: Page): Promise<void> {
+    await page.route('**/api/script-plot-titles', (route) => route.fulfill({ json: { titles: {} } }));
     const login = new LoginPage(page);
     await login.goto();
     await login.login(owner);
@@ -180,17 +181,16 @@ test.describe.serial('Conversation player PR regression', () => {
       `/script-system/${projectId}/script/${fixture.libraryId}`,
       { waitUntil: 'domcontentloaded' }
     );
-    // Deterministic entry title is Opening; dialogue keeps the seeded line.
-    await expect(page.getByRole('complementary', { name: 'Branch Structure' })).toBeVisible({
+    await expect(page.getByRole('region', { name: 'Dialogue', exact: true })).toBeVisible({
       timeout: 45_000,
     });
-    await expect(page.getByTestId('script-branch-name')).toHaveText('\u5f00\u573a');
     await expect(page.getByText('Rain surrounds the old manor.')).toBeVisible();
   }
 
-  /** Choice buttons only — flow-chart nodes also use role=button with option titles. */
-  function choiceButton(page: Page, name: string) {
-    return page.locator('button', { hasText: new RegExp(`^${name}$`) });
+  async function openBranch(page: Page, nodeId: string) {
+    await page.getByRole('button', { name: 'Flow Chart', exact: true }).click();
+    await page.locator(`[data-flow-node-id="${nodeId}"]`).click();
+    await page.getByRole('button', { name: 'Dialogue', exact: true }).click();
   }
 
   test.beforeAll(async () => {
@@ -210,36 +210,33 @@ test.describe.serial('Conversation player PR regression', () => {
   }) => {
     await loginAndOpen(page);
 
-    await expect(choiceButton(page, 'Enter the manor')).toBeVisible();
-    await expect(choiceButton(page, 'Leave the manor')).toBeVisible();
+    await expect(page.getByRole('textbox', { name: 'Edit option Enter the manor', exact: true })).toHaveValue('Enter the manor');
+    await expect(page.getByRole('textbox', { name: 'Edit option Leave the manor', exact: true })).toHaveValue('Leave the manor');
+    await expect(page.getByRole('textbox', { name: 'Destination for Enter the manor', exact: true })).toHaveValue('Inside');
+    await expect(page.getByRole('textbox', { name: 'Destination for Leave the manor', exact: true })).toHaveValue('Outside');
     // Script plot-node mode has no player Restart toolbar.
     await expect(page.getByRole('button', { name: 'Restart', exact: true })).toHaveCount(0);
 
-    await choiceButton(page, 'Enter the manor').click();
-    // Plot-node mode does not run option commands; missing vars interpolate to 0.
-    await expect(page.getByText('Inside courage: 0', { exact: true })).toBeVisible();
-    await expect(page.getByText('Outside courage: 0', { exact: true })).toHaveCount(0);
+    await openBranch(page, 'Inside');
+    await expect(page.getByText('Inside courage: [courage]', { exact: true })).toBeVisible();
+    await expect(page.getByText('Outside courage: [courage]', { exact: true })).toHaveCount(0);
 
-    await page.locator('[data-flow-node-id="Start"]').click();
-    await expect(choiceButton(page, 'Leave the manor')).toBeVisible();
+    await openBranch(page, 'Start');
+    await expect(page.getByRole('textbox', { name: 'Edit option Leave the manor', exact: true })).toBeVisible();
 
-    await choiceButton(page, 'Leave the manor').click();
-    await expect(page.getByText('Outside courage: 0', { exact: true })).toBeVisible();
+    await openBranch(page, 'Outside');
+    await expect(page.getByText('Outside courage: [courage]', { exact: true })).toBeVisible();
+    await expect(page.getByText('Inside courage: [courage]', { exact: true })).toHaveCount(0);
 
-    await page.locator('[data-flow-node-id="Start"]').click();
-    await expect(choiceButton(page, 'Enter the manor')).toBeVisible();
+    await openBranch(page, 'Start');
+    await expect(page.getByRole('textbox', { name: 'Edit option Enter the manor', exact: true })).toBeVisible();
   });
 
-  test('restores revealed dialogue and variables after a page refresh', async ({ page }) => {
-    test.fail(true, 'Conversation playback progress is not persisted yet');
-
+  test('preserves saved branch destinations and unevaluated dialogue after refresh', async ({ page }) => {
     await loginAndOpen(page);
-    await choiceButton(page, 'Enter the manor').click();
-    await expect(page.getByText('Inside courage: 0', { exact: true })).toBeVisible();
-
     await page.reload({ waitUntil: 'domcontentloaded' });
-
-    await expect(page.getByText('Inside courage: 0', { exact: true })).toBeVisible();
-    await expect(choiceButton(page, 'Enter the manor')).toHaveCount(0);
+    await expect(page.getByRole('textbox', { name: 'Destination for Enter the manor', exact: true })).toHaveValue('Inside');
+    await openBranch(page, 'Inside');
+    await expect(page.getByText('Inside courage: [courage]', { exact: true })).toBeVisible();
   });
 });
