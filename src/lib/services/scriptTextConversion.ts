@@ -230,7 +230,20 @@ export async function resolveScriptTextForImport(
     const result = compile(sourceText, options);
     return { ...result, originalSourceText: sourceText, converted: result.scriptText !== sourceText };
   }
-  // Only explicit branch syntax can bypass AI; natural branch prose must never be flattened here.
+  const explicitLinearSyntax = !options.creativeExpansion && original.units.every(unit => {
+    if (/^\*\*[^*\r\n]+\*\*$/.test(unit.text) || /^\*[^*\r\n]+\*$/.test(unit.text)) return true;
+    const segments = original.segments.filter(segment => segment.unitId === unit.id);
+    return segments.some(segment => segment.kind === 'speaker')
+      && segments.some(segment => segment.kind === 'dialogue')
+      && !segments.some(segment => ['choice_text', 'branch_marker', 'jump_hint'].includes(segment.kind))
+      && naturalChoiceLabels(unit.text).length === 0;
+  });
+  if (explicitLinearSyntax) {
+    try {
+      const result = compile(sourceText, options);
+      return { ...result, originalSourceText: sourceText, converted: result.scriptText !== sourceText };
+    } catch {}
+  }
   if (tryParseExplicitStory(original)) {
     try {
       const result = compile(sourceText, options);

@@ -18,6 +18,32 @@ Guide: "Welcome."`;
 const raw = script.replace('jump O1', 'jump Missing');
 beforeEach(() => jest.mocked(completeLlm).mockReset());
 describe('legacy Script text conversion', () => {
+  it.each([
+    '**Harbor**\nGuide: Wait for the ferry.\nHero: I will wait here.',
+    'Guide: Wait for the ferry.\nHero: I will wait here.',
+    '**Harbor**\n*Rain falls on the pier.*\nGuide: Wait for the ferry.',
+  ])('imports explicit linear Script syntax without an AI provider: %s', async (source) => {
+    jest.mocked(completeLlm).mockRejectedValue(new Error('AI provider is not configured'));
+
+    const result = await resolveScriptTextForImport(source);
+
+    expect(completeLlm).not.toHaveBeenCalled();
+    expect(result.fallback).toBe(false);
+    expect(result.attempts).toBe(0);
+    expect(result.document.nodes.find(node => node.speaker === 'Guide'))
+      .toMatchObject({ type: 'dialogue', content: 'Wait for the ferry.' });
+    expect(result.document.nodes.flatMap(node => node.options)).toEqual([]);
+  });
+
+  it('still expands explicitly formatted prompts in Agent mode', async () => {
+    jest.mocked(completeLlm).mockResolvedValue('Guide: A new adventure begins.');
+
+    const result = await resolveScriptTextForImport('Guide: Start an adventure.', { creativeExpansion: true });
+
+    expect(completeLlm).toHaveBeenCalledTimes(1);
+    expect(result.document.nodes[0].content).toBe('A new adventure begins.');
+  });
+
   it('converts author profiles, quoted reporting verbs, scene annotations and choice instructions', async () => {
     const source = '\u4eba\u7269\u8d44\u6599\n\u6797\u91ce——\u7a7f\u7070\u5927\u8863。\n\u5c0f\u96e8——\u7a7f\u9ec4\u96e8\u8863。\n\u5730\u70b9：\u96e8\u591c\u7ad9\u53f0。\n\u6797\u91ce\u8bf4：“\u4e00\u8d77\u8d70\u5417？”\n\u8fd9\u91cc\u8ba9\u73a9\u5bb6\u9009\u62e9：\u8d70 / \u7b49。\n\u5982\u679c\u9009\u62e9\u8d70：\n\u5c0f\u96e8\u56de\u7b54：“\u8d70\u5427。”\n\u5982\u679c\u9009\u62e9\u7b49：\n\u5c0f\u96e8\u56de\u7b54：“\u518d\u7b49\u7b49。”';
     const output = '**Character - \u6797\u91ce**\n*\u7a7f\u7070\u5927\u8863。*\n**Character - \u5c0f\u96e8**\n*\u7a7f\u9ec4\u96e8\u8863。*\n*\u5730\u70b9：\u96e8\u591c\u7ad9\u53f0。*\n\u6797\u91ce: \u4e00\u8d77\u8d70\u5417？\nO1: \u8d70 (jump O1)\nO2: \u7b49 (jump O2)\nO1 branch [O1 | \u5982\u679c\u9009\u62e9\u8d70：]\n\u5c0f\u96e8: \u8d70\u5427。\nO2 branch [O2 | \u5982\u679c\u9009\u62e9\u7b49：]\n\u5c0f\u96e8: \u518d\u7b49\u7b49。';
@@ -155,23 +181,23 @@ describe('legacy Script text conversion', () => {
   });
 
   it('rejects collapsing repeated dialogue', async () => {
-    jest.mocked(completeLlm).mockResolvedValue('Guide: "Hello."');
-    const result = await resolveScriptTextForImport('Guide: "Hello."\nGuide: "Hello."');
+    jest.mocked(completeLlm).mockResolvedValue('**Opening**\nGuide: "Hello."');
+    const result = await resolveScriptTextForImport('# Opening\nGuide: "Hello."\nGuide: "Hello."');
     expect(result.fallback).toBe(true);
   });
   it('rejects swapping dialogue between known speakers', async () => {
-    jest.mocked(completeLlm).mockResolvedValue('Tom: "Hello."\nGuide: "Goodbye."');
-    const result = await resolveScriptTextForImport('Guide: "Hello."\nTom: "Goodbye."');
+    jest.mocked(completeLlm).mockResolvedValue('**Opening**\nTom: "Hello."\nGuide: "Goodbye."');
+    const result = await resolveScriptTextForImport('# Opening\nGuide: "Hello."\nTom: "Goodbye."');
     expect(result.fallback).toBe(true);
   });
 
   it('rejects removing a speaker entirely', async () => {
-    jest.mocked(completeLlm).mockResolvedValue('Bob: Hello\nBob: Goodbye');
-    expect((await resolveScriptTextForImport('Alice: Hello\nBob: Goodbye')).fallback).toBe(true);
+    jest.mocked(completeLlm).mockResolvedValue('**Opening**\nBob: Hello\nBob: Goodbye');
+    expect((await resolveScriptTextForImport('# Opening\nAlice: Hello\nBob: Goodbye')).fallback).toBe(true);
   });
   it('rejects adding a duplicate dialogue', async () => {
-    jest.mocked(completeLlm).mockResolvedValue('Guide: Hello\nGuide: Hello');
-    expect((await resolveScriptTextForImport('Guide: Hello')).fallback).toBe(true);
+    jest.mocked(completeLlm).mockResolvedValue('**Opening**\nGuide: Hello\nGuide: Hello');
+    expect((await resolveScriptTextForImport('# Opening\nGuide: Hello')).fallback).toBe(true);
   });
 
   it('normalizes Markdown formatting into ordinary legacy dialogue', async () => {
