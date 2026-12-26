@@ -235,11 +235,8 @@ export function AddColumnModal({
       if (anchorRef?.current?.contains(target)) return;
       handleRequestClose();
     };
-    const timer = setTimeout(() => {
-      document.addEventListener('mousedown', handleClickOutside);
-    }, 0);
+    document.addEventListener('mousedown', handleClickOutside);
     return () => {
-      clearTimeout(timer);
       document.removeEventListener('mousedown', handleClickOutside);
     };
   }, [open, handleRequestClose, anchorRef]);

@@ -1,4 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { AssetRow } from '@/lib/types/libraryAssets';
+import { buildDerivedDialogueTableOperation } from '@/lib/script-system/scriptDialogueDerivedTableSync';
+import { listScriptSourceBlocks } from '@/lib/script-system/scriptDocumentBlocks';
 
 const read = jest.fn();
 const replaceDocumentAsAgent = jest.fn();
@@ -54,6 +57,7 @@ function originLibraryClient(
 describe('syncScriptDialogueDocument', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    prepareScriptDialogueDerivedTableOperations.mockReset();
     read.mockResolvedValue({
       documentId: DOCUMENT_ID,
       projectId: PROJECT_ID,
@@ -155,6 +159,115 @@ describe('syncScriptDialogueDocument', () => {
     });
 
     expect(result.updatedLibraryIds).toEqual([LIBRARY_ID]);
+  });
+
+  it.each(['Waves', ''])('saves expression %j when an imported cue was folded into dialogue', async (action) => {
+    const current = await read();
+    read.mockResolvedValue({
+      ...current,
+      markdown: '<BlockAnchor id="77777777-7777-4777-8777-777777777777" />Rain（Laughs）：Hello',
+    });
+    const fields = { typeKey: 'type', nameKey: 'name', contentKey: 'content' };
+    const legacyRows: AssetRow[] = [{
+      id: ROW_A, libraryId: LIBRARY_ID, name: 'Rain', rowIndex: 0,
+      propertyValues: { type: '2', name: 'Rain', content: 'Laughs\nHello', option0: 'Start a conversation' },
+    }];
+    const mirrorRows: AssetRow[] = [{ ...legacyRows[0], id: ROW_B, libraryId: 'mirror' }];
+    prepareScriptDialogueDerivedTableOperations.mockImplementationOnce(({ command }) => (
+      [legacyRows, mirrorRows].map((rows) => {
+        const operation = buildDerivedDialogueTableOperation(rows[0].libraryId, rows, fields, command);
+        if (!operation) throw new Error('DERIVED_TABLE_MAPPING_AMBIGUOUS');
+        return operation;
+      })
+    ));
+
+    await syncScriptDialogueDocument({
+      supabase: originLibraryClient('script'), actorUserId: USER_ID, projectId: PROJECT_ID,
+      libraryId: LIBRARY_ID, documentId: DOCUMENT_ID, expected: { epoch: 1, revision: 2 },
+      originScriptFingerprint: 'a'.repeat(32),
+      command: {
+        type: 'edit', role: 'action', blockId: ROW_A,
+        previousText: '', previousDialogue: 'Laughs\nHello', nextText: action,
+        speaker: 'Rain', dialogue: 'Laughs\nHello',
+      },
+    });
+
+    const transaction = replaceDocumentAsAgent.mock.calls[0][0];
+    expect(listScriptSourceBlocks(transaction.markdown).map((block) => block.text))
+      .toEqual([action ? `Rain（${action}）：Hello` : 'Rain：Hello']);
+    expect(transaction.derivedTableOperations).toEqual([
+      expect.objectContaining({ libraryId: LIBRARY_ID, speechRowId: ROW_A, action, dialogue: 'Hello' }),
+      expect.objectContaining({ libraryId: 'mirror', speechRowId: ROW_B, action, dialogue: 'Hello' }),
+    ]);
+  });
+
+  it('does not guess between repeated source lines with the same folded expression', async () => {
+    const current = await read();
+    read.mockResolvedValue({
+      ...current,
+      markdown: [
+        '<BlockAnchor id="77777777-7777-4777-8777-777777777777" />Rain（Laughs）：Hello',
+        '<BlockAnchor id="88888888-8888-4888-8888-888888888888" />Rain（Laughs）：Hello',
+      ].join('\n\n'),
+    });
+
+    await expect(syncScriptDialogueDocument({
+      supabase: originLibraryClient('script'), actorUserId: USER_ID, projectId: PROJECT_ID,
+      libraryId: LIBRARY_ID, documentId: DOCUMENT_ID, expected: { epoch: 1, revision: 2 },
+      command: {
+        type: 'edit', role: 'action', blockId: ROW_A,
+        previousText: '', previousDialogue: 'Laughs\nHello', nextText: 'Waves',
+        speaker: 'Rain', dialogue: 'Laughs\nHello',
+      },
+    })).rejects.toThrow('SOURCE_MAPPING_AMBIGUOUS');
+    expect(replaceDocumentAsAgent).not.toHaveBeenCalled();
+  });
+
+  it('requires and forwards the origin operation for an atomic Script insert', async () => {
+    const operation = {
+      type: 'insert',
+      libraryId: LIBRARY_ID,
+      typeFieldId: '99999999-9999-4999-8999-999999999999',
+      nameFieldId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      contentFieldId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      afterRowId: ROW_A,
+      insertAtStart: false,
+      speaker: 'Ada',
+      action: '',
+      dialogue: 'Again',
+      speechType: '1',
+    };
+    prepareScriptDialogueDerivedTableOperations.mockResolvedValueOnce([operation]);
+
+    await syncScriptDialogueDocument({
+      supabase: originLibraryClient('script'),
+      actorUserId: USER_ID,
+      projectId: PROJECT_ID,
+      libraryId: LIBRARY_ID,
+      documentId: DOCUMENT_ID,
+      expected: { epoch: 1, revision: 2 },
+      originScriptFingerprint: 'a'.repeat(32),
+      command: {
+        type: 'insert',
+        blockId: '99999999-9999-4999-8999-999999999999',
+        text: 'Ada：Again',
+        afterText: 'Ada：Hello',
+      },
+    });
+
+    expect(prepareScriptDialogueDerivedTableOperations).toHaveBeenCalledWith(
+      expect.objectContaining({ includeScriptLibraries: true }),
+    );
+    expect(replaceDocumentAsAgent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        derivedTableOperations: [operation],
+        originScript: {
+          libraryId: LIBRARY_ID,
+          expectedFingerprint: 'a'.repeat(32),
+        },
+      }),
+      expect.any(Object),
+    );
   });
 
   it('includes the linked Conversation operation when the edit originates in a Table', async () => {

@@ -10,6 +10,11 @@ import {
   StoryboardPermissionError,
   updateStoryboardMetadata,
 } from '@/lib/storyboard-system/storyboardService';
+import {
+  parseStoryboardContent,
+  type StoryboardAssetReference,
+  type StoryboardContent,
+} from '@/lib/storyboard-system/schema';
 
 type Context = { params: Promise<{ storyboardId: string }> };
 const uuid = z.string().uuid();
@@ -22,6 +27,40 @@ const metadataInput = z.object({
   name: z.string().trim().min(1).max(100),
   folderId: uuid.nullable(),
 });
+
+class StoryboardMediaReferenceError extends Error {}
+
+function sameAssetReference(
+  left: StoryboardAssetReference | undefined,
+  right: StoryboardAssetReference | undefined,
+): boolean {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
+function assertNoClientAuthoredMedia(
+  current: StoryboardContent,
+  incoming: StoryboardContent,
+): void {
+  const currentCharacters = new Map(current.characters.map((character) => [character.id, character]));
+  for (const character of incoming.characters) {
+    if (character.reference && !sameAssetReference(
+      character.reference,
+      currentCharacters.get(character.id)?.reference,
+    )) {
+      throw new StoryboardMediaReferenceError();
+    }
+  }
+  const currentShots = new Map(current.shots.map((shot) => [shot.id, shot]));
+  for (const shot of incoming.shots) {
+    const currentShot = currentShots.get(shot.id);
+    if (
+      (shot.artwork && !sameAssetReference(shot.artwork, currentShot?.artwork))
+      || (shot.backdrop && !sameAssetReference(shot.backdrop, currentShot?.backdrop))
+    ) {
+      throw new StoryboardMediaReferenceError();
+    }
+  }
+}
 
 const unauthorized = () =>
   NextResponse.json({ error: 'unauthorized' }, { status: 401 });
@@ -38,6 +77,9 @@ function errorResponse(error: unknown) {
   }
   if (error instanceof StoryboardPermissionError) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  }
+  if (error instanceof StoryboardMediaReferenceError) {
+    return NextResponse.json({ error: 'Invalid Storyboard media reference' }, { status: 422 });
   }
   if (error instanceof z.ZodError || (error as { code?: string } | null)?.code === '23514') {
     return NextResponse.json({ error: 'Invalid Storyboard request' }, { status: 422 });
@@ -72,10 +114,14 @@ export const PATCH = withAuth(async function PATCH(
     let storyboard;
     if (hasContent) {
       const parsed = saveInput.parse(body);
+      const current = await getStoryboard(supabase, storyboardId);
+      if (current.revision !== parsed.revision) throw new StoryboardConflictError();
+      const content = parseStoryboardContent(parsed.content);
+      assertNoClientAuthoredMedia(current.content, content);
       storyboard = await saveStoryboard(supabase, {
         storyboardId,
         revision: parsed.revision,
-        content: parsed.content,
+        content,
       });
     } else {
       const parsed = metadataInput.parse(body);

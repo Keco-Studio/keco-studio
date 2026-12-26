@@ -46,10 +46,11 @@ test.describe('MCP account connections page', () => {
 
     await login(page);
     await page.getByTestId('user-menu').click();
-    const mcpButton = page.getByRole('button', { name: 'MCP', exact: true });
-    const logoutButton = page.getByRole('button', { name: 'Logout', exact: true });
+    const menu = page.getByRole('menu', { name: 'Account menu' });
+    const mcpButton = menu.getByRole('menuitem', { name: 'MCP', exact: true });
+    const logoutButton = menu.getByRole('menuitem', { name: 'Logout', exact: true });
     await expect(mcpButton).toBeVisible();
-    expect(await mcpButton.evaluate((node) => node.nextElementSibling?.textContent)).toContain('Logout');
+    expect((await menu.getByRole('menuitem').allTextContents()).slice(-2)).toEqual(['MCP', 'Logout']);
     await expect(logoutButton).toBeVisible();
     await mcpButton.click();
     await expect(page).toHaveURL(/\/mcp$/);

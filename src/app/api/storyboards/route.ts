@@ -6,6 +6,7 @@ import {
   getUserProjectRole,
 } from '@/lib/services/authorizationService';
 import {
+  createScriptStoryboard,
   createStoryboard,
   listStoryboards,
   StoryboardPermissionError,
@@ -61,6 +62,18 @@ export const POST = withAuth(async function POST(
     if (!['owner', 'admin', 'editor'].includes(role)) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
+    if (input.scriptLibraryId) {
+      const existing = (await listStoryboards(supabase, input.projectId))
+        .filter((storyboard) => (
+          storyboard.source_script_library_id === input.scriptLibraryId
+        ))
+        .sort((left, right) => (
+          Date.parse(right.updated_at) - Date.parse(left.updated_at)
+        ))[0];
+      if (existing) {
+        return NextResponse.json({ storyboard: existing, reused: true });
+      }
+    }
     const flow = input.scriptLibraryId
       ? await readScriptFlow({
           supabase,
@@ -80,12 +93,27 @@ export const POST = withAuth(async function POST(
           name: input.name,
         }
       : undefined;
+    if (content && input.scriptLibraryId) {
+      const result = await createScriptStoryboard(supabase, {
+        projectId: input.projectId,
+        folderId: input.folderId,
+        name: input.name,
+        scriptLibraryId: input.scriptLibraryId,
+        content,
+      });
+      return NextResponse.json(
+        {
+          storyboard: result.storyboard,
+          ...(result.reused ? { reused: true } : {}),
+        },
+        { status: result.reused ? 200 : 201 },
+      );
+    }
     const storyboard = await createStoryboard(supabase, {
       projectId: input.projectId,
       folderId: input.folderId,
       name: input.name,
       createdBy: user.id,
-      ...(content ? { content } : {}),
     });
     return NextResponse.json({ storyboard }, { status: 201 });
   } catch (error) {

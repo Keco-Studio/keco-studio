@@ -22,6 +22,9 @@ jest.mock('@/lib/server/storyboardGeneration', () => ({
   StoryboardGenerationError: class StoryboardGenerationError extends Error {
     constructor(message: string, readonly status: number) { super(message); }
   },
+  StoryboardGenerationCleanupError: class StoryboardGenerationCleanupError extends Error {
+    constructor(readonly storyboard: unknown) { super('generation_cleanup_failed'); }
+  },
   generateStoryboardAction: (...args: unknown[]) => generateStoryboardAction(...args),
 }));
 
@@ -111,5 +114,24 @@ describe('Storyboard generation API', () => {
       error: 'Storyboard generation failed. The previous file was preserved.',
     });
     expect(consoleError).toHaveBeenCalled();
+  });
+
+  it('returns the committed generation result with a deterministic cleanup warning', async () => {
+    const { StoryboardGenerationCleanupError } = jest.requireMock('@/lib/server/storyboardGeneration') as {
+      StoryboardGenerationCleanupError: new (storyboard: unknown) => Error;
+    };
+    const storyboard = { id: STORYBOARD_ID, revision: 3 };
+    generateStoryboardAction.mockRejectedValue(new StoryboardGenerationCleanupError(storyboard));
+
+    const response = await request({
+      action: 'shot-artwork', revision: 2, shotId: 'door', brief: '',
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({
+      storyboard,
+      warning: 'Artwork was saved, but previous media cleanup must be retried.',
+      code: 'generation_cleanup_failed',
+    });
   });
 });

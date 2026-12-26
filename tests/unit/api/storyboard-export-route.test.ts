@@ -3,6 +3,8 @@ import { NextRequest } from 'next/server';
 const getStoryboard = jest.fn();
 let authenticated = true;
 const download = jest.fn();
+const maybeSingle = jest.fn();
+const query = { select: jest.fn(), eq: jest.fn(), maybeSingle };
 let storyboard: { name: string; [key: string]: unknown };
 
 jest.mock('@/lib/auth/route-auth', () => ({
@@ -10,7 +12,7 @@ jest.mock('@/lib/auth/route-auth', () => ({
     if (!authenticated) return Response.json({ error: 'unauthorized' }, { status: 401 });
     return handler(request, context, {
       user: { id: '44444444-4444-4444-8444-444444444444' },
-      supabase: { storage: { from: () => ({ download }) } },
+      supabase: { from: () => query, storage: { from: () => ({ download }) } },
     });
   },
 }));
@@ -64,6 +66,79 @@ describe('Storyboard HTML export API', () => {
       data: new Blob([Buffer.from('png-bytes')], { type: 'image/png' }),
       error: null,
     });
+    query.select.mockReset().mockReturnValue(query);
+    query.eq.mockReset().mockReturnValue(query);
+    maybeSingle.mockReset();
+  });
+
+  function linkSharedPortrait() {
+    storyboard.source_script_library_id = '77777777-7777-4777-8777-777777777777';
+    const content = storyboard.content as { characters: unknown[] };
+    content.characters = [{
+      id: 'visitor', name: 'Visitor', appearance: 'Blue coat',
+      scriptCharacterId: '66666666-6666-4666-8666-666666666666',
+    }];
+    maybeSingle.mockResolvedValueOnce({ data: { portrait_asset_id: 'portrait-asset' }, error: null });
+    maybeSingle.mockResolvedValueOnce({ data: {
+      storage_bucket: 'project-assets', storage_path: `actor/${PROJECT_ID}/character/portrait.png`, mime_type: 'image/png',
+    }, error: null });
+  }
+
+  it('serves an already generated Script portrait for a linked Storyboard character', async () => {
+    linkSharedPortrait();
+    const response = await GET(
+      new NextRequest(`https://example.test/api/storyboards/${STORYBOARD_ID}/export?characterId=visitor`),
+      { params: Promise.resolve({ storyboardId: STORYBOARD_ID }) },
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toBe('image/png');
+    expect(Buffer.from(await response.arrayBuffer())).toEqual(Buffer.from('png-bytes'));
+    expect(query.eq).toHaveBeenCalledWith('project_id', PROJECT_ID);
+    expect(query.eq).toHaveBeenCalledWith('script_library_id', '77777777-7777-4777-8777-777777777777');
+    expect(download).toHaveBeenCalledWith(`actor/${PROJECT_ID}/character/portrait.png`);
+  });
+
+  it('embeds reused Script portraits in the self-contained export', async () => {
+    linkSharedPortrait();
+    const response = await GET(
+      new NextRequest(`https://example.test/api/storyboards/${STORYBOARD_ID}/export`),
+      { params: Promise.resolve({ storyboardId: STORYBOARD_ID }) },
+    );
+
+    expect(response.status).toBe(200);
+    expect(download).toHaveBeenCalledWith(`actor/${PROJECT_ID}/character/portrait.png`);
+    const html = await response.text();
+    const player = JSON.parse(/const board=(.*?);document.title/.exec(html)![1]);
+    expect(player.characters[0].reference.dataUrl).toBe(`data:image/png;base64,${Buffer.from('png-bytes').toString('base64')}`);
+  });
+
+  it('does not serve a linked portrait outside the Storyboard project', async () => {
+    linkSharedPortrait();
+    maybeSingle.mockReset()
+      .mockResolvedValueOnce({ data: { portrait_asset_id: 'portrait-asset' }, error: null })
+      .mockResolvedValueOnce({ data: {
+        storage_bucket: 'project-assets', storage_path: 'actor/other-project/portrait.png', mime_type: 'image/png',
+      }, error: null });
+    const response = await GET(
+      new NextRequest(`https://example.test/api/storyboards/${STORYBOARD_ID}/export?characterId=visitor`),
+      { params: Promise.resolve({ storyboardId: STORYBOARD_ID }) },
+    );
+
+    expect(response.status).toBe(404);
+    expect(download).not.toHaveBeenCalled();
+  });
+
+  it('does not export a missing shared portrait as an empty reference', async () => {
+    linkSharedPortrait();
+    maybeSingle.mockReset().mockResolvedValue({ data: null, error: null });
+    const response = await GET(
+      new NextRequest(`https://example.test/api/storyboards/${STORYBOARD_ID}/export`),
+      { params: Promise.resolve({ storyboardId: STORYBOARD_ID }) },
+    );
+
+    expect(response.status).toBe(502);
+    expect(download).not.toHaveBeenCalled();
   });
 
   it('downloads referenced project media and returns one self-contained HTML file', async () => {
@@ -106,6 +181,20 @@ describe('Storyboard HTML export API', () => {
     expect(Buffer.from(await response.arrayBuffer())).toEqual(Buffer.from('png-bytes'));
     expect(download).toHaveBeenCalledTimes(1);
     expect(download).toHaveBeenCalledWith(characterPath);
+  });
+
+  it('returns only the requested authenticated shot artwork for strip thumbnails', async () => {
+    const response = await GET(
+      new NextRequest(`https://example.test/api/storyboards/${STORYBOARD_ID}/export?shotImageId=door`),
+      { params: Promise.resolve({ storyboardId: STORYBOARD_ID }) },
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toBe('image/png');
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    expect(Buffer.from(await response.arrayBuffer())).toEqual(Buffer.from('png-bytes'));
+    expect(download).toHaveBeenCalledTimes(1);
+    expect(download).toHaveBeenCalledWith(path);
   });
 
   it('returns preview HTML when the Storyboard name contains Unicode characters', async () => {

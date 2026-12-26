@@ -5,6 +5,7 @@ import { parseRouteParams, SPECIAL_ROUTE_SEGMENTS } from '@/lib/utils/routeParam
 
 const read = (path: string) => readFileSync(join(process.cwd(), path), 'utf8');
 const topBar = read('src/components/layout/TopBar.tsx');
+const accountMenu = read('src/components/layout/UserAccountMenu.tsx');
 const page = read('src/app/(dashboard)/mcp/page.tsx');
 const desktopAgentStatus = read('src/components/mcp/DesktopAgentStatus.tsx');
 const commands = read('src/components/mcp/McpConnectionCommands.tsx');
@@ -14,12 +15,13 @@ const dashboardLayout = read('src/components/layout/DashboardLayout.tsx');
 const dashboardCss = read('src/components/layout/DashboardLayout.module.css');
 
 describe('MCP account page wiring', () => {
-  it('puts MCP immediately above Logout and routes to the account page', () => {
-    const menu = topBar.slice(topBar.indexOf('{showUserMenu &&'));
+  it('puts MCP before Logout in the shared avatar menu and routes to the account page', () => {
+    expect(topBar).toContain('<UserAccountMenu');
+    const menu = accountMenu.slice(accountMenu.indexOf('{open && ('));
     expect(menu.indexOf('MCP')).toBeGreaterThan(-1);
     expect(menu.indexOf('MCP')).toBeLessThan(menu.indexOf('Logout'));
-    expect(topBar).toContain("router.push('/mcp')");
-    expect(topBar).toMatch(/handleMcpNavigation[\s\S]+setShowUserMenu\(false\)/);
+    expect(menu).toContain("navigate('/mcp')");
+    expect(accountMenu).toMatch(/const navigate = [\s\S]+setOpen\(false\);\s+router.push\(href\)/);
   });
 
   it('treats /mcp as an account route rather than a project ID', () => {

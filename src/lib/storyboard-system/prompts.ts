@@ -21,7 +21,7 @@ export function storyboardCharacterReferencePrompt(
 ) {
   const character = content.characters.find((item) => item.id === characterId);
   if (!character) throw new Error('Character not found');
-  return `Single isolated transparent full-body pixel-art character reference, neutral standing pose, feet visible, no environment. ${character.name}: ${character.appearance}`;
+  return `Single isolated transparent full-body pixel-art character reference, neutral standing pose, feet visible, no environment. Full color, clearly rendered facial features, distinct hair and clothing details, shaded pixel clusters. ${character.name}: ${character.appearance}`;
 }
 
 export function storyboardShotArtworkPrompt(

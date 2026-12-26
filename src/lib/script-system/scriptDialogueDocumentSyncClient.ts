@@ -8,12 +8,15 @@ export type ScriptDialogueDocumentSyncInput = {
   documentId: string;
   expected: DocumentStateToken;
   command: ScriptDialogueDocumentCommand;
+  synchronizeOriginScript?: boolean;
 };
 
 export type ScriptDialogueDocumentSyncResult = {
   state: { markdown: string; token: DocumentStateToken };
   plotPlan?: StoryPlotPlan;
   updatedLibraryIds?: string[];
+  changedBlockIds?: string[];
+  appliedCommand?: ScriptDialogueDocumentCommand;
 };
 
 export type ScriptDialogueDocumentSyncError = Error & {

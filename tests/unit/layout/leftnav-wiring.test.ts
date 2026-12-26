@@ -133,14 +133,13 @@ describe('LeftNav wiring', () => {
     const markup = renderToStaticMarkup(React.createElement(LeftNav));
     const controls = [...markup.matchAll(/<button[^>]*aria-label="([^"]+)"/g)].map((match) => match[1]);
 
-    expect(controls.slice(0, 10)).toEqual([
+    expect(controls.slice(0, 9)).toEqual([
       'Keco 101',
       'Library',
       'Design',
       'Simulator',
-      'Script',
+      'Story',
       'Level Design',
-      'Storyboard',
       'Map',
       'GDD',
       'System Designer',

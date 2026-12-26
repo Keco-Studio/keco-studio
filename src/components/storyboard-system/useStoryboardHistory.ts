@@ -24,6 +24,11 @@ export function useStoryboardHistory<T>(initial: T, limit = 50) {
   };
 
   const replace = (present: T) => setHistory({ past: [], present, future: [] });
+  const rebase = (transform: (value: T) => T) => setHistory((current) => ({
+    past: current.past.map(transform),
+    present: transform(current.present),
+    future: current.future.map(transform),
+  }));
   const undo = () => setHistory((current) => {
     const previous = current.past.at(-1);
     if (!previous) return current;
@@ -47,6 +52,7 @@ export function useStoryboardHistory<T>(initial: T, limit = 50) {
     value: history.present,
     change,
     replace,
+    rebase,
     undo,
     redo,
     canUndo: history.past.length > 0,

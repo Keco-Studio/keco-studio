@@ -6,7 +6,11 @@ export type {
   ResolvedAuditedStory as ResolvedStory,
   StoryPlanProgressEvent as ImportProgressEvent,
 } from '@/lib/story-plan/conversion';
-export type ResolveStoryOptions = ResolveStoryPlanOptions & { scriptTextSyntax?: boolean };
+export type ResolveStoryOptions = ResolveStoryPlanOptions & {
+  scriptTextSyntax?: boolean;
+  creativeExpansion?: boolean;
+  trustedScriptSyntax?: boolean;
+};
 
 export function resolveStoryForImport(sourceText: string, options: ResolveStoryOptions = {}) {
   const { scriptTextSyntax, ...conversionOptions } = options;

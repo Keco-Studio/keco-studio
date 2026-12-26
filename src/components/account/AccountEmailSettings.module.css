@@ -101,6 +101,61 @@
   color: #b42318;
 }
 
+.preferenceFields {
+  display: grid;
+  gap: 16px;
+}
+
+.preferenceOption {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.preferenceOption input {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  accent-color: #2563eb;
+}
+
+.preferenceActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 24px;
+}
+
+.preferenceActions button {
+  padding: 8px 14px;
+  border: 1px solid #d5dbe5;
+  border-radius: 8px;
+  background: white;
+  color: #334155;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.preferenceActions button[type='submit'] {
+  border-color: #2563eb;
+  background: #2563eb;
+  color: white;
+}
+
+.preferenceActions button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.preferenceActions button:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
 @media (max-width: 640px) {
   .page {
     padding: 24px 18px 40px;

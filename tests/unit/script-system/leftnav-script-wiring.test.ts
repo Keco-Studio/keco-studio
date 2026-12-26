@@ -18,12 +18,12 @@ describe('Keco Script LeftNav wiring', () => {
     expect(isScriptSystemPath('/proj/doc/x')).toBe(false);
   });
 
-  it('LeftNav includes Script control between Simulation and GDD', () => {
+  it('LeftNav includes Story control between Simulation and GDD', () => {
     const source = read('src/components/layout/LeftNav.tsx');
-    expect(source).toContain('aria-label="Script"');
+    expect(source).toContain('aria-label="Story"');
     expect(source).toContain("navigate('script')");
     const sim = source.indexOf('aria-label="Simulator"');
-    const script = source.indexOf('aria-label="Script"');
+    const script = source.indexOf('aria-label="Story"');
     const gameDesignSystem = source.indexOf('aria-label="GDD"');
     expect(sim).toBeGreaterThan(-1);
     expect(script).toBeGreaterThan(sim);

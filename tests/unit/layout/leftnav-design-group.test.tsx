@@ -39,14 +39,22 @@ describe('LeftNav Design group', () => {
 
     expect(designButton.getAttribute('aria-expanded')).toBe('true');
     const designGroup = screen.getByRole('group', { name: 'Design tools' });
-      const childLabels = within(designGroup)
-        .getAllByRole('button')
-        .map((button) => button.getAttribute('aria-label'));
-    expect(childLabels).toEqual(['Simulator', 'Script', 'Level Design', 'Storyboard', 'Map', 'GDD', 'System Designer']);
+    const childLabels = within(designGroup)
+      .getAllByRole('button')
+      .map((button) => button.getAttribute('aria-label'));
+    expect(childLabels).toEqual(['Simulator', 'Story', 'Level Design', 'Map', 'GDD', 'System Designer']);
 
     fireEvent.click(designButton);
     expect(screen.queryByRole('group', { name: 'Design tools' })).toBeNull();
     expect(designButton.getAttribute('aria-controls')).toBeNull();
+  });
+
+  it('labels the script navigation button as Story', () => {
+    mockPathname = '/script-system/project-1';
+    render(<LeftNav />);
+
+    expect(screen.getByRole('button', { name: 'Story' }).textContent).toBe('Story');
+    expect(screen.queryByRole('button', { name: 'Script' })).toBeNull();
   });
 
   it('centers the disclosure mark below the Design pen icon', () => {
@@ -82,9 +90,8 @@ describe('LeftNav Design group', () => {
 
   it.each([
     ['/simulation-system', 'Simulator'],
-    ['/script-system/project-1', 'Script'],
+    ['/script-system/project-1', 'Story'],
     ['/level-design', 'Level Design'],
-    ['/storyboard-system/project-1', 'Storyboard'],
     ['/create-map', 'Map'],
     ['/gdd', 'GDD'],
     ['/system-designer', 'System Designer'],
@@ -109,7 +116,7 @@ describe('LeftNav Design group', () => {
     rerender(<LeftNav />);
 
     expect(screen.getByRole('button', { name: 'Design' }).getAttribute('aria-expanded')).toBe('true');
-    expect(screen.getByRole('button', { name: 'Script' }).getAttribute('aria-current')).toBe('page');
+    expect(screen.getByRole('button', { name: 'Story' }).getAttribute('aria-current')).toBe('page');
   });
 
   it('reopens when returning to the same Design route', () => {

@@ -50,28 +50,6 @@ describe('Keco Script split view wiring', () => {
     expect(source).not.toContain('LibraryAssetsTable');
   });
 
-  it('ScriptSplitView wires VN pane, divider persistence, and TopBar Flow chart toggle', () => {
-    const source = read(
-      'src/components/script-system/ScriptSplitView.tsx'
-    );
-    expect(source).toContain('VisualNovelScriptView');
-    expect(source).toContain('FlowChartPanel');
-    expect(source).not.toContain('ScriptStructurePanel');
-    expect(source).toContain('ScriptWorkspaceToolbar');
-    expect(source).toContain('readSplitRatio');
-    expect(source).toContain('writeSplitRatio');
-    expect(source).toMatch(/mousemove|mouseup/);
-    expect(source).toContain('240');
-    expect(source).toMatch(/collapse|collapsed|setCollapsed/i);
-    expect(source).toContain('SCRIPT_FLOW_CHART_TOGGLE_EVENT');
-    expect(source).toContain('broadcastScriptFlowChartState');
-    expect(source).toContain('selectedPlotNodeId');
-    expect(source).toContain('selectedRows');
-    expect(source).toContain('mode="plot-node"');
-    expect(source).not.toContain('Show Flow chart');
-    expect(source).not.toContain('summarizeScriptPlotTitlesClient');
-  });
-
   it('TopBar Script actions reuse Share and Flow chart toggle', () => {
     const topBar = read('src/components/layout/TopBar.tsx');
     const actions = read(

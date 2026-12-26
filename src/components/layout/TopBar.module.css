@@ -984,66 +984,6 @@
   margin-left: 0.5rem;
 }
 
-.userAvatar {
-  width: 30px;
-  height: 30px;
-  border-radius: 1rem;
-  background: transparent;
-  border: none;
-  padding: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 1.25rem;
-  font-weight: 600;
-  color: #21272a;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-.userAvatar:hover {
-  transform: scale(1.05);
-}
-
-/* Style the Ant Design Avatar inside the button */
-.userAvatar :global(.ant-avatar) {
-  border-radius: 1rem;
-  transition: all 0.2s;
-}
-
-.userAvatar:hover :global(.ant-avatar) {
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
-}
-
-.userMenu {
-  position: absolute;
-  top: calc(100% + 0.5rem);
-  right: 0;
-  background: white;
-  border: 1px solid #e2e8f0;
-  border-radius: 0.5rem;
-  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
-  z-index: 100;
-  min-width: 120px;
-  overflow: hidden;
-}
-
-.userMenuItem {
-  width: 100%;
-  padding: 0.75rem 1rem;
-  border: none;
-  background: none;
-  text-align: left;
-  font-size: 0.875rem;
-  color: #334155;
-  cursor: pointer;
-  transition: background-color 0.2s;
-}
-
-.userMenuItem:hover {
-  background-color: var(--keco-blue-tint-soft);
-}
-
 .button {
   border-radius: 9999px;
   background-color: white;

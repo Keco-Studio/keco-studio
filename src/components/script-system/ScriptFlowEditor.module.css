@@ -29,3 +29,8 @@
 .wireActionRow [role=status] { flex:1 1 8em; }
 .wireActionRow button { flex:none; white-space:nowrap; }
 .wireActionRow button:disabled { opacity:.5; cursor:default; }
+
+.flowDiagnostics { flex:0 0 auto; }
+.flowDiagnostics summary { cursor:pointer; color:#334155; font-weight:600; }
+.flowDiagnostics[open] { display:grid; gap:4px; width:100%; }
+.flowDiagnostics [role=alert] { color:#b45309; }

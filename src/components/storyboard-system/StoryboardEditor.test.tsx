@@ -157,6 +157,49 @@ describe('Storyboard editor', () => {
     );
   });
 
+  it('generates a reference from the attached character panel and persists the returned asset', async () => {
+    const generatedContent = {
+      ...row.content,
+      characters: [{
+        ...row.content.characters[0],
+        reference: {
+          path: 'private/generated-visitor.png',
+          mimeType: 'image/png' as const,
+          width: 48,
+          height: 80,
+        },
+      }],
+    };
+    (global.fetch as jest.Mock).mockImplementation(async (url: string, init?: RequestInit) => {
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      if (String(url).endsWith('/generate')) {
+        return {
+          ok: true,
+          json: async () => ({ storyboard: { ...row, revision: 3, content: generatedContent } }),
+        } as Response;
+      }
+      return { ok: true, json: async () => ({ storyboard: { ...row, revision: 3, content: body.content ?? row.content } }) } as Response;
+    });
+    renderEditor();
+    fireEvent.click(screen.getByRole('tab', { name: 'Characters' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit profile' }));
+    const panel = screen.getByRole('dialog', { name: 'Visitor profile' });
+
+    fireEvent.click(within(panel).getByRole('button', { name: 'Generate reference for Visitor' }));
+
+    await waitFor(() => expect(screen.getAllByRole('img', { name: 'Visitor reference' }).length).toBeGreaterThan(0));
+    const draft = window.localStorage.getItem(
+      'keco.storyboard.draft.v1:user-1:11111111-1111-4111-8111-111111111111',
+    );
+    expect(draft).toContain('private/generated-visitor.png');
+    const generateCall = (global.fetch as jest.Mock).mock.calls.find(([url]) => String(url).endsWith('/generate'));
+    expect(JSON.parse(String(generateCall?.[1]?.body))).toEqual({
+      action: 'character-reference',
+      revision: 2,
+      characterId: 'visitor',
+    });
+  });
+
   it('shows character generation errors beside the Generate controls and clears busy state', async () => {
     (global.fetch as jest.Mock).mockImplementation(async (url: string) => {
       if (String(url).endsWith('/generate')) {
@@ -189,6 +232,7 @@ describe('Storyboard editor', () => {
   it('removes manual shot camera controls and warns only when preview needs missing character art', async () => {
     renderEditor();
     fireEvent.click(screen.getByRole('tab', { name: 'Shot Script' }));
+    await screen.findByTitle('Current shot preview');
 
     expect(screen.queryByText('Camera movement')).toBeNull();
     expect(screen.queryByText('Duration (seconds)')).toBeNull();
@@ -200,12 +244,13 @@ describe('Storyboard editor', () => {
     expect(screen.getByText(/1 character reference is missing/)).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Continue anyway' }));
-    expect(screen.getByRole('dialog', { name: 'Storyboard preview' })).toBeTruthy();
+    expect(await screen.findByRole('dialog', { name: 'Storyboard preview' })).toBeTruthy();
   });
 
-  it('warns before generating shot artwork when character art is missing', () => {
+  it('warns before generating shot artwork when character art is missing', async () => {
     renderEditor();
     fireEvent.click(screen.getByRole('tab', { name: 'Shot Script' }));
+    await screen.findByTitle('Current shot preview');
     fireEvent.click(screen.getByRole('button', { name: 'Generate artwork' }));
 
     expect(screen.getByRole('alertdialog', { name: 'Character artwork needed' })).toBeTruthy();
@@ -236,12 +281,12 @@ describe('Storyboard editor', () => {
     await screen.findByTitle('Current shot preview');
   });
 
-  it('opens full preview as an overlay and closes back to editing', () => {
+  it('opens full preview as an overlay and closes back to editing', async () => {
     renderEditor();
     fireEvent.click(screen.getByRole('button', { name: 'Full preview' }));
     fireEvent.click(screen.getByRole('button', { name: 'Continue anyway' }));
 
-    const dialog = screen.getByRole('dialog', { name: 'Storyboard preview' });
+    const dialog = await screen.findByRole('dialog', { name: 'Storyboard preview' });
     expect(within(dialog).getByTitle('Playable Storyboard')).toBeTruthy();
     expect(screen.getAllByRole('tab')).toHaveLength(3);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close preview' }));

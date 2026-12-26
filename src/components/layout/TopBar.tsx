@@ -8,7 +8,7 @@ import { useSupabase } from '@/lib/SupabaseContext';
 import Image from 'next/image';
 import { useRef, useState, useEffect, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { Avatar, Dropdown } from 'antd';
+import { Dropdown } from 'antd';
 import { DownloadOutlined, HistoryOutlined } from '@ant-design/icons';
 import { getUserAvatarColor } from '@/lib/utils/avatarColors';
 import styles from './TopBar.module.css';
@@ -17,7 +17,6 @@ import { ShareButton } from '@/components/shared/ShareButton';
 import homeMorehorizontalIcon from '@/assets/images/homeMorehorizontalIcon.svg';
 import homeQuestionIcon from '@/assets/images/homeQuestionIcon.svg';
 import homeMessageIcon from '@/assets/images/loginMessageIcon.svg';
-import homeDefaultUserIcon from '@/assets/images/homeDefaultUserIcon.svg';
 import topbarPredefinePublishIcon from '@/assets/images/topbarPredefinePublishIcon.svg';
 import assetViewIcon from '@/assets/images/assetViewIcon.svg';
 import assetEditIcon from '@/assets/images/assetEditIcon.svg';
@@ -28,7 +27,7 @@ import { LibraryHeader } from '@/components/libraries/LibraryHeader';
 import { InviteCollaboratorModal } from '@/components/collaboration/InviteCollaboratorModal';
 import { PresenceMembersStack } from '@/components/collaboration/PresenceMembersStack';
 import { showSuccessToast, showErrorToast } from '@/lib/utils/toast';
-import type { PresenceState, CollaboratorRole } from '@/lib/types/collaboration';
+import { ROLE_PERMISSIONS, type PresenceState, type CollaboratorRole } from '@/lib/types/collaboration';
 import searchIcon from "@/assets/images/searchIcon.svg";
 import closeIcon from '@/assets/images/closeIcon32.svg';
 import findCellContentIcon from '@/assets/images/findCellContentIcon.png';
@@ -55,6 +54,7 @@ import {
   type DocumentPresenceUpdateDetail,
 } from '@/components/documents/documentPresenceEvents';
 import { useKecoAdminAccess } from '@/lib/hooks/useKecoAdminAccess';
+import { UserAccountMenu } from './UserAccountMenu';
 import { uploadProjectAssets } from '@/lib/services/projectAssetUploadContract';
 import {
   GAME_ASSETS_DISPLAY_NAME,
@@ -152,8 +152,6 @@ export function TopBar({ breadcrumb = [], showCreateProjectBreadcrumb: propShowC
   const supabase = useSupabase();
   const { data: projectRole } = useProjectRoleQuery(currentProjectId, userId);
   const userRole = projectRole?.role ?? null;
-  const [showUserMenu, setShowUserMenu] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
   const [assetMode, setAssetMode] = useState<AssetMode>('edit');
   const [isCreatingNewAsset, setIsCreatingNewAsset] = useState(false);
   const [libraryViewMode, setLibraryViewMode] = useState<'list' | 'grid'>('grid');
@@ -180,7 +178,6 @@ export function TopBar({ breadcrumb = [], showCreateProjectBreadcrumb: propShowC
   // Resolve display name: prefer username, then full_name, then email
   const displayName =
     userProfile?.username || userProfile?.full_name || userProfile?.email || 'Guest';
-  const avatarInitial = displayName.charAt(0).toUpperCase();
 
   useEffect(() => {
     if (!onCreateMap) {
@@ -611,23 +608,6 @@ export function TopBar({ breadcrumb = [], showCreateProjectBreadcrumb: propShowC
     return `${trimmed.slice(0, maxLength)}...`;
   };
 
-  // Close user menu when clicking outside
-  useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
-        setShowUserMenu(false);
-      }
-    };
-
-    if (showUserMenu) {
-      document.addEventListener('mousedown', handleClickOutside);
-    }
-
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
-    };
-  }, [showUserMenu]);
-
   // Close search dropdown when clicking outside
   useEffect(() => {
     const handler = (event: MouseEvent) => {
@@ -910,33 +890,6 @@ export function TopBar({ breadcrumb = [], showCreateProjectBreadcrumb: propShowC
     if (path && index < displayBreadcrumbs.length - 1) {
       router.push(path);
     }
-  };
-
-  const handleLogout = async () => {
-    setShowUserMenu(false);
-    await signOut();
-    // Navigate to /projects after logout
-    router.push('/projects');
-  };
-
-  const handleMcpNavigation = () => {
-    setShowUserMenu(false);
-    router.push('/mcp');
-  };
-
-  const handleAccountNavigation = () => {
-    setShowUserMenu(false);
-    router.push('/account');
-  };
-
-  const handleKecoAdminNavigation = () => {
-    setShowUserMenu(false);
-    router.push('/keco-admin');
-  };
-
-  const handleBillingNavigation = () => {
-    setShowUserMenu(false);
-    router.push('/billing');
   };
 
   const isPredefine = isPredefinePage;
@@ -1921,75 +1874,15 @@ export function TopBar({ breadcrumb = [], showCreateProjectBreadcrumb: propShowC
 
       <div className={styles.right}>
         {renderRightContent()}
-        <div className={styles.userContainer} ref={menuRef}>
-          <button
-            className={styles.userAvatar}
-            onClick={() => setShowUserMenu(!showUserMenu)}
-            aria-label="User menu"
-            data-testid="user-menu"
-            type="button"
-          >
-            {userProfile ? (
-              <Avatar
-                size={30}
-                style={{
-                  backgroundColor: userAvatarColor,
-                  borderRadius: '16px',
-                  cursor: 'pointer',
-                  fontSize: '21px',
-                  fontWeight: 600,
-                }}
-              >
-                {avatarInitial}
-              </Avatar>
-            ) : (
-              /* Fallback avatar icon for guests */
-              <Image src={homeDefaultUserIcon} alt="User" width={20} height={20} className="icon-20" />
-            )}
-          </button>
-          {showUserMenu && (
-            <div className={styles.userMenu}>
-              <button
-                type="button"
-                className={styles.userMenuItem}
-                onClick={handleAccountNavigation}
-              >
-                Account
-              </button>
-              <button
-                type="button"
-                className={styles.userMenuItem}
-                onClick={handleBillingNavigation}
-                data-testid="user-menu-billing"
-              >
-                Billing
-              </button>
-              <button
-                type="button"
-                className={styles.userMenuItem}
-                onClick={handleMcpNavigation}
-              >
-                MCP
-              </button>
-              {isKecoAdmin ? (
-                <button
-                  type="button"
-                  className={styles.userMenuItem}
-                  onClick={handleKecoAdminNavigation}
-                  data-testid="user-menu-keco-admin"
-                >
-                  Keco Admin
-                </button>
-              ) : null}
-              <button
-                type="button"
-                className={styles.userMenuItem}
-                onClick={handleLogout}
-              >
-                Logout
-              </button>
-            </div>
-          )}
+        <div className={styles.userContainer}>
+          <UserAccountMenu
+            userProfile={userProfile ?? null}
+            projectId={searchProjectId ?? null}
+            projectName={projects.find((project) => project.id === searchProjectId)?.name ?? null}
+            canInvite={Boolean(userRole && ROLE_PERMISSIONS[userRole].canInvite && searchProjectId === currentProjectId)}
+            isKecoAdmin={isKecoAdmin}
+            onSignOut={signOut}
+          />
         </div>
       </div>
 

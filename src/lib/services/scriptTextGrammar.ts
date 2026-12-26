@@ -38,3 +38,33 @@ O2 branch [O2 | Right]
 Guide: Busy.
 The two branches above end independently; do not append a merge.
 If asked to repair, fix the supplied error while retaining all original content.`;
+
+/** Agent creation may expand a brief; imported documents continue using the strict rules above. */
+export const SCRIPT_TEXT_CREATION_RULES = `Create a complete Keco Script from the user's creative brief.
+Return only the complete Script text. Never return JSON, Markdown fences, commentary or an explanation.
+The brief authorizes you to invent scene narration, dialogue and choices that serve the requested story. Keep the language of the brief.
+Do not include the brief itself as an instruction or preface in the Script.
+Put titles in double asterisks, narration in single asterisks, and dialogue in Speaker: Dialogue text form without quotation marks.
+Do not prepend format names such as Title:, Branch: or Merge:. They are not Script syntax.
+This is a complete example of the exact syntax; replace its story text with your own and do not wrap the output in code fences:
+**Title text**
+*Scene description.*
+Guide: Choose a road.
+O1: Left (jump O1)
+O2: Right (jump O2)
+O1 branch [O1 | Left]
+Guide: The left road is quiet.
+(Jump Oend)
+O2 branch [O2 | Right]
+Guide: The right road is busy.
+(Jump Oend)
+Oend merge [Oend | Arrival]
+*Both roads reach the village.*
+Nested choices use unique identifiers such as O1A and matching branch declarations in the same syntax.
+Each choice identifier before the colon must be globally unique across the entire Script, including later scenes and nested choices. Never restart option numbering at O1/O2 for a new choice group; use O3/O4 or O1A/O1B instead. Choice identifiers and their jump targets are separate: changing an option identifier does not change its destination.
+Use ASCII syntax punctuation in structural markers. Labels must start with an ASCII letter, contain only letters, digits, underscores or hyphens, and be at most 64 characters long.
+Every choice jump must match exactly one branch or merge label. Every branch or merge declaration must be followed by story content.
+The description inside declaration brackets is metadata, not story content. Never end the Script with an empty branch or merge declaration; write its actual narration or dialogue after it.
+Independent endings need no jump or merge. Add a shared merge only when both paths genuinely continue into the same scene.
+Choices are optional; do not force a branch when the brief calls for a linear scene.
+If asked to repair, return the complete corrected Script and preserve the story already generated.`;

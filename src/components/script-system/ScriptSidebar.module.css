@@ -244,6 +244,28 @@
   overflow-y: auto;
 }
 
+.createButton {
+  display: flex;
+  width: 100%;
+  min-height: 42px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  padding: 9px 12px;
+  border: 1px solid var(--script-blue);
+  border-radius: 9px;
+  background: var(--script-blue);
+  color: #fff;
+  cursor: pointer;
+  font: 600 13.5px/1.2 inherit;
+  box-shadow: 0 4px 12px rgba(11, 153, 255, 0.18);
+}
+
+.createButton:hover { background: var(--script-blue-hover); }
+.createButton:focus-visible { outline: 2px solid #8ecfff; outline-offset: 2px; }
+.createButton span { font-size: 18px; font-weight: 400; line-height: 1; }
+
 .importButton {
   display: grid;
   width: 100%;

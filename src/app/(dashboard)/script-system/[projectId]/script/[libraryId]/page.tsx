@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { useSupabase } from '@/lib/SupabaseContext';
+import { useAuth } from '@/lib/contexts/AuthContext';
 import { queryKeys } from '@/lib/utils/queryKeys';
 import { getLibrary } from '@/lib/services/libraryService';
 import {
@@ -13,19 +14,19 @@ import {
 import { detectScriptColumns, orderProperties } from '@/components/libraries/utils/tableStructure';
 import { useScriptWorkspaceMembership } from '@/components/script-system/useScriptWorkspaceMembership';
 import { ScriptSplitView } from '@/components/script-system/ScriptSplitView';
+import { useScriptFlowGraph } from '@/components/script-system/useScriptFlowGraph';
 import { showErrorToast } from '@/lib/utils/toast';
 import type { AssetRow, PropertyConfig } from '@/lib/types/libraryAssets';
 import { buildPersistedPlotGraph } from '@/lib/script-system/buildPersistedPlotGraph';
-import {
-  displayScriptFlowGraph,
-  type FlowGraph,
-} from '@/lib/script-system/buildScriptFlowGraph';
+import type { FlowGraph } from '@/lib/script-system/buildScriptFlowGraph';
 import {
   applyFlowGraphTitles,
   chaptersFromScriptView,
   flowGraphNeedsAiTitles,
 } from '@/lib/script-system/plotTitleDisplay';
 import { summarizeScriptPlotTitlesClient } from '@/lib/script-system/scriptPlotTitleClient';
+
+const EMPTY_ASSET_ROWS: AssetRow[] = [];
 
 function assetRowsToFlowRecords(
   rows: AssetRow[],
@@ -46,6 +47,7 @@ export default function ScriptLibraryPage() {
   const params = useParams();
   const router = useRouter();
   const supabase = useSupabase();
+  const { userProfile, isLoading: authLoading } = useAuth();
   const projectId = params.projectId as string;
   const libraryId = params.libraryId as string;
   const { isMember, isLoading, isFetching, isFetched, isError } =
@@ -75,7 +77,7 @@ export default function ScriptLibraryPage() {
   });
 
   const {
-    data: assetRows = [],
+    data: assetRows = EMPTY_ASSET_ROWS,
     isLoading: assetsLoading,
     isFetched: assetsFetched,
     isError: assetsError,
@@ -186,13 +188,16 @@ export default function ScriptLibraryPage() {
     [assetRows, properties]
   );
   const persistedGraph = useMemo(
-    () => buildPersistedPlotGraph(library?.plot_plan, assetRows.length),
-    [assetRows.length, library?.plot_plan]
+    () => buildPersistedPlotGraph(library?.plot_plan, assetRows.length, flowRows),
+    [assetRows.length, library?.plot_plan, flowRows]
   );
-  const baseGraph = useMemo(
-    () => displayScriptFlowGraph(persistedGraph, flowRows),
-    [flowRows, persistedGraph]
-  );
+  const baseGraph = useScriptFlowGraph({
+    libraryId,
+    rows: assetRows,
+    flowRows,
+    persistedGraph,
+    persistedGraphSource: library?.plot_plan,
+  });
   const needsAiTitles = useMemo(
     () => flowGraphNeedsAiTitles(baseGraph, assetRows, flowRows, scriptColumns.contentKey),
     [assetRows, baseGraph, flowRows, scriptColumns.contentKey]
@@ -201,6 +206,8 @@ export default function ScriptLibraryPage() {
   const [aiReady, setAiReady] = useState<{ key: string; graph: FlowGraph } | null>(null);
   const dataReady =
     canRender &&
+    !authLoading &&
+    Boolean(userProfile?.id) &&
     !schemaLoading &&
     !assetsLoading &&
     !libraryLoading &&
@@ -263,8 +270,16 @@ export default function ScriptLibraryPage() {
 
   // Always open the split view on the deterministic graph. AI titles refresh in
   // place when ready so missing LLM credentials cannot blank the Flow chart.
-  const openingGraph = aiReady?.key === titleWaitKey ? aiReady.graph : baseGraph;
-  const openingKey = aiReady?.key === titleWaitKey ? `titled:${titleWaitKey}` : `base:${titleWaitKey}`;
+  const openingGraph = useMemo(() => aiReady?.key === titleWaitKey
+    ? applyFlowGraphTitles(
+        baseGraph,
+        Object.fromEntries(aiReady.graph.nodes.map(node => [node.id, node.label])),
+        assetRows,
+        flowRows,
+        scriptColumns.contentKey,
+      )
+    : baseGraph, [aiReady, titleWaitKey, baseGraph, assetRows, flowRows, scriptColumns.contentKey]);
+  const openingKey = libraryId;
 
   if (!dataReady) {
     return null;
@@ -273,6 +288,7 @@ export default function ScriptLibraryPage() {
   return (
     <ScriptSplitView
       key={openingKey}
+      userId={userProfile!.id}
       libraryId={libraryId}
       libraryName={library.name}
       rows={assetRows}

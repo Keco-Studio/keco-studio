@@ -5,6 +5,7 @@ import {
   listScriptSourceBlocks,
   moveScriptSourceBlocks,
   replaceScriptSourceBlock,
+  type ScriptSourceFormat,
   type ScriptSourceBlock,
 } from './scriptDocumentBlocks';
 import { normalizeDialogueSourceText } from './scriptDialogueLineage';
@@ -20,6 +21,11 @@ export type ScriptDialogueDocumentCommand =
       previousSpeaker?: string;
       previousDialogue?: string;
       dialogue?: string;
+      sourceFormat?: ScriptSourceFormat;
+      speechType?: '1' | '2' | '3';
+      pairedCueBlockId?: string;
+      pairedCueText?: string;
+      pairedSpeechText?: string;
     }
   | { type: 'delete'; blockId?: string; previousTexts: string[] }
   | {
@@ -29,6 +35,8 @@ export type ScriptDialogueDocumentCommand =
       beforeText?: string;
       blockId: string;
       position?: number;
+      speechType?: '4';
+      derivedContent?: string;
     }
   | {
       type: 'reorder';
@@ -64,6 +72,36 @@ export function parseSourceDialogue(value: string): ParsedSourceDialogue | null 
     cue: match[3]?.trim() ?? trailingCue?.[1]?.trim() ?? '',
     cueMarkup: match[2] ?? (trailingCue ? `（${trailingCue[1].trim()}）` : ''),
     dialogue,
+  };
+}
+
+export function normalizeScriptDialogueCommandFromSource(
+  markdown: string,
+  command: ScriptDialogueDocumentCommand,
+): ScriptDialogueDocumentCommand {
+  if (command.type !== 'edit' || command.role !== 'action' || command.previousText.trim()) return command;
+  const previousSpeaker = command.previousSpeaker ?? command.speaker;
+  const previousDialogue = (command.previousDialogue ?? command.dialogue ?? '').replace(/\r\n?/g, '\n').trim();
+  if (!previousSpeaker || !previousDialogue.includes('\n')) return command;
+  const blocks = listScriptSourceBlocks(markdown);
+  const stableBlock = blocks.find((block) => block.blockId === command.blockId);
+  const candidates = (stableBlock ? [stableBlock] : blocks).flatMap((block) => {
+    const dialogue = parseSourceDialogue(block.text);
+    return dialogue?.cue
+      && normalizeDialogueSourceText(dialogue.speaker) === normalizeDialogueSourceText(previousSpeaker)
+      && `${dialogue.cue}\n${dialogue.dialogue}` === previousDialogue
+      ? [dialogue]
+      : [];
+  });
+  if (candidates.length !== 1) return command;
+  const source = candidates[0];
+  return {
+    ...command,
+    previousText: source.cue,
+    previousDialogue: source.dialogue,
+    dialogue: command.dialogue === undefined || command.dialogue.replace(/\r\n?/g, '\n').trim() === previousDialogue
+      ? source.dialogue
+      : command.dialogue,
   };
 }
 
@@ -294,10 +332,53 @@ export function applyScriptDialogueCommand(
       const parsedNext = parseSourceDialogue(nextText);
       if (parsedNext) nextText = formatSourceDialogue(parsedNext);
     }
-    return {
-      markdown: replaceScriptSourceBlock(markdown, block.blockId, nextText),
-      changedBlockIds: [block.blockId],
-    };
+    const pairedCueBlock = command.pairedCueBlockId
+      ? blocks.find((candidate) => candidate.blockId === command.pairedCueBlockId)
+      : undefined;
+    const restoringPairedCue = Boolean(
+      command.pairedCueBlockId
+      && command.pairedCueText
+      && command.speechType
+      && command.speechType !== '3',
+    );
+    let nextMarkdown = replaceScriptSourceBlock(
+      markdown,
+      block.blockId,
+      restoringPairedCue ? command.pairedSpeechText ?? nextText : nextText,
+      command.sourceFormat,
+    );
+    const changedBlockIds = [block.blockId];
+    if (
+      command.pairedCueBlockId
+      && command.pairedCueText
+      && command.pairedCueBlockId !== block.blockId
+    ) {
+      if (command.speechType === '3' && pairedCueBlock) {
+        nextMarkdown = deleteScriptSourceBlocks(nextMarkdown, [command.pairedCueBlockId]);
+        changedBlockIds.push(command.pairedCueBlockId);
+      } else if (restoringPairedCue) {
+        if (pairedCueBlock) {
+          if (pairedCueBlock.text !== command.pairedCueText) {
+            nextMarkdown = replaceScriptSourceBlock(
+              nextMarkdown,
+              command.pairedCueBlockId,
+              command.pairedCueText,
+              'plain',
+            );
+            changedBlockIds.push(command.pairedCueBlockId);
+          }
+        } else {
+          nextMarkdown = insertScriptSourceBlock(nextMarkdown, {
+            blockId: command.pairedCueBlockId,
+            text: command.pairedCueText,
+            anchorBlockId: block.blockId,
+            edge: 'before',
+          });
+          changedBlockIds.push(command.pairedCueBlockId);
+        }
+      }
+    }
+    return { markdown: nextMarkdown, changedBlockIds };
   }
 
   if (command.type === 'delete') {

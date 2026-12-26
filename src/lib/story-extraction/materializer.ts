@@ -8,6 +8,7 @@ import type {
   StoryExtractionNode,
 } from './schema';
 import { resolveProtagonistSpeaker } from './roles';
+import { separateInlineSpeakerCues } from './speakerCues';
 import {
   buildVisibleTextManifest,
 } from '@/lib/story-plan/visibleTextContract';
@@ -180,7 +181,7 @@ export function materializeStoryExtraction(
   validateGraph(extraction, nodesById, choicesByNode, issues);
   if (issues.length > 0) throw new StoryExtractionValidationError(issues);
 
-  return {
+  return separateInlineSpeakerCues({
     version: 1,
     entryLabel: extraction.entryNodeId,
     nodes: extraction.nodes.map((node): StoryNode => ({
@@ -199,7 +200,7 @@ export function materializeStoryExtraction(
       })),
       sourceRefs: node.sourceUnitIds.map((unitId) => sourceRefForUnit(unitsById.get(unitId)!)),
     })),
-  };
+  }, source);
 
   function validateTraceability(
     value: string,

@@ -6,18 +6,14 @@ import {
   useMemo,
   useRef,
   useState,
-  type MouseEvent as ReactMouseEvent,
 } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AssetRow } from '@/lib/types/libraryAssets';
 import type { DocumentStateToken } from '@/lib/documents/documentStateTypes';
+import { showErrorToast } from '@/lib/utils/toast';
 import type { ScriptColumns } from '@/components/libraries/components/VisualNovelScriptView';
-import { VisualNovelScriptView } from '@/components/libraries/components/VisualNovelScriptView';
-import {
-  clampSplitRatio,
-  readSplitRatio,
-  writeSplitRatio,
-} from '@/lib/script-system/splitRatioStorage';
+import type { ScriptDialogueCharacter } from '@/lib/script-system/scriptDialogueBlocks';
 import {
   SCRIPT_FLOW_CHART_TOGGLE_EVENT,
   broadcastScriptFlowChartState,
@@ -28,20 +24,37 @@ import {
   type StoryGraphPreviewClearDetail,
   type StoryGraphPreviewShowDetail,
 } from '@/lib/script-system/storyGraphPreviewEvents';
+import type { FlowGraph } from '@/lib/script-system/buildScriptFlowGraph';
+import { useScriptFlowGraph } from './useScriptFlowGraph';
+import { buildScriptConversationItems } from '@/lib/script-system/scriptConversationModel';
 import {
-  coalesceThinLinearPlotNodes,
-  displayScriptFlowGraph,
-  retitleFlowGraph,
-  type FlowGraph,
-} from '@/lib/script-system/buildScriptFlowGraph';
-import { reconcileScriptFlowGraph } from '@/lib/script-system/reconcileScriptFlowGraph';
+  loadScriptCharacterProfiles,
+  saveScriptCharacterProfile,
+  saveScriptCharacterPortrait,
+} from '@/lib/script-system/scriptCharacterProfilesService';
+import {
+  parseScriptWorkspaceView,
+  scriptWorkspaceHref,
+  type ScriptWorkspaceView,
+} from '@/lib/script-system/scriptWorkspaceView';
 import { useScriptDialogueEditor } from './useScriptDialogueEditor';
-import { FlowChartPanel } from './FlowChartPanel';
+import { useScriptConversationEditor } from './useScriptConversationEditor';
+import { useScriptStoryboard } from './useScriptStoryboard';
+import { ScriptDialogueView, type ScriptDialogueViewHandle } from './ScriptDialogueView';
+import { ScriptFlowView } from './ScriptFlowView';
+import { ScriptWorkspaceTabs } from './ScriptWorkspaceTabs';
 import { ScriptWorkspaceToolbar } from './ScriptWorkspaceToolbar';
+import { ScriptStoryboardPlaceholder, ScriptStoryboardView } from './ScriptStoryboardView';
+import type {
+  ScriptCharacterLibraryTable,
+  ScriptCharacterProfile,
+  ScriptCharacterPortraitOptions,
+} from './ScriptCharacterPicker';
 import styles from './ScriptSplitView.module.css';
 
 
 export type ScriptSplitViewProps = {
+  userId: string;
   projectId?: string;
   libraryId: string;
   libraryName?: string;
@@ -52,10 +65,8 @@ export type ScriptSplitViewProps = {
   supabase?: SupabaseClient;
   sourceDocumentId?: string | null;
   sourceToken?: DocumentStateToken | null;
+  onOpenCharacter?: (character: ScriptDialogueCharacter) => void;
 };
-
-const MIN_PANE_PX = 240;
-const DIVIDER_WIDTH = 6;
 
 export function resolveOptionTargetPlotNodeId(
   targetLabel: string,
@@ -103,12 +114,44 @@ export function resolveSelectedPlotNodeId(params: {
   return graph.nodes[0]?.id ?? '';
 }
 
-function sameRowIds(left: readonly string[], right: readonly string[]): boolean {
-  return left.length === right.length
-    && left.every((rowId, index) => rowId === right[index]);
+function flowRowsForWorkspace(
+  rows: AssetRow[],
+  flowRows: Array<Record<string, string>>,
+  columns: ScriptColumns,
+) {
+  const options = columns.options ?? [
+    [0, columns.option0Key, columns.option0NextKey, columns.option0CommandsKey],
+    [1, columns.option1Key, columns.option1NextKey, columns.option1CommandsKey],
+    [2, columns.option2Key, columns.option2NextKey, columns.option2CommandsKey],
+  ].flatMap(([index, textKey, nextKey, commandsKey]) => (
+    typeof index === 'number' && typeof textKey === 'string' && typeof nextKey === 'string'
+      ? [{ index, textKey, nextKey, commandsKey: typeof commandsKey === 'string' ? commandsKey : undefined }]
+      : []
+  ));
+  return rows.map((row, rowIndex) => {
+    const value = (key?: string) => key ? row.propertyValues[key] : undefined;
+    const optionValues = Object.fromEntries(options.flatMap((option) => [
+      [`Option${option.index}`, value(option.textKey)],
+      [`Option${option.index}_Next`, value(option.nextKey)],
+      [`Option${option.index}_Commands`, value(option.commandsKey)],
+    ]));
+    return {
+      id: row.id,
+      values: {
+        Label: value(columns.labelKey),
+        Type: value(columns.typeKey),
+        Name: value(columns.nameKey),
+        Content: value(columns.contentKey),
+        Commands: value(columns.commandsKey),
+        ...optionValues,
+        ...(flowRows[rowIndex] ?? {}),
+      },
+    };
+  });
 }
 
 export function ScriptSplitView({
+  userId,
   libraryId,
   libraryName = 'Untitled Script',
   projectId,
@@ -119,29 +162,19 @@ export function ScriptSplitView({
   supabase,
   sourceDocumentId,
   sourceToken,
+  onOpenCharacter,
 }: ScriptSplitViewProps) {
-  const initialGraph = useMemo(
-    () => displayScriptFlowGraph(persistedGraph, flowRows),
-    [flowRows, persistedGraph]
-  );
-  const rowIds = useMemo(() => rows.map((row) => row.id), [rows]);
-  const [graphState, setGraphState] = useState(() => ({
+  const router = useRouter();
+  const dialogueViewRef = useRef<ScriptDialogueViewHandle>(null);
+  const searchParams = useSearchParams();
+  const view = parseScriptWorkspaceView(searchParams.get('view'));
+  const scriptStoryboard = useScriptStoryboard({
+    projectId,
     libraryId,
-    graph: initialGraph,
-    rowIds,
-  }));
-  let graph = graphState.graph;
-  if (graphState.libraryId !== libraryId) {
-    graph = initialGraph;
-    setGraphState({ libraryId, graph, rowIds });
-  } else if (!sameRowIds(graphState.rowIds, rowIds)) {
-    graph = retitleFlowGraph(coalesceThinLinearPlotNodes(reconcileScriptFlowGraph({
-      graph: graphState.graph,
-      previousRows: graphState.rowIds.map((id) => ({ id })),
-      rows,
-    }), flowRows), flowRows);
-    setGraphState({ libraryId, graph, rowIds });
-  }
+    libraryName,
+    enabled: view === 'board' && Boolean(projectId),
+  });
+  const graph = useScriptFlowGraph({ libraryId, rows, flowRows, persistedGraph });
   const [graphPreview, setGraphPreview] = useState<StoryGraphPreviewShowDetail | null>(null);
   const [plotSelection, setPlotSelection] = useState(() => ({
     libraryId,
@@ -158,13 +191,91 @@ export function ScriptSplitView({
     rows,
     graph,
   });
-  const [ratio, setRatio] = useState(() => readSplitRatio());
-  const [collapsed, setCollapsed] = useState(false);
-  const [dragging, setDragging] = useState(false);
-  const bodyRef = useRef<HTMLDivElement>(null);
-  const ratioRef = useRef(ratio);
-
   const displayedGraph = graphPreview?.graph ?? graph;
+  const [characterProfiles, setCharacterProfiles] = useState<ScriptCharacterProfile[]>([]);
+  const [characterLibraryTables, setCharacterLibraryTables] = useState<ScriptCharacterLibraryTable[]>([]);
+  const [characterPortraitBusy, setCharacterPortraitBusy] = useState('');
+  const [characterPortraitError, setCharacterPortraitError] = useState('');
+
+  const updateCharacterProfile = useCallback((saved: ScriptCharacterProfile) => {
+    setCharacterProfiles((current) => [
+      ...current.filter((profile) => profile.id !== saved.id && profile.name.trim().toLowerCase() !== saved.name.trim().toLowerCase()),
+      saved,
+    ]);
+  }, []);
+
+  const createCharacter = useCallback(async (profile: ScriptCharacterProfile, options: ScriptCharacterPortraitOptions) => {
+    if (!projectId) throw new Error('A project is required to create characters');
+    setCharacterPortraitBusy(profile.id);
+    setCharacterPortraitError('');
+    try {
+      let saved = await saveScriptCharacterProfile(projectId, libraryId, profile);
+      if (options.file || options.generate) saved = await saveScriptCharacterPortrait(saved.id, options.file);
+      updateCharacterProfile(saved);
+    } finally {
+      setCharacterPortraitBusy('');
+    }
+  }, [libraryId, projectId, updateCharacterProfile]);
+
+  useEffect(() => {
+    if (!projectId || !supabase) return;
+    let cancelled = false;
+    void loadScriptCharacterProfiles(projectId, libraryId)
+      .then((result) => {
+        if (cancelled) return;
+        setCharacterProfiles(result.profiles);
+        setCharacterLibraryTables(result.libraryTables);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setCharacterProfiles([]);
+        setCharacterLibraryTables([]);
+      });
+    return () => { cancelled = true; };
+  }, [libraryId, projectId, supabase]);
+
+  const changeCharacterProfile = useCallback(async (profile: ScriptCharacterProfile) => {
+    if (!projectId) return;
+    try {
+      const saved = await saveScriptCharacterProfile(projectId, libraryId, profile);
+      setCharacterProfiles((current) => {
+        const normalizedName = saved.name.trim().toLowerCase();
+        const next = current.filter((item) => (
+          item.id !== saved.id && item.name.trim().toLowerCase() !== normalizedName
+        ));
+        return [...next, saved];
+      });
+    } catch (error) {
+      showErrorToast(error instanceof Error ? error.message : 'Failed to add character');
+    }
+  }, [libraryId, projectId]);
+
+  const importCharacterProfiles = useCallback(async (
+    selectedCharacters: ScriptCharacterLibraryTable['characters'],
+    sourceLibraryId: string,
+  ) => {
+    if (!projectId) return;
+    try {
+      const saved = await Promise.all(selectedCharacters.map((character) => (
+        saveScriptCharacterProfile(projectId, libraryId, {
+          id: `library:${character.id}`,
+          name: character.name,
+          appearance: character.appearance ?? '',
+          sourceLibraryId,
+          sourceAssetId: character.id,
+        })
+      )));
+      setCharacterProfiles((current) => {
+        const importedNames = new Set(saved.map((profile) => profile.name.trim().toLowerCase()));
+        return [
+          ...current.filter((profile) => !importedNames.has(profile.name.trim().toLowerCase())),
+          ...saved,
+        ];
+      });
+    } catch (error) {
+      showErrorToast(error instanceof Error ? error.message : 'Failed to import characters');
+    }
+  }, [libraryId, projectId]);
 
   const selectedRows = useMemo(() => {
     const selected = graph.nodes.find((node) => node.id === selectedPlotNodeId);
@@ -199,56 +310,76 @@ export function ScriptSplitView({
     sourceDocumentId,
     sourceToken,
   });
+  const conversationItems = useMemo(
+    () => buildScriptConversationItems(selectedRows, scriptColumns),
+    [scriptColumns, selectedRows],
+  );
+  const conversationEditor = useScriptConversationEditor({
+    projectId,
+    libraryId,
+    items: conversationItems,
+    dialogueEditor,
+  });
 
-  const editingProps = dialogueEditor.enabled
-    ? {
-        characters: dialogueEditor.characters,
-        blocks: dialogueEditor.blocks,
-        editingBlockId: dialogueEditor.editingBlockId,
-        setEditingBlockId: dialogueEditor.setEditingBlockId,
-        finishEditingBlock: dialogueEditor.finishEditingBlock,
-        isBusy: dialogueEditor.isBusy,
-        canUndo: dialogueEditor.canUndo,
-        canRedo: dialogueEditor.canRedo,
-        onUndo: () => dialogueEditor.undo(),
-        onRedo: () => dialogueEditor.redo(),
-        onInsertAfterBlock: (blockId: string, speaker: string) => (
-          dialogueEditor.insertAfterBlock(blockId, speaker)
-        ),
-        onChangeBlockSpeaker: (blockId: string, speaker: string) => (
-          dialogueEditor.changeBlockSpeaker(blockId, speaker)
-        ),
-        onChangeSpeakerSide: (speaker: string, side: 'left' | 'right') => (
-          dialogueEditor.changeSpeakerSide(speaker, side)
-        ),
-        onSaveBlock: (
-          blockId: string,
-          values: { action: string; dialogue: string },
-        ) => dialogueEditor.saveBlock(blockId, values),
-        onDeleteBlock: (blockId: string) => dialogueEditor.deleteBlock(blockId),
-        onReorderBlock: (fromIndex: number, toIndex: number) => (
-          dialogueEditor.reorderBlock(fromIndex, toIndex)
-        ),
-      }
-    : undefined;
+  const changeCharacterPortrait = useCallback(async (characterId: string, file?: File, draft?: ScriptCharacterProfile) => {
+    if (!projectId || characterPortraitBusy) return;
+    const profile = draft ?? characterProfiles.find((character) => character.id === characterId)
+      ?? { id: characterId, name: characterId, appearance: '' };
+    setCharacterPortraitBusy(file ? `reference-upload:${characterId}` : characterId);
+    setCharacterPortraitError('');
+    try {
+      const saved = await saveScriptCharacterProfile(projectId, libraryId, profile);
+      updateCharacterProfile(await saveScriptCharacterPortrait(saved.id, file));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Failed to save portrait';
+      setCharacterPortraitError(message);
+      showErrorToast(message);
+    } finally {
+      setCharacterPortraitBusy('');
+    }
+  }, [characterPortraitBusy, characterProfiles, libraryId, projectId, updateCharacterProfile]);
+
+  const flowViewRows = useMemo(
+    () => flowRowsForWorkspace(rows, flowRows, scriptColumns),
+    [flowRows, rows, scriptColumns],
+  );
+
+  const flushDialogueDrafts = useCallback(async () => {
+    if (await dialogueViewRef.current?.flushDraft() === false) return false;
+    return conversationEditor.flush();
+  }, [conversationEditor]);
+
+  const changeView = useCallback(async (nextView: ScriptWorkspaceView) => {
+    if (!projectId || conversationEditor.busy || nextView === view) return;
+    if (!await flushDialogueDrafts()) return;
+    router.replace(scriptWorkspaceHref({ projectId, libraryId, view: nextView }));
+  }, [conversationEditor.busy, flushDialogueDrafts, libraryId, projectId, router, view]);
+
+  const focusDialogueSource = useCallback((rowId: string) => {
+    if (!projectId) return;
+    const href = scriptWorkspaceHref({ projectId, libraryId, view: 'dialogue' });
+    router.replace(`${href}?view=dialogue&rowId=${encodeURIComponent(rowId)}`);
+  }, [libraryId, projectId, router]);
+
+  const requestedDialogueRowId = view === 'dialogue' ? searchParams.get('rowId') : null;
+  useEffect(() => {
+    if (!requestedDialogueRowId) return;
+    dialogueViewRef.current?.focusSourceRow(requestedDialogueRowId);
+  }, [conversationItems, requestedDialogueRowId]);
 
   useEffect(() => {
-    ratioRef.current = ratio;
-  }, [ratio]);
-
-  useEffect(() => {
-    broadcastScriptFlowChartState({ libraryId, collapsed });
-  }, [libraryId, collapsed]);
+    broadcastScriptFlowChartState({ libraryId, collapsed: view !== 'flow' });
+  }, [libraryId, view]);
 
   useEffect(() => {
     const onToggle = () => {
-      setCollapsed((prev) => !prev);
+      void changeView(view === 'flow' ? 'dialogue' : 'flow');
     };
     window.addEventListener(SCRIPT_FLOW_CHART_TOGGLE_EVENT, onToggle);
     return () => {
       window.removeEventListener(SCRIPT_FLOW_CHART_TOGGLE_EVENT, onToggle);
     };
-  }, []);
+  }, [changeView, view]);
 
   useEffect(() => {
     const onShow = (event: Event) => {
@@ -269,44 +400,6 @@ export function ScriptSplitView({
     };
   }, [libraryId]);
 
-  useEffect(() => {
-    if (!dragging) return;
-
-    const onMouseMove = (event: MouseEvent) => {
-      const body = bodyRef.current;
-      if (!body) return;
-      const rect = body.getBoundingClientRect();
-      const usable = rect.width - DIVIDER_WIDTH;
-      if (usable <= 0) return;
-
-      const minRatio = Math.max(MIN_PANE_PX / usable, 0.35);
-      const maxRatio = Math.min(1 - MIN_PANE_PX / usable, 0.8);
-      const next = (event.clientX - rect.left) / usable;
-      const clamped = clampSplitRatio(
-        Math.min(maxRatio, Math.max(minRatio, next))
-      );
-      ratioRef.current = clamped;
-      setRatio(clamped);
-    };
-
-    const onMouseUp = () => {
-      setDragging(false);
-      writeSplitRatio(ratioRef.current);
-    };
-
-    window.addEventListener('mousemove', onMouseMove);
-    window.addEventListener('mouseup', onMouseUp);
-    return () => {
-      window.removeEventListener('mousemove', onMouseMove);
-      window.removeEventListener('mouseup', onMouseUp);
-    };
-  }, [dragging]);
-
-  const startDrag = useCallback((event: ReactMouseEvent) => {
-    event.preventDefault();
-    setDragging(true);
-  }, []);
-
   const selectPlotNode = useCallback((nodeId: string) => {
     const node = graph.nodes.find((item) => item.id === nodeId);
     if (!node) return;
@@ -317,72 +410,78 @@ export function ScriptSplitView({
     });
   }, [graph.nodes, libraryId, rows]);
 
-  const selectOptionTarget = useCallback((targetLabel: string) => {
-    const nodeId = resolveOptionTargetPlotNodeId(
-      targetLabel,
-      rows,
-      scriptColumns.labelKey,
-      graph,
-    );
-    if (nodeId) selectPlotNode(nodeId);
-  }, [graph, rows, scriptColumns.labelKey, selectPlotNode]);
-
   return (
     <div className={styles.root}>
       <ScriptWorkspaceToolbar libraryName={libraryName} />
-      <div
-        ref={bodyRef} data-script-copy-scope
-        className={`${styles.body} ${dragging ? styles.dragging : ''}`}
-      >
-          <div
-            className={styles.leftPane}
-            style={
-              collapsed
-                ? { flex: '1 1 auto' }
-                : { flex: `${ratio} 1 0%` }
-            }
+      <ScriptWorkspaceTabs
+        value={view}
+        onChange={(nextView) => void changeView(nextView)}
+        disabled={conversationEditor.busy}
+      />
+      <div data-script-copy-scope className={styles.body}>
+        {view === 'dialogue' ? (
+          <section className={`${styles.surface} ${styles.dialogueSurface}`} aria-label="Dialogue">
+            <ScriptDialogueView
+              ref={dialogueViewRef}
+              items={conversationItems}
+              characters={dialogueEditor.characters}
+              characterProfiles={characterProfiles}
+              onChangeCharacterProfile={projectId ? changeCharacterProfile : undefined}
+              onCreateCharacter={projectId ? createCharacter : undefined}
+              onGenerateCharacterPortrait={projectId ? (characterId, profile) => changeCharacterPortrait(characterId, undefined, profile) : undefined}
+              onUploadCharacterPortrait={projectId ? changeCharacterPortrait : undefined}
+              characterPortraitBusy={characterPortraitBusy}
+              characterPortraitError={characterPortraitError}
+              libraryTables={characterLibraryTables}
+              onImportCharacters={projectId ? importCharacterProfiles : undefined}
+              editor={conversationEditor}
+              branchName={selectedBranchName || undefined}
+              onOpenCharacter={onOpenCharacter}
+            />
+          </section>
+        ) : null}
+        {view === 'flow' ? (
+          <section className={`${styles.surface} ${styles.flowSurface}`} aria-label="Flow Chart">
+            <ScriptFlowView
+              graph={displayedGraph}
+              rows={flowViewRows}
+              selectedNodeId={selectedPlotNodeId}
+              previewNodeIds={graphPreview?.graph.createdNodeIds}
+              readOnly={Boolean(graphPreview)}
+              onSelectNode={selectPlotNode}
+              onFocusDialogue={focusDialogueSource}
+              projectId={projectId}
+              libraryId={libraryId}
+              characters={dialogueEditor.characters.map((character) => character.name)}
+              beforeOpen={flushDialogueDrafts}
+              onSaved={dialogueEditor.refreshAfterFlow}
+            />
+          </section>
+        ) : null}
+        {view === 'board' ? (
+          <section
+            className={`${styles.surface} ${styles.storyboardSurface}`}
+            aria-label="Storyboard"
+            aria-busy={!scriptStoryboard.error && (!scriptStoryboard.storyboard || !userId)}
           >
-            <div className={styles.leftBody} tabIndex={0} onKeyDown={e=>{
-              if ((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==='z' && !e.altKey && !(e.target as Element).closest('textarea,input,[contenteditable=true]')) {
-                e.preventDefault(); if(e.shiftKey)void dialogueEditor.redo();else void dialogueEditor.undo();
-              }
-            }}>
-                <VisualNovelScriptView
-                  rows={selectedRows}
-                  scriptColumns={scriptColumns}
-                  mode="plot-node"
-                  branchName={selectedBranchName || undefined}
-                  branchKey={plotSelection.anchorRowId ?? selectedPlotNodeId}
-                  onSelectOptionTarget={selectOptionTarget}
-                  editing={editingProps}
-                />
-            </div>
-          </div>
-
-          {!collapsed ? (
-            <>
-              <div
-                className={styles.divider}
-                role="separator"
-                aria-orientation="vertical"
-                aria-label="Resize script panes"
-                onMouseDown={startDrag}
-              />
-              <div
-                className={styles.rightPane}
-                style={{ flex: `${1 - ratio} 1 0%` }}
-              >
-                <FlowChartPanel
-                  graph={displayedGraph}
-                  title="Branch Structure"
-                  selectedPlotNodeId={selectedPlotNodeId}
-                  previewNodeIds={graphPreview?.graph.createdNodeIds}
-                  onSelectPlotNode={selectPlotNode}
-                  onClose={() => setCollapsed(true)}
-                />
+            {scriptStoryboard.error ? (
+              <div className={styles.storyboardError} role="alert">
+                <h2>Storyboard unavailable</h2>
+                <p>{scriptStoryboard.error}</p>
+                <button type="button" onClick={scriptStoryboard.retry}>Retry</button>
               </div>
-            </>
-          ) : null}
+            ) : scriptStoryboard.storyboard && userId ? (
+              <ScriptStoryboardView
+                key={`${userId}:${scriptStoryboard.storyboard.id}`}
+                storyboard={scriptStoryboard.storyboard}
+                userId={userId}
+                characterProfiles={characterProfiles}
+              />
+            ) : (
+              <ScriptStoryboardPlaceholder name={`${libraryName.trim() || 'Untitled Script'} board`} />
+            )}
+          </section>
+        ) : null}
       </div>
     </div>
   );

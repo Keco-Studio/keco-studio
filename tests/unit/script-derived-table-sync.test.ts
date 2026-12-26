@@ -12,7 +12,8 @@ describe('Script dialogue derived table synchronization', () => {
     );
 
     expect(source).toContain('prepareScriptDialogueDerivedTableOperations');
-    expect(source).toContain("const derivedTableOperations = input.command.type === 'reorder'");
+    expect(source).toContain('normalizeScriptDialogueCommandFromSource(current.markdown, input.command)');
+    expect(source).toContain("const derivedTableOperations = command.type === 'reorder'");
     expect(source).toContain(': await prepareScriptDialogueDerivedTableOperations({');
     expect(source).toContain('derivedTableOperations.length > 0 ? { derivedTableOperations }');
     expect(source).not.toContain('syncScriptDialogueDerivedTables');
@@ -87,5 +88,34 @@ describe('Script dialogue derived table synchronization', () => {
     expect(readFileSync(upgradePath, 'utf8')).toContain(
       "library.document_export_type in ('table', 'script')",
     );
+  });
+
+  it('forward-upgrades origin CAS for dialogue insert/delete and Type 4 scene edits', () => {
+    const upgradePath = resolve(
+      root,
+      'supabase/migrations/20261225090000_atomic_origin_script_scene_sync.sql',
+    );
+
+    expect(existsSync(upgradePath)).toBe(true);
+    const upgrade = existsSync(upgradePath) ? readFileSync(upgradePath, 'utf8') : '';
+    expect(upgrade).toContain('pg_get_functiondef');
+    expect(upgrade).toContain("v_speech_type not in ('1', '2', '3', '4')");
+    expect(upgrade).toContain("operation.value ->> 'type' not in ('edit', 'insert', 'delete')");
+    expect(upgrade).not.toMatch(/grant execute[\s\S]+to authenticated/i);
+  });
+
+  it('forward-upgrades atomic Type 4 restore and dialogue conversion', () => {
+    const upgradePath = resolve(
+      root,
+      'supabase/migrations/20261225100000_atomic_script_scene_restore_and_conversion.sql',
+    );
+
+    expect(existsSync(upgradePath)).toBe(true);
+    const upgrade = existsSync(upgradePath) ? readFileSync(upgradePath, 'utf8') : '';
+    expect(upgrade).toContain('pg_get_functiondef');
+    expect(upgrade).toContain("v_speech_type not in ('1', '2', '4')");
+    expect(upgrade).toContain("v_operation ->> 'removeActionRow'");
+    expect(upgrade).toContain("v_speech_type = '4'");
+    expect(upgrade).not.toMatch(/grant execute[\s\S]+to authenticated/i);
   });
 });

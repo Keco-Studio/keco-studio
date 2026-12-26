@@ -18,7 +18,10 @@ function resolveFields(rows: FieldRow[]): DerivedDialogueFieldKeys | null {
   const typeKey = byLabel.get('type');
   const nameKey = byLabel.get('name');
   const contentKey = byLabel.get('content');
-  return typeKey && nameKey && contentKey ? { typeKey, nameKey, contentKey } : null;
+  const labelKey = byLabel.get('label');
+  return typeKey && nameKey && contentKey
+    ? { typeKey, nameKey, contentKey, ...(labelKey ? { labelKey } : {}) }
+    : null;
 }
 
 async function prepareOneTable(input: {

@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { withAuth } from '@/lib/auth/route-auth';
 import {
   generateStoryboardAction,
+  StoryboardGenerationCleanupError,
   StoryboardGenerationError,
   type StoryboardGenerationAction,
 } from '@/lib/server/storyboardGeneration';
@@ -58,6 +59,13 @@ function errorResponse(error: unknown) {
   }
   if (error instanceof StoryboardPermissionError) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  }
+  if (error instanceof StoryboardGenerationCleanupError) {
+    return NextResponse.json({
+      storyboard: error.storyboard,
+      warning: 'Artwork was saved, but previous media cleanup must be retried.',
+      code: 'generation_cleanup_failed',
+    }, { headers: { 'Cache-Control': 'private, no-store' } });
   }
   if (error instanceof StoryboardGenerationError) {
     console.error('[api/storyboards/:storyboardId/generate]', error);

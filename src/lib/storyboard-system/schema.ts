@@ -55,6 +55,7 @@ const characterSchema = z.object({
   name: z.string().trim().min(1).max(100),
   appearance: z.string().max(4000),
   reference: assetReferenceSchema.optional(),
+  scriptCharacterId: z.string().uuid().optional(),
 });
 
 const sourceSnapshotSchema = z.object({
@@ -115,14 +116,5 @@ export type StoryboardAssetReference = z.infer<typeof assetReferenceSchema>;
 export type StoryboardSourceSnapshot = NonNullable<StoryboardContent['source']>;
 
 export function parseStoryboardContent(input: unknown): StoryboardContent {
-  const content = storyboardContentSchema.parse(input);
-  return {
-    ...content,
-    shots: content.shots.map((shot) => ({
-      ...shot,
-      durationSeconds: 3,
-      cameraMovement: 'static',
-      effects: ['fade-in'],
-    })),
-  };
+  return storyboardContentSchema.parse(input);
 }

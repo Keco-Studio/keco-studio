@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 
 const syncScriptDialogueDocument = jest.fn();
+const readScriptDialogueOriginFingerprint = jest.fn();
 const withAuth = jest.fn((handler: unknown) => async (request: NextRequest) => (
   (handler as Function)(request, undefined, {
     supabase: { source: 'test' },
@@ -19,6 +20,11 @@ jest.mock('@/lib/server/scriptDialogueDocumentSyncService', () => ({
     message: error instanceof Error ? 'Failed to synchronize the source document.' : 'Failed to synchronize the source document.',
   }),
 }));
+jest.mock('@/lib/server/scriptDialogueOriginSnapshot', () => ({
+  readScriptDialogueOriginFingerprint: (...args: unknown[]) => (
+    readScriptDialogueOriginFingerprint(...args)
+  ),
+}));
 
 import { POST } from './route';
 
@@ -33,6 +39,26 @@ const validBody = {
 describe('script dialogue sync route', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    readScriptDialogueOriginFingerprint.mockResolvedValue('a'.repeat(32));
+  });
+
+  it('captures and forwards the origin Script fingerprint for atomic synchronization', async () => {
+    syncScriptDialogueDocument.mockResolvedValueOnce({
+      state: { markdown: '', token: { epoch: 1, revision: 3 } },
+      updatedLibraryIds: [validBody.libraryId],
+    });
+
+    const response = await POST(new NextRequest('https://example.test/api/script-dialogue-sync', {
+      method: 'POST',
+      body: JSON.stringify({ ...validBody, synchronizeOriginScript: true }),
+      headers: { 'content-type': 'application/json' },
+    }), undefined);
+
+    expect(response.status).toBe(200);
+    expect(readScriptDialogueOriginFingerprint).toHaveBeenCalledWith(validBody.libraryId);
+    expect(syncScriptDialogueDocument).toHaveBeenCalledWith(expect.objectContaining({
+      originScriptFingerprint: 'a'.repeat(32),
+    }));
   });
 
   it('logs the internal cause when synchronization fails generically', async () => {

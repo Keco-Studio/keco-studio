@@ -77,6 +77,7 @@ function setup() {
     }),
     finalizeProjectStorage: jest.fn().mockResolvedValue({}),
     releaseProjectStorage: jest.fn().mockResolvedValue({}),
+    removeStoryboardAsset: jest.fn().mockResolvedValue(undefined),
   };
 }
 
@@ -184,7 +185,47 @@ describe('Storyboard-owned generation', () => {
     expect(content.shots[0].artwork).toEqual({ path: 'old/door.png', mimeType: 'image/png' });
   });
 
-  it('normalizes legacy generated directions to the fixed presentation without changing dialogue or branch data', async () => {
+  it('keeps a committed replacement when old-file cleanup fails', async () => {
+    const dependencies = setup();
+    dependencies.generateShotArtwork.mockResolvedValue({
+      image: { bytes: Buffer.from('png'), mimeType: 'image/png', width: 192, height: 112 },
+      visibleCharacterIds: ['visitor'],
+    });
+    dependencies.removeStoryboardAsset.mockRejectedValue(new Error('settlement unavailable'));
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    await expect(generateStoryboardAction({
+      supabase: dependencies.supabase,
+      actorUserId: USER_ID,
+      storyboardId: STORYBOARD_ID,
+      signal: new AbortController().signal,
+    }, {
+      action: 'shot-artwork',
+      revision: 2,
+      shotId: 'door',
+      brief: 'Rainy evening',
+    }, dependencies)).rejects.toMatchObject({
+      name: 'StoryboardGenerationCleanupError',
+      storyboard: { revision: 3 },
+    });
+
+    expect(dependencies.removeStoryboardAsset).toHaveBeenCalledTimes(1);
+    expect(dependencies.removeStoryboardAsset).toHaveBeenCalledWith(
+      dependencies.supabase,
+      expect.objectContaining({
+        path: 'old/door.png',
+        projectId: PROJECT_ID,
+        storyboardId: STORYBOARD_ID,
+        entity: { kind: 'shot', id: 'door' },
+      }),
+    );
+    expect(consoleError).toHaveBeenCalledWith(
+      '[storyboard-generation] committed cleanup failed',
+      expect.any(Error),
+    );
+  });
+
+  it('persists generated directions without changing dialogue or branch data', async () => {
     const dependencies = setup();
     dependencies.generateDirections.mockResolvedValue([
       { id: 'door', cameraMovement: 'push-in', durationSeconds: 6, effects: ['camera-shake'] },
@@ -204,9 +245,9 @@ describe('Storyboard-owned generation', () => {
     expect(dependencies.saveStoryboard.mock.calls[0][1].content.shots[0]).toMatchObject({
       dialogue: 'A letter for you.',
       branches: [],
-      cameraMovement: 'static',
-      durationSeconds: 3,
-      effects: ['fade-in'],
+      cameraMovement: 'push-in',
+      durationSeconds: 6,
+      effects: ['camera-shake'],
     });
   });
 });

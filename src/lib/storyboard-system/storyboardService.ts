@@ -126,6 +126,35 @@ export async function createStoryboard(
   return parseRow(data);
 }
 
+export async function createScriptStoryboard(
+  supabase: SupabaseClient,
+  input: {
+    projectId: string;
+    folderId: string | null;
+    name: string;
+    scriptLibraryId: string;
+    content: unknown;
+  },
+): Promise<{ storyboard: StoryboardRow; reused: boolean }> {
+  const content = parseStoryboardContent(input.content);
+  const { data, error } = await supabase.rpc('create_script_storyboard_idempotent', {
+    p_project_id: input.projectId,
+    p_folder_id: input.folderId,
+    p_name: input.name,
+    p_script_library_id: input.scriptLibraryId,
+    p_content: content,
+  });
+  if (error) mapDatabaseError(error);
+  const result = data as { storyboard?: unknown; reused?: unknown } | null;
+  if (!result?.storyboard || typeof result.reused !== 'boolean') {
+    throw new StoryboardNotFoundError();
+  }
+  return {
+    storyboard: parseRow(result.storyboard),
+    reused: result.reused,
+  };
+}
+
 export async function saveStoryboard(
   supabase: SupabaseClient,
   input: {

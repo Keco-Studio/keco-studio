@@ -9,9 +9,11 @@ const HELPER_COPY =
   'Choose a Studio document to add to Keco Script. After import you can edit it, then use Generate conversation to create a dialogue script and flow chart.';
 
 describe('Keco Script Import Documentation wiring', () => {
-  it('sidebar exposes Script Generator branding and Import navigation', () => {
+  it('sidebar exposes Story Generator branding and Import navigation', () => {
     const source = read('src/components/script-system/ScriptSidebar.tsx');
-    expect(source).toContain('Script Generator');
+    expect(source).toContain('<strong className={styles.brandTitle}>Story Generator</strong>');
+    expect(source).toContain('aria-label="Story Generator workspace"');
+    expect(source).not.toContain('Script Generator');
     expect(source).not.toContain('Keco Script</strong>');
     expect(source).toContain(
       'Turn design documents into editable dialogue scripts and branching flows.'
@@ -100,9 +102,11 @@ describe('Keco Script Import Documentation wiring', () => {
 
   it('projects imported flow charts deterministically without AI plot planning', () => {
     const route = read('src/app/api/import-script/route.ts');
+    const service = read('src/lib/server/scriptWorkspaceCreationService.ts');
 
-    expect(route).toContain('enableAiPlotPlanning: false');
-    expect(route).not.toContain('enableAiPlotPlanning: true');
+    expect(route).toContain('resolveAndPersistScript');
+    expect(service).toContain('enableAiPlotPlanning: false');
+    expect(service).not.toContain('enableAiPlotPlanning: true');
   });
 
   it('uses the same deterministic plot projection for Agent script imports', () => {

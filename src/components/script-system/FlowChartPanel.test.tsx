@@ -40,6 +40,129 @@ import {
 } from './FlowChartPanel';
 
 describe('FlowChartPanel', () => {
+  it('keeps sibling branches on the same layer when one branch jumps back', () => {
+    const graph: FlowGraph = {
+      nodes: ['Start', 'A', 'B', 'End'].map((id, index) => ({
+        id, label: id, rowIndex: index, rowIndexes: [index],
+      })),
+      edges: [
+        { from: 'Start', to: 'A', optionIndex: 0, optionText: 'Retry' },
+        { from: 'Start', to: 'B', optionIndex: 1, optionText: 'Continue' },
+        { from: 'A', to: 'Start' },
+        { from: 'B', to: 'End' },
+      ],
+    };
+    const markup = renderToStaticMarkup(
+      <FlowChartPanel graph={graph} selectedPlotNodeId="Start" onSelectPlotNode={() => {}} />,
+    );
+
+    expect(markup).toMatch(/data-flow-node-id="A"[^>]*data-flow-layer="1"/);
+    expect(markup).toMatch(/data-flow-node-id="B"[^>]*data-flow-layer="1"/);
+    expect(markup).toMatch(/data-flow-node-id="End"[^>]*data-flow-layer="2"/);
+    expect(markup).toContain('data-flow-route="feedback"');
+  });
+
+  it('separates choices sharing a destination and routes the reported script cycle outside nodes', () => {
+    const graph: FlowGraph = {
+      nodes: ['Start', 'O1', 'O1A', 'O1B', 'O2'].map((id, index) => ({
+        id, label: id, rowIndex: index, rowIndexes: [index],
+      })),
+      edges: [
+        { from: 'Start', to: 'O2', optionText: 'Start a conversation', optionIndex: 0 },
+        { from: 'Start', to: 'O2', optionText: 'Watch silently', optionIndex: 1 },
+        { from: 'O1', to: 'O1A', optionText: 'Offer an umbrella', optionIndex: 0 },
+        { from: 'O1', to: 'O1B', optionText: 'Offer reassurance', optionIndex: 1 },
+        { from: 'O1B', to: 'O1' },
+        { from: 'O2', to: 'O1B' },
+      ],
+    };
+    const markup = renderToStaticMarkup(
+      <FlowChartPanel graph={graph} selectedPlotNodeId="Start" onSelectPlotNode={() => {}} />,
+    );
+    const choices = [...markup.matchAll(/<g><path d="([^"]+)"[^>]*><\/path><text x="([^"]+)"[^>]*data-flow-edge-label="Start-O2-\d"/g)];
+
+    expect(choices).toHaveLength(2);
+    expect(choices[0][1]).not.toBe(choices[1][1]);
+    expect(choices[0][2]).not.toBe(choices[1][2]);
+    expect(markup).toContain('data-flow-route="feedback"');
+    expect(markup.match(/data-flow-node-id=/g)).toHaveLength(5);
+    expect(markup.match(/<path\b/g)).toHaveLength(6);
+    expect(graph.edges[0].to).toBe('O2');
+    expect(graph.edges[1].to).toBe('O2');
+  });
+
+  it('does not bundle a feedback edge into a forward merge trunk', () => {
+    const graph: FlowGraph = {
+      nodes: ['Start', 'A', 'B'].map((id, index) => ({
+        id, label: id, rowIndex: index, rowIndexes: [index],
+      })),
+      edges: [
+        { from: 'Start', to: 'A' },
+        { from: 'A', to: 'B' },
+        { from: 'B', to: 'A' },
+      ],
+    };
+    const markup = renderToStaticMarkup(
+      <FlowChartPanel graph={graph} selectedPlotNodeId="Start" onSelectPlotNode={() => {}} />,
+    );
+
+    expect(markup).toContain('data-flow-route="feedback"');
+    expect(markup).not.toContain('data-flow-merge-target="A"');
+  });
+
+  it.each([
+    { name: 'self loops', from: 'Start', to: 'Start', ordinary: [] },
+    { name: 'feedback choices', from: 'End', to: 'Start', ordinary: [{ from: 'Start', to: 'End' }] },
+    { name: 'choices skipping a layer', from: 'Start', to: 'End', ordinary: [{ from: 'Start', to: 'Middle' }, { from: 'Middle', to: 'End' }] },
+  ])('keeps parallel $name visually distinct', ({ from, to, ordinary }) => {
+    const graph: FlowGraph = {
+      nodes: ['Start', 'Middle', 'End'].map((id, index) => ({
+        id, label: id, rowIndex: index, rowIndexes: [index],
+      })),
+      edges: [
+        ...ordinary,
+        { from, to, optionIndex: 0, optionText: 'First' },
+        { from, to, optionIndex: 1, optionText: 'Second' },
+      ],
+    };
+    const markup = renderToStaticMarkup(
+      <FlowChartPanel graph={graph} selectedPlotNodeId="Start" onSelectPlotNode={() => {}} />,
+    );
+    const choices = [...markup.matchAll(/<g><path d="([^"]+)"[^>]*><\/path><text x="([^"]+)"/g)];
+
+    expect(choices).toHaveLength(2);
+    expect(choices[0][1]).not.toBe(choices[1][1]);
+    expect(choices[0][2]).not.toBe(choices[1][2]);
+  });
+
+  it('reserves sibling and canvas space for parallel self loops and their labels', () => {
+    const graph: FlowGraph = {
+      nodes: ['Start', 'A', 'B'].map((id, index) => ({
+        id, label: id, rowIndex: index, rowIndexes: [index],
+      })),
+      edges: [
+        { from: 'Start', to: 'A' },
+        { from: 'Start', to: 'B' },
+        { from: 'A', to: 'A', optionIndex: 0, optionText: 'Try another approach' },
+        { from: 'A', to: 'A', optionIndex: 1, optionText: 'Keep the current choice' },
+      ],
+    };
+    const markup = renderToStaticMarkup(
+      <FlowChartPanel graph={graph} selectedPlotNodeId="Start" onSelectPlotNode={() => {}} />,
+    );
+    const siblingX = Number(markup.match(/data-flow-node-id="B"[^>]*transform="translate\(([^,]+),/)![1]);
+    const canvasWidth = Number(markup.match(/<svg[^>]*width="([^"]+)"/)![1]);
+    const labels = [...markup.matchAll(/<text x="([^"]+)"[^>]*data-flow-edge-label="A-A-\d"/g)];
+
+    expect(labels).toHaveLength(2);
+    for (const label of labels) {
+      const labelX = Number(label[1]);
+      expect(labelX - 44).toBeGreaterThanOrEqual(0);
+      expect(labelX + 44).toBeLessThan(siblingX);
+      expect(labelX + 44).toBeLessThanOrEqual(canvasWidth);
+    }
+  });
+
   it('routes a self loop outside its node so the fill does not hide the edge', () => {
     const markup = renderToStaticMarkup(<FlowChartPanel graph={{ nodes: [{ id: 'A', label: 'Again', rowIndex: 0, rowIndexes: [0] }], edges: [{ from: 'A', to: 'A' }] }} selectedPlotNodeId="A" onSelectPlotNode={() => {}} />);
     expect(markup).toContain('data-flow-route="loop"');
@@ -64,11 +187,11 @@ describe('FlowChartPanel', () => {
     expect(markup).not.toContain('role="button"');
   });
 
-  it('fits wide canvases by shrinking and narrow canvases by enlarging', () => {
+  it('fits wide canvases without enlarging compact branch trees', () => {
     expect(calculateFitScale(500, 1000)).toBe(0.5);
-    expect(calculateFitScale(1200, 600)).toBe(2);
-    expect(calculateFitScale(900, 600)).toBe(1.5);
-    expect(calculateFitScale(3000, 600)).toBe(MAX_FLOW_SCALE);
+    expect(calculateFitScale(1200, 600)).toBe(1);
+    expect(calculateFitScale(900, 600)).toBe(1);
+    expect(calculateFitScale(3000, 600)).toBe(1);
     expect(calculateFitScale(0, 600)).toBe(1);
   });
 
@@ -242,4 +365,5 @@ describe('FlowChartPanel', () => {
     expect(markup).toContain('data-flow-preview-edge="true"');
     expect(markup).toContain('Preview');
   });
+
 });

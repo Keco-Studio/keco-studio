@@ -826,6 +826,35 @@ describe('official Skill packaging contracts', () => {
     }
   });
 
+  it('keeps archive bytes unchanged when Python runtime caches appear or change', async () => {
+    const fixture = createFixturePackage();
+    const scripts = path.join(fixture.skillRoot, 'scripts');
+    const cache = path.join(scripts, '__pycache__');
+    try {
+      mkdirSync(scripts);
+      writeFileSync(path.join(scripts, 'helper.py'), 'VALUE = 1\n');
+      const clean = await buildSkillPackage({ repositoryRoot: fixture.root, metadata: fixtureMetadata });
+      mkdirSync(cache);
+      const generatedFiles = [
+        path.join(cache, 'helper.cpython-313.pyc'),
+        path.join(cache, 'transient.tmp'),
+        path.join(scripts, 'helper.pyc'),
+        path.join(scripts, 'helper.pyo'),
+      ];
+      for (const file of generatedFiles) writeFileSync(file, 'first cached bytes');
+      const cached = await buildSkillPackage({ repositoryRoot: fixture.root, metadata: fixtureMetadata });
+      expect(Object.keys(cached.manifest.files)).toEqual(Object.keys(clean.manifest.files));
+      expect(cached.archive.equals(clean.archive)).toBe(true);
+
+      for (const file of generatedFiles) writeFileSync(file, 'different cached bytes');
+      const changed = await buildSkillPackage({ repositoryRoot: fixture.root, metadata: fixtureMetadata });
+      expect(changed.archive.equals(clean.archive)).toBe(true);
+      expect(changed.manifest.files['scripts/helper.py']).toBe(clean.manifest.files['scripts/helper.py']);
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
   it.each(['keco-skill.json', 'KECO-SKILL.JSON'])('rejects a portable collision with the generated manifest: %s', async (name) => {
     const fixture = createFixturePackage();
     try {

@@ -24,6 +24,7 @@ import {
   type ScriptSidebarTarget,
 } from './useScriptSidebarActions';
 import { DeleteConfirmDialog } from '@/components/layout/components/DeleteConfirmDialog';
+import { ScriptCreateDialog } from './ScriptCreateDialog';
 import styles from './ScriptSidebar.module.css';
 
 export type ScriptSidebarProps = {
@@ -95,6 +96,7 @@ export function ScriptSidebar({ projectId }: ScriptSidebarProps) {
     useSidebarFoldersLibraries(projectId);
 
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
+  const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const projectMenuRef = useRef<HTMLDivElement | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [editingKey, setEditingKey] = useState<string | null>(null);
@@ -374,11 +376,11 @@ export function ScriptSidebar({ projectId }: ScriptSidebarProps) {
   return (
     <aside
       className={`${styles.sidebar} ${!isSidebarVisible ? styles.sidebarHidden : ''}`}
-      aria-label="Script Generator workspace"
+      aria-label="Story Generator workspace"
       aria-hidden={!isSidebarVisible}
     >
       <div className={styles.brand}>
-        <strong className={styles.brandTitle}>Script Generator</strong>
+        <strong className={styles.brandTitle}>Story Generator</strong>
         <p className={styles.brandSubtitle}>
           Turn design documents into editable dialogue scripts and branching flows.
         </p>
@@ -427,6 +429,14 @@ export function ScriptSidebar({ projectId }: ScriptSidebarProps) {
       </div>
 
       <nav className={styles.nav} aria-label="Script navigation">
+        <button
+          type="button"
+          className={styles.createButton}
+          onClick={() => setCreateDialogOpen(true)}
+        >
+          <span aria-hidden="true">＋</span>
+          <strong>New Script</strong>
+        </button>
         <button
           type="button"
           className={`${styles.importButton} ${
@@ -645,6 +655,18 @@ export function ScriptSidebar({ projectId }: ScriptSidebarProps) {
         confirmLoading={deleteConfirmState.loading}
         onConfirm={handleDeleteConfirm}
         onCancel={closeDeleteConfirm}
+      />
+      <ScriptCreateDialog
+        open={createDialogOpen}
+        projectId={projectId}
+        onClose={() => setCreateDialogOpen(false)}
+        onCreated={({ documentId }) => {
+          setExpandedDocs((previous) => {
+            const next = new Set(previous);
+            next.add(documentId);
+            return next;
+          });
+        }}
       />
     </aside>
   );

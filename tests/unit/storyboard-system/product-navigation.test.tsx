@@ -17,28 +17,24 @@ jest.mock('next/image', () => ({
 
 import { LeftNav } from '@/components/layout/LeftNav';
 import {
-  getProductNavigationDestination,
   getProductNavigationState,
 } from '@/lib/create-map/productNavigation';
 
-describe('Storyboard product navigation', () => {
+describe('legacy Storyboard navigation', () => {
   beforeEach(() => {
     pathname = '/projects';
     push.mockReset();
     window.localStorage.clear();
   });
 
-  it('recognizes Storyboard routes and keeps the active project when switching products', () => {
+  it('does not treat legacy Storyboard URLs as a standalone product workspace', () => {
     expect(getProductNavigationState('/storyboard-system/11111111-1111-4111-8111-111111111111/board')).toMatchObject({
-      studio: false,
-      storyboard: true,
+      studio: true,
+      storyboard: false,
     });
-    expect(getProductNavigationDestination('/projects', 'storyboard', {
-      activeProjectId: '11111111-1111-4111-8111-111111111111',
-    })).toBe('/storyboard-system/11111111-1111-4111-8111-111111111111');
   });
 
-  it('renders Storyboard as its own Design tool beside Script', () => {
+  it('does not render Storyboard in the Design tools', () => {
     render(<LeftNav />);
     fireEvent.click(screen.getByRole('button', { name: 'Design' }));
 
@@ -47,9 +43,8 @@ describe('Storyboard product navigation', () => {
       .map((button) => button.getAttribute('aria-label'));
     expect(tools).toEqual([
       'Simulator',
-      'Script',
+      'Story',
       'Level Design',
-      'Storyboard',
       'Map',
       'GDD',
       'System Designer',

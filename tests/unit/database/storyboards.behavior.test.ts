@@ -3,6 +3,7 @@ import {
   finalizeProjectStorage,
   reserveProjectStorage,
 } from '@/lib/storageQuota';
+import { createScriptStoryboard } from '@/lib/storyboard-system/storyboardService';
 import {
   buildProjectFixture,
   enforceRlsDbTestRun,
@@ -169,6 +170,41 @@ const validContent = {
       .eq('id', storyboardId)
       .single();
     expect(current.data.revision).toBe(2);
+  });
+
+  it('creates one Script Storyboard across concurrent service requests', async () => {
+    const content = {
+      ...validContent,
+      name: 'Concurrent Script board',
+      source: {
+        libraryId: scriptLibraryId,
+        dialogueVersion: 'script-flow-concurrent',
+        flowVersion: 'script-flow-concurrent',
+        fingerprint: 'script-flow-concurrent',
+      },
+    };
+    const input = {
+      projectId: fx.projectId,
+      folderId,
+      name: content.name,
+      scriptLibraryId,
+      content,
+    };
+
+    const results = await Promise.all([
+      createScriptStoryboard(fx.editor.client, input),
+      createScriptStoryboard(fx.editor.client, input),
+    ]);
+
+    expect(results[0].storyboard.id).toBe(results[1].storyboard.id);
+    expect(results.map((result) => result.reused).sort()).toEqual([false, true]);
+    const stored = await fx.svc
+      .from('storyboards')
+      .select('id')
+      .eq('project_id', fx.projectId)
+      .eq('source_script_library_id', scriptLibraryId);
+    expect(stored.error).toBeNull();
+    expect(stored.data).toHaveLength(1);
   });
 
   it('atomically binds saved source metadata and rejects invalid Script sources', async () => {

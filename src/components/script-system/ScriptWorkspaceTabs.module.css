@@ -1,0 +1,79 @@
+.navigation {
+  display: flex;
+  flex: 0 0 auto;
+  min-width: 0;
+  align-items: center;
+  padding: 8px 16px;
+  border-bottom: 1px solid #e2e8f0;
+  background: #fff;
+}
+
+.segmentedControl {
+  display: inline-flex;
+  min-width: 0;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #f8fafc;
+}
+
+.button {
+  position: relative;
+  min-height: 30px;
+  padding: 5px 12px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #475569;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.button:hover:not(:disabled) {
+  color: #0f172a;
+  background: #eef2f6;
+}
+
+.button:focus-visible {
+  z-index: 1;
+  outline: 2px solid #0b99ff;
+  outline-offset: 2px;
+}
+
+.button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.active {
+  background: #fff;
+  box-shadow: 0 1px 2px rgb(15 23 42 / 10%);
+  color: #087bc1;
+}
+
+.active::after {
+  position: absolute;
+  right: 9px;
+  bottom: -3px;
+  left: 9px;
+  height: 2px;
+  border-radius: 999px;
+  background: #0b99ff;
+  content: '';
+}
+
+@media (max-width: 560px) {
+  .navigation {
+    overflow-x: auto;
+    padding-inline: 10px;
+  }
+
+  .segmentedControl {
+    width: max-content;
+  }
+}

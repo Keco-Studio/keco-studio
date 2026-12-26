@@ -49,6 +49,59 @@ enforceRlsDbTestRun(process.env.REQUIRE_RLS_DB_TESTS === '1', RLS_DB_TESTS_ENABL
     const result = await fx.viewer.client.rpc('read_script_flow', { p_project_id: fx.projectId, p_library_id: fx.libraryId, p_actor: fx.owner.id });
     expect(result.error).not.toBeNull();
   });
+  it('keeps saved plot membership aligned when a choice appends terminal rows', async () => {
+    const scriptId = randomUUID();
+    const documentId = randomUUID();
+    const speechId = randomUUID();
+    const terminalId = randomUUID();
+    const plan = {
+      version: 2, entryPlotNodeId: 'Start', storyNodeOrder: ['Line1'],
+      nodes: [{ id: 'Start', title: 'Harbor', storyNodeIds: ['Line1'] }], edges: [],
+    };
+    expect((await fx.svc.from('documents').insert({
+      id: documentId, project_id: fx.projectId, name: 'Choice membership source', content: 'Guide: Hello',
+    })).error).toBeNull();
+    expect((await fx.svc.from('libraries').insert({
+      id: scriptId, project_id: fx.projectId, name: 'Choice membership regression',
+      source_document_id: documentId, document_export_type: 'script', plot_plan: plan,
+    })).error).toBeNull();
+    try {
+      const field = await fx.svc.from('library_field_definitions').insert({
+        library_id: scriptId, section: '__keco_flat_fields__', section_id: `${scriptId}:keco-flat-fields`,
+        label: 'Content', data_type: 'string', order_index: 0,
+      }).select('id').single();
+      expect(field.error).toBeNull();
+      expect((await fx.svc.from('library_assets').insert({
+        id: speechId, library_id: scriptId, name: '', row_index: 1,
+      })).error).toBeNull();
+      expect((await fx.svc.from('library_asset_values').insert({
+        asset_id: speechId, field_id: field.data.id, value_json: 'Hello',
+      })).error).toBeNull();
+      const current = await fx.svc.rpc('read_script_flow', {
+        p_project_id: fx.projectId, p_library_id: scriptId, p_actor: fx.owner.id,
+      });
+      expect(current.error).toBeNull();
+      const result = await fx.svc.rpc('save_script_flow', {
+        p_project_id: fx.projectId, p_library_id: scriptId, p_actor: fx.owner.id,
+        p_expected: current.data.fingerprint, p_request_id: randomUUID(), p_hash: 'membership',
+        p_rows: [
+          { id: speechId, values: { Content: 'Hello', Option0: 'Stay', Option0_Next: 'Jump Stop' } },
+          { id: terminalId, values: { Type: '4', Content: '', Label: 'Stop', Commands: 'End' } },
+        ], p_state: { version: 1, terminalIds: [terminalId] },
+      });
+      expect(result.error).toBeNull();
+      const saved = await fx.svc.from('libraries').select('plot_plan').eq('id', scriptId).single();
+      expect(saved.error).toBeNull();
+      expect(saved.data.plot_plan.storyNodeOrder).toEqual(['Line1', `Row${terminalId.replaceAll('-', '')}`]);
+      expect(saved.data.plot_plan.nodes[0]).toEqual({
+        ...plan.nodes[0], storyNodeIds: ['Line1', `Row${terminalId.replaceAll('-', '')}`],
+      });
+      expect(saved.data.plot_plan.edges).toEqual([]);
+    } finally {
+      expect((await fx.svc.from('libraries').delete().eq('id', scriptId)).error).toBeNull();
+      expect((await fx.svc.from('documents').delete().eq('id', documentId)).error).toBeNull();
+    }
+  });
   it('appends a terminal after sparse existing indices without changing execution order', async () => {
     const second = randomUUID(); const terminal = randomUUID();
     expect((await fx.svc.from('library_assets').update({ row_index: 10 }).eq('id', rowId)).error).toBeNull();

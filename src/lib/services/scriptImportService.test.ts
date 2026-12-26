@@ -2,7 +2,7 @@ import { describe, expect, it, jest } from '@jest/globals';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { SCRIPT_COLUMNS } from '@/lib/script-parser';
 import { importScriptFromFile } from './scriptImportService';
-import { importStoryDocument } from './scriptImportService';
+import { createEmptyDerivedScript, importStoryDocument } from './scriptImportService';
 import type { StoryDocument } from '@/lib/story-ir/schema';
 import { buildStoryColumns } from '@/lib/story-ir/tableCompiler';
 import { buildDeterministicStoryPlotPlan } from '@/lib/story-plot/deterministicBuilder';
@@ -206,6 +206,43 @@ const storyDocument: StoryDocument = {
 };
 
 describe('importScriptFromFile', () => {
+  it('creates the normal Script schema with zero dialogue rows only through the explicit operation', async () => {
+    const { supabase, insertCalls } = fakeSupabase();
+
+    const result = await createEmptyDerivedScript(supabase, {
+      userId: '44444444-4444-4444-8444-444444444444',
+      projectId: '22222222-2222-4222-8222-222222222222',
+      folderId: null,
+      libraryName: 'Empty Scene',
+      fileName: 'Empty Scene.txt',
+      documentSource: {
+        sourceDocumentId: '55555555-5555-4555-8555-555555555555',
+        exportType: 'script',
+      },
+    });
+
+    expect(result).toEqual(expect.objectContaining({ rowCount: 0, fieldCount: SCRIPT_COLUMNS.length }));
+    expect(insertCalls.find((call) => call.table === 'library_field_definitions')?.values)
+      .toHaveLength(SCRIPT_COLUMNS.length);
+    expect(insertCalls.some((call) => call.table === 'library_assets')).toBe(false);
+  });
+
+  it('does not allow the explicit empty operation for a table-derived library', async () => {
+    const { supabase } = fakeSupabase();
+
+    await expect(createEmptyDerivedScript(supabase, {
+      userId: '44444444-4444-4444-8444-444444444444',
+      projectId: '22222222-2222-4222-8222-222222222222',
+      folderId: null,
+      libraryName: 'Not a Script',
+      fileName: 'source.txt',
+      documentSource: {
+        sourceDocumentId: '55555555-5555-4555-8555-555555555555',
+        exportType: 'table',
+      },
+    })).rejects.toThrow('Empty derived libraries are only supported for Script exports');
+  });
+
   it('bulk inserts script field definitions in one request', async () => {
     const { supabase, insertCalls } = fakeSupabase();
 

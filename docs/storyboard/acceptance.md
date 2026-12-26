@@ -1,27 +1,50 @@
-# Storyboard acceptance
+# Storyboard acceptance inside Script
 
-Storyboard is an independent Design tool. It owns its files, templates, generated
-media, draft recovery, preview, and export. Script is a read-only source only when
-the user explicitly imports or updates a saved Script snapshot.
+Storyboard is one of the three exclusive views in the saved Script workspace:
 
-Automated acceptance covers the following path:
-
-1. Create a Storyboard inside a project folder from `Design → Storyboard`.
-2. Select an accessible saved Script; raw documents and ordinary tables are not
-   offered as sources.
-3. Preview the import diff and confirm before any Storyboard file is changed.
-4. Edit a shot, wait for the revision-aware save, reload, and recover the saved
-   configuration.
-5. Run the full overlay preview and follow a dialogue branch to its target shot.
-6. Change the saved Script, preview an update, cancel without modifying the file,
-   then confirm the update while preserving visual configuration.
-7. Export a self-contained interactive `.html` file.
-
-Run the browser acceptance against local Supabase and port 3001 with:
-
-```bash
-PLAYWRIGHT_PORT=3001 npx playwright test tests/e2e/specs/storyboard-system.spec.ts --workers=1
+```text
+/script-system/:projectId/script/:libraryId?view=board
 ```
 
-The database behavior suite separately verifies project/folder/source consistency,
-revision conflicts, RLS, atomic import, and Storyboard-owned media paths.
+It retains the production Storyboard schema, revision checks, API routes,
+private media paths, browser recovery drafts, preview, and export. Script remains
+a source snapshot: after the first automatic board creation, later Script changes
+are imported only through **Update from Script** and its confirmation dialog.
+
+## Creation, reuse, and updates
+
+On first entry, the workspace lists boards linked to the Script and creates one
+only when the list has none. Creation is server-idempotent. If historical
+duplicates exist, the newest `updated_at` board opens and older boards remain
+untouched. Stage, shot, character, branch, media, and revision state persist on
+the selected Storyboard.
+
+Previously generated Script character portraits are reused by reference. The
+Character position list shows the saved portrait; selecting a character displays
+the same image on stage without generating another one. Links survive saving
+and reload, and full preview / HTML export embed the linked portrait. Templates
+exclude these source-specific portrait links along with other generated media.
+
+Script edits do not silently alter dialogue or shots already on the board. An
+explicit update previews added, removed, and changed source rows; cancellation
+preserves the board, while confirmation synchronizes Script-owned content and
+keeps compatible Storyboard-owned staging/media.
+
+## Legacy URLs and recovery
+
+- `/storyboard-system` redirects to `/script-system`.
+- `/storyboard-system/:projectId` redirects to that project's Script workspace.
+- `/storyboard-system/:projectId/:storyboardId` verifies the board, its linked
+  Script, and Script-workspace membership before redirecting to the canonical
+  `?view=board` URL.
+- If the Storyboard is unlinked or its source Script is definitively unavailable,
+  the legacy URL shows recovery guidance and a link to the project Script
+  workspace. Transient verification failures remain retryable and are not
+  misreported as missing data.
+
+Acceptance also covers revision-conflict messaging, restoration of a namespaced
+browser draft after reload, keyboard focus, `prefers-reduced-motion`, the 390 px
+property drawer, and horizontal shot-strip scrolling. See
+[`docs/script/acceptance.md`](../script/acceptance.md) for the complete focused
+unit/API, type, lint, Playwright, and build commands and their environment
+requirements.

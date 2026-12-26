@@ -43,6 +43,7 @@ import {
 import { deleteAssets } from '@/lib/services/libraryAssetsService';
 import type { DocumentStateToken } from '@/lib/documents/documentStateTypes';
 import { syncScriptDialogueDocumentWithConflictRetry } from '@/lib/script-system/scriptDialogueDocumentSyncClient';
+import type { ScriptDialogueDocumentCommand } from '@/lib/script-system/scriptDialogueDocumentSync';
 import {
   applySynchronizedDialogueOrder,
   planSynchronizedDialogueReorder,
@@ -81,7 +82,50 @@ type HistoryEntry =
   | {
       type: 'speaker-side';
       updates: DialogueSpeakerUpdate[];
+    }
+  | {
+      type: 'source-insert';
+      blockId: string;
+      sourceText: string;
+      afterText?: string;
+      beforeText?: string;
+      synchronizeOriginScript: boolean;
+      speechType?: '4';
+      derivedContent?: string;
+    }
+  | {
+      type: 'source-edit';
+      undo: Extract<ScriptDialogueDocumentCommand, { type: 'edit' }>;
+      redo: Extract<ScriptDialogueDocumentCommand, { type: 'edit' }>;
+    }
+  | {
+      type: 'source-delete';
+      blockId: string;
+      sourceText: string;
+      restoreText: string;
+      afterText?: string;
+      beforeText?: string;
+      speechType: '4';
+      derivedContent: string;
     };
+
+function createClientUuid(): string {
+  if (typeof globalThis.crypto?.randomUUID === 'function') {
+    return globalThis.crypto.randomUUID();
+  }
+  const bytes = new Uint8Array(16);
+  if (typeof globalThis.crypto?.getRandomValues === 'function') {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    for (let index = 0; index < bytes.length; index += 1) {
+      bytes[index] = Math.floor(Math.random() * 256);
+    }
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const value = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return `${value.slice(0, 8)}-${value.slice(8, 12)}-${value.slice(12, 16)}-${value.slice(16, 20)}-${value.slice(20)}`;
+}
 
 export function createSerializedCommandQueue(
   onPendingChange: (pending: number) => void,
@@ -192,8 +236,20 @@ export function useScriptDialogueEditor({
 }: UseScriptDialogueEditorArgs) {
   const queryClient = useQueryClient();
   const [editingBlockId, setEditingBlockId] = useState<string | null>(null);
-  const [historyPast, setHistoryPast] = useState<HistoryEntry[]>([]);
-  const [historyFuture, setHistoryFuture] = useState<HistoryEntry[]>([]);
+  const [historyPast, setHistoryPastState] = useState<HistoryEntry[]>([]);
+  const [historyFuture, setHistoryFutureState] = useState<HistoryEntry[]>([]);
+  const historyPastRef = useRef<HistoryEntry[]>([]);
+  const historyFutureRef = useRef<HistoryEntry[]>([]);
+  const setHistoryPast = useCallback((update: HistoryEntry[] | ((current: HistoryEntry[]) => HistoryEntry[])) => {
+    const next = typeof update === 'function' ? update(historyPastRef.current) : update;
+    historyPastRef.current = next;
+    setHistoryPastState(next);
+  }, []);
+  const setHistoryFuture = useCallback((update: HistoryEntry[] | ((current: HistoryEntry[]) => HistoryEntry[])) => {
+    const next = typeof update === 'function' ? update(historyFutureRef.current) : update;
+    historyFutureRef.current = next;
+    setHistoryFutureState(next);
+  }, []);
   const [pendingCommands, setPendingCommands] = useState(0);
   const sourceTokenRef = useRef(sourceToken ?? null);
   useEffect(() => {
@@ -228,11 +284,14 @@ export function useScriptDialogueEditor({
   const pushHistory = useCallback((entry: HistoryEntry) => {
     setHistoryPast((prev) => [...prev, entry]);
     setHistoryFuture([]);
-  }, []);
+  }, [setHistoryFuture, setHistoryPast]);
 
   const isDerivedScript = Boolean(projectId && sourceDocumentId && sourceToken);
 
-  const syncSource = useCallback(async (command: Parameters<typeof syncScriptDialogueDocumentWithConflictRetry>[0]['command']) => {
+  const syncSource = useCallback(async (
+    command: Parameters<typeof syncScriptDialogueDocumentWithConflictRetry>[0]['command'],
+    synchronizeOriginScript = false,
+  ) => {
     const expected = sourceTokenRef.current ?? sourceToken ?? null;
     if (!isDerivedScript || !projectId || !sourceDocumentId || !expected) return;
     const refreshExpected = async (): Promise<DocumentStateToken> => {
@@ -250,7 +309,14 @@ export function useScriptDialogueEditor({
       return latest;
     };
     const result = await syncScriptDialogueDocumentWithConflictRetry(
-      { projectId, libraryId, documentId: sourceDocumentId, expected, command },
+      {
+        projectId,
+        libraryId,
+        documentId: sourceDocumentId,
+        expected,
+        command,
+        ...(synchronizeOriginScript ? { synchronizeOriginScript: true } : {}),
+      },
       refreshExpected,
     );
     sourceTokenRef.current = result.state.token;
@@ -260,7 +326,7 @@ export function useScriptDialogueEditor({
         (current) => current ? { ...current, plot_plan: result.plotPlan } : current,
       );
     }
-    void invalidateSynchronizedLibraryQueries(
+    await invalidateSynchronizedLibraryQueries(
       queryClient,
       result.updatedLibraryIds ?? [],
     );
@@ -313,20 +379,63 @@ export function useScriptDialogueEditor({
     });
   }, [allDialogueBlocks, syncSource]);
 
-  const insertAfterBlock = useCallback(async (blockId: string | null, speaker: string) => {
+  const insertAfterBlock = useCallback(async (
+    blockId: string | null,
+    speaker: string,
+    draft?: { action: string; dialogue: string },
+    options?: { sourceBlockId?: string; afterRowId?: string; afterText?: string; beforeText?: string },
+  ) => {
     if (!supabase || !fields || busyRef.current) return false;
     busyRef.current = true;
+    const rowsBeforeInsert = queryClient.getQueryData<AssetRow[]>(
+      queryKeys.libraryAssets(libraryId),
+    ) ?? rows;
+    let inserted:
+      | Awaited<ReturnType<typeof insertScriptDialogueBlock>>
+      | Awaited<ReturnType<typeof insertDialogueThreadAfter>>
+      | undefined;
     try {
       const block = blockId ? allDialogueBlocks.find((item) => item.id === blockId) : null;
-      const afterRowId = block
+      const afterRowId = options?.afterRowId ?? (block
         ? (block.speechRowId ?? block.actionRowId ?? null)
-        : (selectedRows[selectedRows.length - 1]?.id ?? null);
+        : (selectedRows[selectedRows.length - 1]?.id ?? null));
 
       const speechType = resolveSpeechTypeForSpeaker(speaker, rows, fields);
-      let inserted;
+      if (isDerivedScript && draft && (draft.action.trim() || draft.dialogue.trim())) {
+        const blockIndex = blockId
+          ? allDialogueBlocks.findIndex((candidate) => candidate.id === blockId)
+          : allDialogueBlocks.length - 1;
+        const previous = blockIndex >= 0 ? allDialogueBlocks[blockIndex] : undefined;
+        const next = blockIndex >= 0 ? allDialogueBlocks[blockIndex + 1] : allDialogueBlocks[0];
+        const sourceText = draft.action.trim()
+          ? `${speaker}（${draft.action.trim()}）：${draft.dialogue.trim()}`
+          : `${speaker}：${draft.dialogue.trim()}`;
+        const sourceBlockId = options?.sourceBlockId ?? createClientUuid();
+        const afterText = options?.afterText ?? (previous ? sourceTextForDialogueBlock(previous, 'last') : undefined);
+        const beforeText = options?.afterText !== undefined
+          ? options.beforeText
+          : next ? sourceTextForDialogueBlock(next, 'first') : undefined;
+        await syncSource({
+          type: 'insert',
+          blockId: sourceBlockId,
+          text: sourceText,
+          ...(afterText ? { afterText } : {}),
+          ...(beforeText ? { beforeText } : {}),
+        }, true);
+        pushHistory({
+          type: 'source-insert',
+          blockId: sourceBlockId,
+          sourceText,
+          ...(afterText ? { afterText } : {}),
+          ...(beforeText ? { beforeText } : {}),
+          synchronizeOriginScript: true,
+        });
+        void refresh();
+        return true;
+      }
       let usedLegacyMutation = false;
       try {
-        inserted = await insertScriptDialogueBlock({
+        const rpcInserted = await insertScriptDialogueBlock({
           supabase,
           libraryId,
           afterRowId,
@@ -334,9 +443,10 @@ export function useScriptDialogueEditor({
           speechType,
           fields,
         });
+        inserted = rpcInserted;
         queryClient.setQueryData<AssetRow[]>(
           queryKeys.libraryAssets(libraryId),
-          (current = rows) => applyInsertedDialogueRows(current, inserted),
+          (current = rows) => applyInsertedDialogueRows(current, rpcInserted),
         );
       } catch (error) {
         if (!isMissingScriptDialogueRpcError(error)) throw error;
@@ -350,6 +460,58 @@ export function useScriptDialogueEditor({
           speaker,
         });
       }
+      if (draft && (draft.action.trim() || draft.dialogue.trim())) {
+        const blockIndex = blockId
+          ? allDialogueBlocks.findIndex((candidate) => candidate.id === blockId)
+          : allDialogueBlocks.length - 1;
+        const previous = blockIndex >= 0 ? allDialogueBlocks[blockIndex] : undefined;
+        const next = blockIndex >= 0 ? allDialogueBlocks[blockIndex + 1] : allDialogueBlocks[0];
+        const sourceText = draft.action.trim()
+          ? `${speaker}（${draft.action.trim()}）：${draft.dialogue.trim()}`
+          : `${speaker}：${draft.dialogue.trim()}`;
+        const afterText = options?.afterText ?? (previous ? sourceTextForDialogueBlock(previous, 'last') : undefined);
+        const beforeText = options?.afterText !== undefined
+          ? options.beforeText
+          : next ? sourceTextForDialogueBlock(next, 'first') : undefined;
+        await syncSource({
+          type: 'insert',
+          blockId: inserted.speechRowId,
+          text: sourceText,
+          ...(afterText ? { afterText } : {}),
+          ...(beforeText ? { beforeText } : {}),
+        });
+        const { updateAsset } = await import('@/lib/services/libraryAssetsService');
+        await Promise.all([
+          updateAsset(supabase, inserted.actionRowId, speaker, {
+            [fields.typeKey]: '3',
+            [fields.nameKey]: speaker,
+            [fields.contentKey]: draft.action,
+          }),
+          updateAsset(supabase, inserted.speechRowId, speaker, {
+            [fields.typeKey]: speechType,
+            [fields.nameKey]: speaker,
+            [fields.contentKey]: draft.dialogue,
+          }),
+        ]);
+        queryClient.setQueryData<AssetRow[]>(
+          queryKeys.libraryAssets(libraryId),
+          (current = rows) => current.map((row) => {
+            if (row.id === inserted.actionRowId) {
+              return {
+                ...row,
+                propertyValues: { ...row.propertyValues, [fields.contentKey]: draft.action },
+              };
+            }
+            if (row.id === inserted.speechRowId) {
+              return {
+                ...row,
+                propertyValues: { ...row.propertyValues, [fields.contentKey]: draft.dialogue },
+              };
+            }
+            return row;
+          }),
+        );
+      }
       pushHistory({
         type: 'insert',
         actionRowId: inserted.actionRowId,
@@ -362,6 +524,27 @@ export function useScriptDialogueEditor({
       else void refresh();
       return true;
     } catch (error) {
+      if (inserted) {
+        const insertedIds = [inserted.actionRowId, inserted.speechRowId];
+        try {
+          await deleteScriptDialogueBlock({
+            supabase,
+            libraryId,
+            actionRowId: inserted.actionRowId,
+            speechRowId: inserted.speechRowId,
+          });
+        } catch (rollbackError) {
+          try {
+            await deleteAssets(supabase, insertedIds);
+          } catch (fallbackError) {
+            console.error('Failed to roll back inserted dialogue rows', rollbackError, fallbackError);
+          }
+        }
+        queryClient.setQueryData<AssetRow[]>(
+          queryKeys.libraryAssets(libraryId),
+          removeDeletedDialogueRows(rowsBeforeInsert, insertedIds),
+        );
+      }
       console.error(error);
       showErrorToast('Failed to add dialogue');
       await refresh();
@@ -369,7 +552,230 @@ export function useScriptDialogueEditor({
     } finally {
       busyRef.current = false;
     }
-  }, [allDialogueBlocks, fields, libraryId, pushHistory, queryClient, refresh, rows, selectedRows, supabase]);
+  }, [allDialogueBlocks, fields, isDerivedScript, libraryId, pushHistory, queryClient, refresh, rows, selectedRows, supabase, syncSource]);
+
+  const insertSourceBlock = useCallback(async (input: {
+    kind: 'scene' | 'narration';
+    text: string;
+    afterText?: string;
+    sourceBlockId?: string;
+  }) => {
+    if (!isDerivedScript || !input.text.trim() || busyRef.current) return false;
+    busyRef.current = true;
+    const blockId = input.sourceBlockId ?? createClientUuid();
+    const sourceText = input.kind === 'scene'
+      ? `**${input.text.trim()}**`
+      : `*${input.text.trim()}*`;
+    const synchronizeOriginScript = input.kind === 'scene';
+    try {
+      await syncSource({
+        type: 'insert',
+        blockId,
+        text: sourceText,
+        ...(input.afterText ? { afterText: input.afterText } : {}),
+        ...(input.kind === 'scene' ? { speechType: '4', derivedContent: '' } : {}),
+      }, synchronizeOriginScript);
+      pushHistory({
+        type: 'source-insert',
+        blockId,
+        sourceText,
+        ...(input.afterText ? { afterText: input.afterText } : {}),
+        synchronizeOriginScript,
+        ...(input.kind === 'scene' ? { speechType: '4', derivedContent: '' } : {}),
+      });
+      await refresh();
+      return true;
+    } catch (error) {
+      console.error(error);
+      showErrorToast(`Failed to add ${input.kind}`);
+      await refresh();
+      return false;
+    } finally {
+      busyRef.current = false;
+    }
+  }, [isDerivedScript, pushHistory, refresh, syncSource]);
+
+  const rollbackSourceInsert = useCallback(async (input: {
+    blockId: string;
+    sourceText: string;
+    synchronizeOriginScript: boolean;
+  }) => {
+    if (!isDerivedScript || busyRef.current) return false;
+    busyRef.current = true;
+    try {
+      await syncSource({
+        type: 'delete',
+        blockId: input.blockId,
+        previousTexts: [input.sourceText],
+      }, input.synchronizeOriginScript);
+      setHistoryPast((previous) => {
+        const latest = previous[previous.length - 1];
+        return latest?.type === 'source-insert' && latest.blockId === input.blockId
+          ? previous.slice(0, -1)
+          : previous;
+      });
+      void refresh();
+      return true;
+    } catch (error) {
+      console.error(error);
+      showErrorToast('Failed to roll back split insertion');
+      return false;
+    } finally {
+      busyRef.current = false;
+    }
+  }, [isDerivedScript, refresh, setHistoryPast, syncSource]);
+
+  const saveSourceBlock = useCallback(async (input: {
+    blockId: string;
+    previousText: string;
+    nextText: string;
+  }) => {
+    if (!isDerivedScript || !input.nextText.trim() || busyRef.current) return false;
+    if (input.previousText === input.nextText) return true;
+    busyRef.current = true;
+    const redo: Extract<ScriptDialogueDocumentCommand, { type: 'edit' }> = {
+      type: 'edit',
+      role: 'narration',
+      blockId: input.blockId,
+      previousText: input.previousText,
+      nextText: input.nextText,
+    };
+    const undo: Extract<ScriptDialogueDocumentCommand, { type: 'edit' }> = {
+      ...redo,
+      previousText: input.nextText,
+      nextText: input.previousText,
+    };
+    try {
+      await syncSource(redo, true);
+      pushHistory({ type: 'source-edit', undo, redo });
+      void refresh();
+      return true;
+    } catch (error) {
+      console.error(error);
+      showErrorToast('Failed to save scene');
+      return false;
+    } finally {
+      busyRef.current = false;
+    }
+  }, [isDerivedScript, pushHistory, refresh, syncSource]);
+
+  const convertSourceBlock = useCallback(async (input: {
+    blockId: string;
+    previousText: string;
+    text: string;
+    previousKind: 'dialogue' | 'narration';
+    nextKind: 'dialogue' | 'narration';
+    previousSpeaker?: string;
+    nextSpeaker?: string;
+    previousSpeechType?: '1' | '2';
+    pairedCueBlockId?: string;
+    pairedCueText?: string;
+    pairedSpeechText?: string;
+  }) => {
+    if (!isDerivedScript || busyRef.current) return false;
+    const nextSpeaker = input.nextKind === 'dialogue' ? input.nextSpeaker?.trim() : 'Narrator';
+    if (!nextSpeaker) return false;
+    const nextSpeechType = input.nextKind === 'dialogue'
+      ? resolveSpeechTypeForSpeaker(nextSpeaker, rows, fields ?? {})
+      : '3';
+    const nextText = input.nextKind === 'dialogue'
+      ? `${nextSpeaker}：${input.text}`
+      : input.text;
+    const previousSpeechType = input.previousKind === 'dialogue'
+      ? input.previousSpeechType ?? resolveSpeechTypeForSpeaker(input.previousSpeaker ?? '', rows, fields ?? {})
+      : '3';
+    const redoBase: Extract<ScriptDialogueDocumentCommand, { type: 'edit' }> = {
+      type: 'edit',
+      role: 'narration',
+      blockId: input.blockId,
+      previousText: input.previousText,
+      nextText,
+      sourceFormat: input.nextKind === 'dialogue' ? 'plain' : 'emphasis',
+      speechType: nextSpeechType,
+      speaker: nextSpeaker,
+    };
+    const cueMetadata = input.pairedCueBlockId
+      && input.pairedCueText
+      && input.pairedSpeechText
+      ? {
+        pairedCueBlockId: input.pairedCueBlockId,
+        pairedCueText: input.pairedCueText,
+        pairedSpeechText: input.pairedSpeechText,
+      }
+      : {};
+    const candidateRedo = { ...redoBase, ...cueMetadata };
+    busyRef.current = true;
+    try {
+      const result = await syncSource(candidateRedo, true);
+      const cueWasChanged = Boolean(
+        input.pairedCueBlockId
+        && result?.changedBlockIds?.includes(input.pairedCueBlockId),
+      );
+      const persistedCueMetadata = cueWasChanged ? cueMetadata : {};
+      const redo: Extract<ScriptDialogueDocumentCommand, { type: 'edit' }> = {
+        ...redoBase,
+        ...persistedCueMetadata,
+      };
+      const undo: Extract<ScriptDialogueDocumentCommand, { type: 'edit' }> = {
+        type: 'edit',
+        role: 'narration',
+        blockId: input.blockId,
+        previousText: nextText,
+        nextText: input.previousText,
+        sourceFormat: input.previousKind === 'dialogue' ? 'plain' : 'emphasis',
+        speechType: previousSpeechType,
+        speaker: input.previousKind === 'dialogue' ? input.previousSpeaker : 'Narrator',
+        ...persistedCueMetadata,
+      };
+      pushHistory({ type: 'source-edit', undo, redo });
+      void refresh();
+      return true;
+    } catch (error) {
+      console.error(error);
+      showErrorToast('Failed to convert row');
+      return false;
+    } finally {
+      busyRef.current = false;
+    }
+  }, [fields, isDerivedScript, pushHistory, refresh, rows, syncSource]);
+
+  const deleteSourceBlock = useCallback(async (input: {
+    blockId: string;
+    sourceText: string;
+    afterText?: string;
+    beforeText?: string;
+  }) => {
+    if (!isDerivedScript || busyRef.current) return false;
+    busyRef.current = true;
+    try {
+      await syncSource({
+        type: 'delete',
+        blockId: input.blockId,
+        previousTexts: [input.sourceText],
+      }, true);
+      const sourceRow = rows.find((row) => row.id === input.blockId);
+      pushHistory({
+        type: 'source-delete',
+        blockId: input.blockId,
+        sourceText: input.sourceText,
+        restoreText: `**${input.sourceText}**`,
+        ...(input.afterText ? { afterText: input.afterText } : {}),
+        ...(input.beforeText ? { beforeText: input.beforeText } : {}),
+        speechType: '4',
+        derivedContent: String(
+          fields?.contentKey ? sourceRow?.propertyValues[fields.contentKey] ?? '' : '',
+        ),
+      });
+      void refresh();
+      return true;
+    } catch (error) {
+      console.error(error);
+      showErrorToast('Failed to delete scene');
+      return false;
+    } finally {
+      busyRef.current = false;
+    }
+  }, [fields?.contentKey, isDerivedScript, pushHistory, refresh, rows, syncSource]);
 
   const saveBlock = useCallback(async (
     blockId: string,
@@ -384,28 +790,43 @@ export function useScriptDialogueEditor({
 
     busyRef.current = true;
     try {
+      if (isDerivedScript && (block.action.trim() || block.dialogue.trim())) {
+        const redo: Extract<ScriptDialogueDocumentCommand, { type: 'edit' }> = block.speechType === '3'
+          ? {
+              type: 'edit', blockId: block.id, role: 'narration',
+              previousText: block.dialogue || block.action,
+              nextText: values.dialogue || values.action,
+            }
+          : {
+              type: 'edit', blockId: block.id, role: 'action',
+              previousText: block.action, previousDialogue: block.dialogue,
+              nextText: values.action, speaker: block.speaker, dialogue: values.dialogue,
+            };
+        const undo: Extract<ScriptDialogueDocumentCommand, { type: 'edit' }> = block.speechType === '3'
+          ? { ...redo, previousText: values.dialogue || values.action, nextText: block.dialogue || block.action }
+          : {
+              ...redo, previousText: values.action, previousDialogue: values.dialogue,
+              nextText: block.action, dialogue: block.dialogue,
+            };
+        const result = await syncSource(redo, true);
+        const applied = result?.appliedCommand;
+        if (applied?.type === 'edit' && applied.role === 'action') {
+          pushHistory({
+            type: 'source-edit', redo: applied,
+            undo: {
+              ...applied, previousText: applied.nextText, previousDialogue: applied.dialogue,
+              nextText: applied.previousText, dialogue: applied.previousDialogue,
+            },
+          });
+        } else {
+          pushHistory({ type: 'source-edit', undo, redo });
+        }
+        void refresh();
+        return true;
+      }
       const writeSource = async () => {
         if (!isDerivedScript) return;
-        if (block.speechType === '3' && (block.dialogue.trim() || block.action.trim())) {
-          await syncSource({
-            type: 'edit', blockId: block.id, role: 'narration',
-            previousText: block.dialogue || block.action,
-            nextText: values.dialogue || values.action,
-          });
-          return;
-        }
-        if (block.action.trim() || block.dialogue.trim()) {
-          await syncSource({
-            type: 'edit',
-            blockId: block.id,
-            role: 'action',
-            previousText: block.action,
-            previousDialogue: block.dialogue,
-            nextText: values.action,
-            speaker: block.speaker,
-            dialogue: values.dialogue,
-          });
-        } else if (values.action.trim() || values.dialogue.trim()) {
+        if (values.action.trim() || values.dialogue.trim()) {
           await insertSourceTextForDraft(block, values);
         }
       };
@@ -576,9 +997,10 @@ export function useScriptDialogueEditor({
   const changeBlockSpeaker = useCallback(async (blockId: string, speaker: string) => {
     if (!supabase || !fields || busyRef.current) return false;
     const block = blocks.find((item) => item.id === blockId);
-    const character = characters.find((item) => item.name === speaker);
-    if (!block || !character) return false;
-    if (block.speaker === speaker) return true;
+    const nextSpeaker = speaker.trim();
+    const character = characters.find((item) => item.name === nextSpeaker);
+    if (!block || !nextSpeaker) return false;
+    if (block.speaker === nextSpeaker) return true;
 
     busyRef.current = true;
     try {
@@ -588,7 +1010,7 @@ export function useScriptDialogueEditor({
           blockId: block.id,
           role: 'speech',
           previousText: `${block.speaker}：${block.dialogue}`,
-          nextText: `${speaker}：${block.dialogue}`,
+          nextText: `${nextSpeaker}：${block.dialogue}`,
         });
       }
       const updates = await updateDialogueBlockSpeaker({
@@ -596,8 +1018,8 @@ export function useScriptDialogueEditor({
         rows,
         fields,
         block,
-        speaker,
-        speechType: character.speechType === '1' ? '1' : '2',
+        speaker: nextSpeaker,
+        speechType: character ? (character.speechType === '1' ? '1' : '2') : resolveSpeechTypeForSpeaker(nextSpeaker, rows, fields),
       });
       pushHistory({ type: 'speaker-change', updates });
       await refresh();
@@ -783,8 +1205,8 @@ export function useScriptDialogueEditor({
   }, [blocks, fields, isDerivedScript, libraryId, pushHistory, queryClient, refresh, rows, supabase, syncSource]);
 
   const undo = useCallback(async () => {
-    if (!supabase || !fields || busyRef.current || historyPast.length === 0) return false;
-    const entry = historyPast[historyPast.length - 1];
+    if (!supabase || !fields || busyRef.current || historyPastRef.current.length === 0) return false;
+    const entry = historyPastRef.current[historyPastRef.current.length - 1];
     busyRef.current = true;
     try {
       if (entry.type === 'insert') {
@@ -835,6 +1257,30 @@ export function useScriptDialogueEditor({
         await applySpeakerSideHistory(entry.updates, 'undo');
         setHistoryPast((prev) => prev.slice(0, -1));
         setHistoryFuture((prev) => [entry, ...prev]);
+      } else if (entry.type === 'source-insert') {
+        await syncSource({
+          type: 'delete',
+          blockId: entry.blockId,
+          previousTexts: [entry.sourceText],
+        }, entry.synchronizeOriginScript);
+        setHistoryPast((prev) => prev.slice(0, -1));
+        setHistoryFuture((prev) => [entry, ...prev]);
+      } else if (entry.type === 'source-edit') {
+        await syncSource(entry.undo, true);
+        setHistoryPast((prev) => prev.slice(0, -1));
+        setHistoryFuture((prev) => [entry, ...prev]);
+      } else if (entry.type === 'source-delete') {
+        await syncSource({
+          type: 'insert',
+          blockId: entry.blockId,
+          text: entry.restoreText,
+          ...(entry.afterText ? { afterText: entry.afterText } : {}),
+          ...(entry.beforeText ? { beforeText: entry.beforeText } : {}),
+          speechType: entry.speechType,
+          derivedContent: entry.derivedContent,
+        }, true);
+        setHistoryPast((prev) => prev.slice(0, -1));
+        setHistoryFuture((prev) => [entry, ...prev]);
       }
       await refresh();
       return true;
@@ -845,11 +1291,11 @@ export function useScriptDialogueEditor({
     } finally {
       busyRef.current = false;
     }
-  }, [applySpeakerSideHistory, fields, historyPast, libraryId, queryClient, refresh, rows, supabase]);
+  }, [applySpeakerSideHistory, fields, libraryId, queryClient, refresh, rows, setHistoryFuture, setHistoryPast, supabase, syncSource]);
 
   const redo = useCallback(async () => {
-    if (!supabase || !fields || busyRef.current || historyFuture.length === 0) return false;
-    const entry = historyFuture[0];
+    if (!supabase || !fields || busyRef.current || historyFutureRef.current.length === 0) return false;
+    const entry = historyFutureRef.current[0];
     busyRef.current = true;
     try {
       let nextEntry = entry;
@@ -901,6 +1347,24 @@ export function useScriptDialogueEditor({
         )));
       } else if (entry.type === 'speaker-side') {
         await applySpeakerSideHistory(entry.updates, 'redo');
+      } else if (entry.type === 'source-insert') {
+        await syncSource({
+          type: 'insert',
+          blockId: entry.blockId,
+          text: entry.sourceText,
+          ...(entry.afterText ? { afterText: entry.afterText } : {}),
+          ...(entry.beforeText ? { beforeText: entry.beforeText } : {}),
+          ...(entry.speechType ? { speechType: entry.speechType } : {}),
+          ...(entry.derivedContent !== undefined ? { derivedContent: entry.derivedContent } : {}),
+        }, entry.synchronizeOriginScript);
+      } else if (entry.type === 'source-edit') {
+        await syncSource(entry.redo, true);
+      } else if (entry.type === 'source-delete') {
+        await syncSource({
+          type: 'delete',
+          blockId: entry.blockId,
+          previousTexts: [entry.sourceText],
+        }, true);
       }
       setHistoryFuture((prev) => prev.slice(1));
       setHistoryPast((prev) => [...prev, nextEntry]);
@@ -913,11 +1377,16 @@ export function useScriptDialogueEditor({
     } finally {
       busyRef.current = false;
     }
-  }, [applySpeakerSideHistory, fields, historyFuture, libraryId, queryClient, refresh, rows, supabase]);
+  }, [applySpeakerSideHistory, fields, libraryId, queryClient, refresh, rows, setHistoryFuture, setHistoryPast, supabase, syncSource]);
 
   const queuedInsertAfterBlock = useCallback(
-    (blockId: string | null, speaker: string) => enqueueCommand(
-      () => insertAfterBlock(blockId, speaker),
+    (
+      blockId: string | null,
+      speaker: string,
+      draft?: { action: string; dialogue: string },
+      options?: { sourceBlockId?: string; afterRowId?: string; afterText?: string; beforeText?: string },
+    ) => enqueueCommand(
+      () => insertAfterBlock(blockId, speaker, draft, options),
     ),
     [enqueueCommand, insertAfterBlock],
   );
@@ -926,6 +1395,41 @@ export function useScriptDialogueEditor({
       () => saveBlock(blockId, values),
     ),
     [enqueueCommand, saveBlock],
+  );
+  const queuedInsertSourceBlock = useCallback(
+    (input: {
+      kind: 'scene' | 'narration';
+      text: string;
+      afterText?: string;
+      sourceBlockId?: string;
+    }) => (
+      enqueueCommand(() => insertSourceBlock(input))
+    ),
+    [enqueueCommand, insertSourceBlock],
+  );
+  const queuedRollbackSourceInsert = useCallback(
+    (input: Parameters<typeof rollbackSourceInsert>[0]) => (
+      enqueueCommand(() => rollbackSourceInsert(input))
+    ),
+    [enqueueCommand, rollbackSourceInsert],
+  );
+  const queuedSaveSourceBlock = useCallback(
+    (input: { blockId: string; previousText: string; nextText: string }) => (
+      enqueueCommand(() => saveSourceBlock(input))
+    ),
+    [enqueueCommand, saveSourceBlock],
+  );
+  const queuedDeleteSourceBlock = useCallback(
+    (input: { blockId: string; sourceText: string; afterText?: string; beforeText?: string }) => (
+      enqueueCommand(() => deleteSourceBlock(input))
+    ),
+    [deleteSourceBlock, enqueueCommand],
+  );
+  const queuedConvertSourceBlock = useCallback(
+    (input: Parameters<typeof convertSourceBlock>[0]) => (
+      enqueueCommand(() => convertSourceBlock(input))
+    ),
+    [convertSourceBlock, enqueueCommand],
   );
   const queuedDeleteBlock = useCallback(
     (blockId: string) => enqueueCommand(() => deleteBlock(blockId)),
@@ -983,6 +1487,11 @@ export function useScriptDialogueEditor({
     canUndo: !isBusy && historyPast.length > 0,
     canRedo: !isBusy && historyFuture.length > 0,
     insertAfterBlock: queuedInsertAfterBlock,
+    insertSourceBlock: queuedInsertSourceBlock,
+    rollbackSourceInsert: queuedRollbackSourceInsert,
+    saveSourceBlock: queuedSaveSourceBlock,
+    deleteSourceBlock: queuedDeleteSourceBlock,
+    convertSourceBlock: queuedConvertSourceBlock,
     changeBlockSpeaker: queuedChangeBlockSpeaker,
     changeSpeakerSide: queuedChangeSpeakerSide,
     saveBlock: queuedSaveBlock,

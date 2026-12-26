@@ -108,6 +108,7 @@ async function seedScriptDerivedLibrary(
     'Content',
     'Option0',
     'Option0_Next',
+    'Type',
   ] as const;
 
   const { data: fields, error: fieldsError } = await admin
@@ -154,9 +155,11 @@ async function seedScriptDerivedLibrary(
     { asset_id: assetId(0), field_id: fieldId(2), value_json: 'Welcome to the city.' },
     { asset_id: assetId(0), field_id: fieldId(3), value_json: 'Continue' },
     { asset_id: assetId(0), field_id: fieldId(4), value_json: 'Jump End' },
+    { asset_id: assetId(0), field_id: fieldId(5), value_json: '1' },
     { asset_id: assetId(1), field_id: fieldId(0), value_json: 'End' },
     { asset_id: assetId(1), field_id: fieldId(1), value_json: 'Hero' },
     { asset_id: assetId(1), field_id: fieldId(2), value_json: 'I am ready.' },
+    { asset_id: assetId(1), field_id: fieldId(5), value_json: '2' },
   ]);
   if (valuesError) throw valuesError;
 
@@ -249,7 +252,41 @@ test.describe('Keco Script workspace smoke (seeded)', () => {
     await expect(page.getByText('Select form', { exact: true })).toBeVisible();
   });
 
-  test('seeded script route shows VN pane, branch structure, and library title', async ({
+  test('creation dialog exposes every mode and preserves import source after a failed conversion', async ({
+    page,
+  }) => {
+    await loginAs(page, fixture.owner);
+    await page.goto(`/script-system/${fixture.projectId}`, {
+      waitUntil: 'domcontentloaded',
+    });
+
+    await page.getByRole('button', { name: 'New Script' }).click();
+    const dialog = page.getByRole('dialog', { name: 'New Script' });
+    await expect(dialog.getByRole('tab')).toHaveCount(4);
+    expect(await dialog.getByRole('tab').allTextContents()).toEqual([
+      'Blank',
+      'Template',
+      'Agent',
+      'Import',
+    ]);
+
+    const source = 'Guide: Keep this exact source after the failed conversion.';
+    await dialog.getByRole('tab', { name: 'Import' }).click();
+    await dialog.getByLabel('Paste script text').fill(source);
+    await dialog.getByLabel('Script name').fill('Preserved failed import');
+    await page.route(`**/api/script-workspace/${fixture.projectId}/create`, (route) => route.fulfill({
+      status: 500,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: 'Acceptance conversion failure' }),
+    }));
+    await dialog.getByRole('button', { name: 'Convert and create' }).click();
+
+    await expect(dialog.getByRole('alert')).toHaveText('Acceptance conversion failure');
+    await expect(dialog.getByLabel('Paste script text')).toHaveValue(source);
+    await expect(dialog.getByLabel('Script name')).toHaveValue('Preserved failed import');
+  });
+
+  test('seeded script route shows Dialogue, saved Flow, and library title', async ({
     page,
   }) => {
     await loginAs(page, fixture.owner);
@@ -262,12 +299,13 @@ test.describe('Keco Script workspace smoke (seeded)', () => {
     await expect(
       page.locator('aside').locator(`[title="${fixture.libraryName}"]`)
     ).toBeVisible({ timeout: 45_000 });
+    const dialogue = page.getByRole('region', { name: 'Dialogue', exact: true });
+    await expect(dialogue.getByText('Welcome to the city.')).toBeVisible();
+    await page.getByRole('button', { name: 'Flow Chart', exact: true }).click();
     await expect(page.getByRole('complementary', { name: 'Branch Structure' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Branch Structure', level: 2 })).toBeVisible();
-
-    // Plot-node VN pane (no player Restart toolbar). Branch chip uses the
-    // deterministic entry title; dialogue keeps the seeded line separately.
-    await expect(page.getByTestId('script-branch-name')).toHaveText('\u5f00\u573a');
-    await expect(page.getByText('Welcome to the city.')).toBeVisible();
+    await expect(page.locator('[data-flow-node-id]')).not.toHaveCount(0);
+    await page.getByRole('button', { name: 'Dialogue', exact: true }).click();
+    await expect(dialogue.getByText('Welcome to the city.')).toBeVisible();
   });
 });

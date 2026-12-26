@@ -28,9 +28,14 @@ const CHINESE_NATURAL_BRANCH_PATTERN = /^\u5206\u652f\s*([\u4e00\u4e8c\u4e09\u56
 const CHINESE_BRANCH_PATTERN = /^【\s*\u5206\u652f\u9009\u62e9([\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u4e03\u516b\u4e5d\u5341\u4e24\d]+)\s*[：:]/;
 
 export function tryParseExplicitStory(
-  source: SegmentedStorySource
+  source: SegmentedStorySource,
+  onInvalid?: (message: string) => void,
 ): StoryRelationshipPlan | null {
-  const declarations = collectDeclarations(source);
+  const invalid = (message: string): null => {
+    onInvalid?.(message);
+    return null;
+  };
+  const declarations = collectDeclarations(source, onInvalid);
   if (!declarations) return null;
 
   const nodes: PlannedNode[] = [];
@@ -45,7 +50,7 @@ export function tryParseExplicitStory(
   for (const unit of source.units) {
     const declaration = DECLARATION_PATTERN.exec(unit.text);
     if (declaration) {
-      if (pendingLabel) return null;
+      if (pendingLabel) return invalid(`Branch or merge "${pendingLabel}" has no story content before the next declaration.`);
       pendingLabel = declaration[1];
       sawExplicitStructure = true;
       continue;
@@ -53,9 +58,10 @@ export function tryParseExplicitStory(
 
     const option = OPTION_PATTERN.exec(unit.text);
     if (option && unitSegments(source, unit.id).some((segment) => segment.kind === 'choice_text')) {
-      if (!currentNode || usedChoiceIds.has(option[1])) return null;
+      if (!currentNode) return invalid(`Choice "${option[1]}" needs preceding story content.`);
+      if (usedChoiceIds.has(option[1])) return invalid(`Duplicate choice identifier "${option[1]}". Use globally unique choice identifiers without changing jump targets.`);
       const jump = JUMP_TOKEN_PATTERN.exec(option[2]);
-      if (!jump) return null;
+      if (!jump) return invalid(`Choice "${option[1]}" needs a jump target.`);
       choices.push({
         id: option[1],
         fromNodeId: currentNode.id,
@@ -74,7 +80,7 @@ export function tryParseExplicitStory(
 
     const jumpOnly = JUMP_ONLY_PATTERN.exec(unit.text);
     if (jumpOnly) {
-      if (!currentNode || currentNode.nextNodeId) return null;
+      if (!currentNode || currentNode.nextNodeId) return invalid(`Jump to "${jumpOnly[1]}" needs preceding story content without an existing jump.`);
       currentNode.nextNodeId = resolveTarget(jumpOnly[1], declarations.mergeLabels);
       sawExplicitStructure = true;
       continue;
@@ -86,7 +92,7 @@ export function tryParseExplicitStory(
     const explicitBoundary = Boolean(pendingLabel);
     let nodeId = pendingLabel || (nodes.length === 0 ? 'Start' : `Line${generatedIndex++}`);
     while (usedNodeIds.has(nodeId)) {
-      if (pendingLabel) return null;
+      if (pendingLabel) return invalid(`Duplicate story node label "${pendingLabel}".`);
       nodeId = `Line${generatedIndex++}`;
     }
 
@@ -111,10 +117,13 @@ export function tryParseExplicitStory(
     pendingLabel = '';
   }
 
-  if (!sawExplicitStructure || pendingLabel || nodes.length === 0) return null;
+  if (pendingLabel) return invalid(`Branch or merge "${pendingLabel}" has no story content. Add narration or dialogue after its declaration.`);
+  if (!sawExplicitStructure || nodes.length === 0) return null;
   const knownNodes = new Set(nodes.map((node) => node.id));
-  if (choices.some((choice) => !knownNodes.has(choice.targetNodeId))) return null;
-  if (nodes.some((node) => node.nextNodeId && !knownNodes.has(node.nextNodeId))) return null;
+  const missingChoice = choices.find((choice) => !knownNodes.has(choice.targetNodeId));
+  if (missingChoice) return invalid(`Choice "${missingChoice.id}" jumps to missing target "${missingChoice.targetNodeId}". Declare that branch or merge and follow it with story content.`);
+  const missingNext = nodes.find((node) => node.nextNodeId && !knownNodes.has(node.nextNodeId));
+  if (missingNext) return invalid(`Jump to missing target "${missingNext.nextNodeId}". Declare that branch or merge and follow it with story content.`);
 
   return {
     version: 2,
@@ -906,7 +915,8 @@ function parseOrdinal(value: string): number | null {
 }
 
 function collectDeclarations(
-  source: SegmentedStorySource
+  source: SegmentedStorySource,
+  onInvalid?: (message: string) => void,
 ): { labels: Set<string>; mergeLabels: string[] } | null {
   const labels = new Set<string>();
   const mergeLabels: string[] = [];
@@ -914,7 +924,14 @@ function collectDeclarations(
   for (const unit of source.units) {
     const declaration = DECLARATION_PATTERN.exec(unit.text);
     if (!declaration) continue;
-    if (declaration[1] !== declaration[3] || labels.has(declaration[1])) return null;
+    if (declaration[1] !== declaration[3]) {
+      onInvalid?.(`Declaration "${declaration[1]}" does not match bracket label "${declaration[3]}".`);
+      return null;
+    }
+    if (labels.has(declaration[1])) {
+      onInvalid?.(`Duplicate branch or merge declaration "${declaration[1]}".`);
+      return null;
+    }
     labels.add(declaration[1]);
     if (/^merge$/i.test(declaration[2])) mergeLabels.push(declaration[1]);
   }

@@ -10,7 +10,7 @@ export function resolveFlowLineage(rows: readonly FlowRow[], blocks: readonly Sc
   for (const [index, row] of rows.entries()) {
     if (terminalIds.includes(row.id)) continue;
     const type = flowText(row.values.Type);
-    const text = normalize(flowText(row.values.Content));
+    const text = normalize(flowText(row.values.Content).trim() || (type === '4' ? flowText(row.values.Label) : ''));
     const speaker = normalize(flowText(row.values.Name));
     const role: FlowBinding['role'] = type === '3' && speaker ? 'action' : ['1', '2'].includes(type) ? 'speech' : 'text';
     const prior = existing.find(b => b.rowId === row.id);

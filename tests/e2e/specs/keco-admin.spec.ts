@@ -81,9 +81,8 @@ test.describe('Keco Admin workspace', () => {
     await page.getByTestId('user-menu').click();
     const adminButton = page.getByTestId('user-menu-keco-admin');
     await expect(adminButton).toBeVisible();
-    expect(
-      await adminButton.evaluate((node) => node.nextElementSibling?.textContent),
-    ).toContain('Logout');
+    const menuItems = page.getByRole('menu', { name: 'Account menu' }).getByRole('menuitem');
+    expect((await menuItems.allTextContents()).slice(-3)).toEqual(['MCP', 'Keco Admin', 'Logout']);
     await adminButton.click();
 
     await expect(page).toHaveURL(/\/keco-admin$/);
