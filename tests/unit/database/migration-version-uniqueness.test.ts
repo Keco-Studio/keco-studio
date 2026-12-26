@@ -26,7 +26,7 @@ describe('Supabase migration history', () => {
     expect(duplicates).toEqual([]);
   });
 
-  it('preserves the production-applied GDD migration versions, names, and contents', () => {
+  it('preserves the production-applied migration versions, names, and contents', () => {
     const productionHistory = new Map([
       ['20260819100000_gdd_version_folder_table_resources.sql', 'edb018c1a6fe9d4c314f26bc6632fe691bf8f62bde1b890bd4ac8e86c9d2100f'],
       ['20260819110000_gdd_table_rows_and_system_folders.sql', '9aa9ef89bf0410f6bf77a3cde4ccb5f4e841f921cefe923b197a8510834a8b17'],
@@ -35,6 +35,7 @@ describe('Supabase migration history', () => {
       ['20260819150000_backfill_gdd_name_cells.sql', '779fb3008da6f5603c9cef2afbe25d3a7c5f15fad3811b7b43997489e9f23b1e'],
       ['20260819160000_gdd_dialogue_generation_jobs.sql', '4b1c48f46d6e38dd956335c8f67393775cb3d3fb8a0d056e55a09f9ee95f0b63'],
       ['20260911100000_gdd_async_resources.sql', '84b2e5630f239d1333ab268cab7956e0b204155041fc21a4a824c51091fe1509'],
+      ['20261225000000_fix_mcp_account_grant_binding.sql', '77f4112c86a1d67e2b944b532937b060d549dddac792c8f06baa14ca6086812d'],
     ]);
 
     const actualHistory = new Map([...productionHistory.keys()].map((fileName) => [
